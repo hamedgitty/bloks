@@ -48,6 +48,10 @@ test("an agent names its own, the first, one it opened, or one in exchange; anyt
     assert.equal(said.body.taskId, laneId, text);
     assert.equal(await inLane(to, laneId, text), true, text);
   }
+  const byAllowedTitle = await f.say({ text: "TO ONE IT OPENED BY TITLE", taskId: "Opened by the sender" }, target.id);
+  assert.equal(byAllowedTitle.status, 202, JSON.stringify(byAllowedTitle.body));
+  assert.equal(byAllowedTitle.body.taskId, opened);
+  assert.equal(await inLane(target, opened, "TO ONE IT OPENED BY TITLE"), true);
 
   // refused, with the rule, and nothing written on either side
   const plain = await lane(target, "The person's own");
@@ -55,13 +59,16 @@ test("an agent names its own, the first, one it opened, or one in exchange; anyt
   const othersExchange = await lane(target, "In exchange with another agent", { peerLanes: { [other.id]: other.threadId } });
   for (const [laneId, text] of [
     [plain, "INTO THE PERSON'S"],
+    ["The person's own", "INTO THE PERSON'S BY TITLE"],
     [othersTab, "INTO ANOTHER AGENT'S TAB"],
     [othersExchange, "INTO ANOTHER EXCHANGE"],
   ] as const) {
     const said = await f.say({ text, taskId: laneId });
     assert.equal(said.status, 403, text);
     assert.match(said.body.error, RULE, text);
-    assert.equal(await inLane(target, laneId, text), false, text);
+    assert.equal(await inLane(target, plain, text), false, text);
+    assert.equal(await inLane(target, othersTab, text), false, text);
+    assert.equal(await inLane(target, othersExchange, text), false, text);
     assert.deepEqual(await records(text), [], `${text} left a record of sending`);
   }
 

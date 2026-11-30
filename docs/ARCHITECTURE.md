@@ -2161,27 +2161,30 @@ carries the lane it was written from (`AgentNote.laneId`), and the
 lane it arrives in remembers it (`TaskRecord.peerLanes`, by peer), so
 the answer goes back to the tab that asked: first to the lane whose
 message started the running turn, then to the one this lane is in
-exchange with (`replyLaneFor`, `agentLaneFor`). A new request goes to
-the recipient's first conversation (`mainLaneOf`). When the tab an
-exchange was in has been closed, the words go to the first
-conversation and the receipt says `laneClosed`, once: the stale peer
-lane is forgotten as it is found.
+exchange with (`replyLaneFor`, `agentLaneFor`). Opening a tab on
+another agent with `bloks tab` sets `peerLanes` on the sender's tab as
+well, so a follow-up `say` goes there before the peer has replied. A
+new request goes to the recipient's first conversation (`mainLaneOf`).
+When the tab an exchange was in has been closed, the words go to the
+first conversation and the receipt says `laneClosed`, once: the stale
+peer lane is forgotten as it is found.
 
-An agent may also name a lane with `taskId`, and that is held to a
-rule, because a lane id is a capability: words written there arrive as
-its next turn (GitHub 494). `agentLaneRefusal` allows one of the
-sender's own lanes, the recipient's first one, a lane the sender opened
-with `tab` (`TaskRecord.createdBy`), or one it is in exchange with
-either way round (the lane's `peerLanes` names the sender, or one of
-the sender's lanes names it), and refuses anything else with a 403
-that states the rule, before anything is claimed or written, on the
-kept-back message as on any other. A member's private lane is refused
-to every agent, its own included. The routes an agent uses on its own
-lanes by id (`/show`, `/artifacts`, renaming one) check the same rule;
-closing, `fresh`, `quiet` and the summary already take only the lane
-the turn is in, and `take-back` and `interrupt` name no lane. A lane
-that does not exist is a 404 as before, and the person's own
-credential never meets the rule.
+An agent may also name a lane with `taskId` (`bloks say --thread
+<conversation>`, by id or by exact title among allowed lanes), and
+that is held to a rule, because a lane id is a capability: words
+written there arrive as its next turn (GitHub 494). `agentLaneRefusal`
+allows one of the sender's own lanes, the recipient's first one, a
+lane the sender opened with `tab` (`TaskRecord.createdBy`), or one it
+is in exchange with either way round (the lane's `peerLanes` names the
+sender, or one of the sender's lanes names it), and refuses anything
+else with a 403 that states the rule, before anything is claimed or
+written, on the kept-back message as on any other. A member's private
+lane is refused to every agent, its own included. The routes an agent
+uses on its own lanes by id (`/show`, `/artifacts`, renaming one)
+check the same rule; closing, `fresh`, `quiet` and the summary already
+take only the lane the turn is in, and `take-back` and `interrupt`
+name no lane. A lane that does not exist is a 404 as before, and the
+person's own credential never meets the rule.
 
 Words that waited behind a busy agent carry where the sender's record
 of them is (`AgentNote.record`), and the record follows them once

@@ -382,7 +382,7 @@ const COMMANDS = {
     },
   },
   say: {
-    use: "say <agent-id|room-id> [--now] [--task <name>] <text…>",
+    use: "say <agent-id|room-id> [--now] [--task <name>] [--thread <conversation>] <text…>",
     about:
       "say something to another agent, or in a room. A busy agent hears it when its turn ends; " +
       "--now is for a correction to work already under way: it goes into the running turn, read after the step it is on, " +
@@ -391,17 +391,21 @@ const COMMANDS = {
       "without it a message goes on with the task your turn is on. When the person allows a budget across separate tasks, " +
       "each named task counts its own turns in a row toward the limit, and every task together still counts toward that budget, " +
       "so name the work truly: a new name for the same work adds nothing. " +
-      "A reply goes back to the conversation it is answering; a new request goes to the agent's first conversation. " +
+      "--thread names a conversation you opened on that agent with `bloks tab`, or one you are already in exchange with, by its id or title; " +
+      "without it a reply goes back to the conversation it is answering, and a new request goes to the agent's first conversation. " +
       "When the agent cannot answer right now (its engine is not signed in, out until a time, or unavailable), the answer says so in `engine`",
     run: async (args) => {
-      // --now and --task before the text, either side of who it is to,
-      // and --now as the last word of it too, which is where somebody who
-      // thought of it late puts it. Anything else is the text, and after
-      // a `--` everything is, even a word that looks like a flag.
+      // --now, --task and --thread before the text, either side of who it
+      // is to, and --now as the last word of it too, which is where
+      // somebody who thought of it late puts it. Anything else is the
+      // text, and after a `--` everything is, even a word that looks like
+      // a flag.
       const rest = [...args];
       let now = false;
       let task;
+      let thread;
       let ended = false;
+      const isFlag = (w) => w === "--now" || w === "--task" || w === "--thread" || w?.startsWith("--thread=");
       const flags = (at) => {
         while (!ended) {
           if (rest[at] === "--") {
@@ -414,8 +418,13 @@ const COMMANDS = {
             // a name may start with a dash; only nothing, or another of
             // these flags, is no name
             task = rest[at + 1];
-            if (!task || task === "--now" || task === "--task") throw new Error("--task needs the name of the task this hands off");
+            if (!task || isFlag(task)) throw new Error("--task needs the name of the task this hands off");
             rest.splice(at, 2);
+          } else if (rest[at] === "--thread" || rest[at]?.startsWith("--thread=")) {
+            const joined = rest[at].startsWith("--thread=");
+            thread = joined ? rest[at].slice("--thread=".length) : rest[at + 1];
+            if (!thread || (!joined && isFlag(thread))) throw new Error("--thread needs the id or title of the conversation");
+            rest.splice(at, joined ? 1 : 2);
           } else return;
         }
       };
@@ -431,7 +440,12 @@ const COMMANDS = {
       // an id is either an agent or a room; try the agent first because
       // that is what most of them are
       try {
-        return await request("POST", `/api/bots/${target}/messages`, { text, ...(now ? { now: true } : {}), ...(task ? { task } : {}) });
+        return await request("POST", `/api/bots/${target}/messages`, {
+          text,
+          ...(now ? { now: true } : {}),
+          ...(task ? { task } : {}),
+          ...(thread ? { taskId: thread } : {}),
+        });
       } catch (error) {
         if (!/no such agent/i.test(String(error.message))) throw error;
         const said = await request("POST", `/api/bloks/${target}/messages`, { text });
@@ -440,6 +454,7 @@ const COMMANDS = {
         const notes = [
           ...(now ? ["Rooms keep their order, so --now does nothing there"] : []),
           ...(task ? ["A room counts its own turns, so --task does nothing there"] : []),
+          ...(thread ? ["A room has one stream, so --thread does nothing there"] : []),
         ];
         return notes.length ? { ...said, note: `${notes.join(". ")}; this was said in the room as usual.` } : said;
       }
