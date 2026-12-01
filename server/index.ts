@@ -7720,6 +7720,20 @@ function agentLaneRefusal(sender: BotRecord, recipient: BotRecord, lane: TaskRec
   return `an agent can name only one of its own conversations, ${recipient.name}'s first one, one it opened with \`bloks tab\`, or one it is already in exchange with. Leave the conversation out: a reply goes back to the one it answers, and a new request goes to ${recipient.name}'s first one`;
 }
 
+/** Resolves a conversation an agent named on `recipient` by id, or by
+ * exact title among conversations `agentLaneRefusal` lets it name. */
+function resolveAgentLane(sender: BotRecord, recipient: BotRecord, asked: string): { lane?: TaskRecord; refusal?: string } {
+  const byId = recipient.tasks.find((t) => t.id === asked);
+  if (byId) {
+    const refusal = agentLaneRefusal(sender, recipient, byId);
+    return refusal ? { refusal } : { lane: byId };
+  }
+  const byTitle = recipient.tasks.filter((t) => t.title === asked);
+  if (!byTitle.length) return {};
+  const allowed = byTitle.find((t) => !agentLaneRefusal(sender, recipient, t));
+  return allowed ? { lane: allowed } : { refusal: agentLaneRefusal(sender, recipient, byTitle[0])! };
+}
+
 /** The same rule on a route an agent uses on its own conversations (a
  * component, a shared file, a new title): a lane named that is not one
  * it may name, or null for the person, nothing named, or no such lane,
@@ -28186,12 +28200,13 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       // A conversation an agent names is held to who may write there,
       // before anything is claimed or written, on the kept-back message
       // too. One that does not exist says so further on, as it always has.
+      let resolvedAgentTaskId: string | undefined;
       if (asAgent && typeof body.taskId === "string" && body.taskId) {
         const sender = store.bot(asAgent.botId);
         const recipient = store.bot(m[1]);
-        const lane = recipient?.tasks.find((t) => t.id === body.taskId);
-        const refusal = sender && recipient && lane ? agentLaneRefusal(sender, recipient, lane) : null;
-        if (refusal) return json(res, 403, { error: refusal });
+        const resolved = sender && recipient ? resolveAgentLane(sender, recipient, body.taskId) : {};
+        if (resolved.refusal) return json(res, 403, { error: resolved.refusal });
+        resolvedAgentTaskId = resolved.lane?.id ?? body.taskId;
       }
       // The owner's registry, once they have agents ask their lead before
       // reaching across teams (server/registry.ts). Held here, before
@@ -28206,7 +28221,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         const current = () => agentTokens.identify(bearerToken(req), Date.now(), turnAlive) === asAgent;
         const unauthorized = () => json(res, 401, { error: "this request's credential expired or was revoked" });
         if (!current()) return unauthorized();
-        const requestedTask = typeof body.taskId === "string" && body.taskId ? body.taskId : undefined;
+        const requestedTask = resolvedAgentTaskId;
         const replyTo = heldQuote(replyRef(body.replyTo), lanesOf(m[1]));
         const now = body.now === true;
         // The omitted selector is stable, even if General or lane state changes.
@@ -28331,7 +28346,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       // lane is already in exchange with. A new request goes to the peer's
       // first conversation: which lane the person happened to be reading is
       // no business of an agent's message.
-      let taskId = typeof body.taskId === "string" && body.taskId ? body.taskId : undefined;
+      let taskId = asAgent ? resolvedAgentTaskId : (typeof body.taskId === "string" && body.taskId ? body.taskId : undefined);
       let laneClosed = false;
       const sender = asAgent ? store.bot(asAgent.botId) : undefined;
       const recipient = store.bot(m[1]);
@@ -35000,6 +35015,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       }
       // the sender's record of it, as for any message to another agent
       if (from && sender.tasks.some((t) => t.id === asAgent.taskId)) {
+        // this tab is now in exchange with the tab it just opened, so a
+        // follow-up `say` goes there before the peer has answered
+        store.setPeerLane(asAgent.taskId, recipient.id, lane.id);
         const record = store.appendMessage(asAgent.taskId, {
           role: "bot",
           kind: "activity",

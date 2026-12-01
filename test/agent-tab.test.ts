@@ -82,6 +82,22 @@ test("an agent opens a tab for another with its first message, and is told which
   assert.equal(sent.length, 1);
   assert.equal(sent[0].agent.peerId, b.id);
 
+  // a follow-up `say` before Builder has replied goes to the tab just opened,
+  // and when a second tab is opened on Builder, `say --thread` addresses the
+  // first one by title or id
+  const followUp = await bloks(f.h.url, turn, f.home, ["say", b.id, "Also check port 8080"]);
+  assert.equal(followUp.exit, 0, followUp.err || JSON.stringify(followUp.body));
+  assert.equal(followUp.body.taskId, lane.id, "follow-up say lands in the tab just opened");
+  const second = await bloks(f.h.url, turn, f.home, ["tab", b.id, "--title", "Database migration", "Run the schema check"]);
+  assert.equal(second.exit, 0, second.err || JSON.stringify(second.body));
+  assert.notEqual(second.body.taskId, lane.id);
+  const byTitle = await bloks(f.h.url, turn, f.home, ["say", b.id, "--thread", "Staging setup", "Back to staging"]);
+  assert.equal(byTitle.exit, 0, byTitle.err || JSON.stringify(byTitle.body));
+  assert.equal(byTitle.body.taskId, lane.id, "say --thread by title addresses the allowed tab");
+  const byId = await bloks(f.h.url, turn, f.home, ["say", b.id, `--thread=${lane.id}`, "Still on staging"]);
+  assert.equal(byId.exit, 0, byId.err || JSON.stringify(byId.body));
+  assert.equal(byId.body.taskId, lane.id, "say --thread by id addresses the allowed tab");
+
   // without --title the tab is named from its message
   const named = await bloks(f.h.url, turn, f.home, ["tab", "me", "Draft the release notes for Friday"]);
   assert.equal(named.exit, 0, named.err || JSON.stringify(named.body));
