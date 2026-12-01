@@ -38,6 +38,7 @@ import { formatNumber, t } from "@/lib/i18n";
 import { FOLLOW_MS, followAnswer, tagOfEtag, UNSEEN, type Seen, type VersionAnswer } from "@/lib/followFile";
 import { usePageVisible } from "@/lib/pageVisible";
 import { useDockHost } from "@/components/dock/context";
+import { openFramedLink, readFramedLink, withLinkBridge } from "@/lib/framedLinks";
 import { NumberedText } from "@/components/dock/NumberedText";
 
 type ArtifactMeta = NonNullable<Message["artifact"]>;
@@ -365,6 +366,30 @@ export function ArtifactView({
   const visible = pageVisible && active;
   const video = useRef<HTMLVideoElement>(null);
   const resume = useRef<{ at: number; playing: boolean } | null>(null);
+  const frame = useRef<HTMLIFrameElement>(null);
+  // A link in an HTML page opens as a chat link does, and the page stays
+  // where it was (lib/framedLinks.ts, GitHub 562). The host is read when
+  // the link comes, not when the viewer opened: the setting can change
+  // while it is open.
+  const host = useDockHost();
+  const hostNow = useRef(host);
+  hostNow.current = host;
+  useEffect(() => {
+    if (kind.viewer !== "iframe") return;
+    let last = 0;
+    const heard = (e: MessageEvent) => {
+      const link = readFramedLink(e, frame.current?.contentWindow);
+      if (!link) return;
+      // The page's own scripts can post this too, with no click. A click
+      // inside the frame gives it focus, so a link is taken only while it
+      // has focus, and one a second, so a page cannot open a run of them.
+      if (document.activeElement !== frame.current || Date.now() - last < 1000) return;
+      last = Date.now();
+      openFramedLink(link, hostNow.current?.openLink, (url) => window.open(url, "_blank", "noopener,noreferrer"));
+    };
+    window.addEventListener("message", heard);
+    return () => window.removeEventListener("message", heard);
+  }, [kind.viewer]);
   // a picture, a video or a PDF is asked for by URL, so a new version is a
   // new URL, past whatever the browser kept of the old one
   const src = version ? `${href}?v=${encodeURIComponent(version)}.${round}` : href;
@@ -557,7 +582,8 @@ export function ArtifactView({
           {viewer === "iframe" &&
             (html !== null ? (
               <iframe
-                srcDoc={html}
+                ref={frame}
+                srcDoc={withLinkBridge(html)}
                 sandbox="allow-scripts"
                 title={artifact.name}
                 className="size-full border-0 bg-white"
