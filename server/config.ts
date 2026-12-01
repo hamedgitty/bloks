@@ -111,6 +111,10 @@ export interface AppConfig {
      * messages: "auto", "whisper", "elevenlabs", "openai" or "mac"
      * (server/speech.ts hearer). Unset is automatic. */
     hearing?: string;
+    /** What the microphone in a message box uses in the Mac app, where
+     * both can hear: "mac", the Mac's recognizer, or "hearer", whoever
+     * hears above (server/speech.ts dictationChoice). Unset is the Mac. */
+    dictation?: string;
     /** The user's explicit yes to using a key discovered in the
      * environment or Codex's auth file for voice billing. */
     useDiscoveredOpenAI?: boolean;

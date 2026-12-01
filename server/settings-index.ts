@@ -228,7 +228,8 @@ export const SETTINGS_PAGE_INDEX = [] = [
     group: "agents",
     label: "settingsPages.voices.label",
     description: "settingsPages.voices.description",
-    keywords: "speech elevenlabs openai fish audio xai grok chatterbox local tts call audio hearing transcription whisper speech to text meeting microphone",
+    keywords:
+      "speech elevenlabs openai fish audio xai grok chatterbox local tts call audio hearing transcription whisper speech to text meeting microphone dictation dictate",
     keywordsKey: "settingsPages.voices.keywords",
     rows: [
       "settingsPages.voices.row.elevenlabsApiKey",
@@ -236,6 +237,7 @@ export const SETTINGS_PAGE_INDEX = [] = [
       "settingsPages.voices.row.fishAudioApiKey",
       "settingsPages.voices.row.xaiApiKey",
       "settingsPages.voices.row.hearing",
+      "settingsPages.voices.row.dictation",
       "settingsPages.voices.row.whisperServer",
       "settingsPages.voices.row.chatterboxServer",
     ],

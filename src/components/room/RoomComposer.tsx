@@ -60,7 +60,7 @@ import { edgeMask } from "@/lib/composerSize";
 import { escapeTaken } from "@/lib/useEscape";
 import { modKey } from "@/lib/thisComputer";
 import { cn } from "@/lib/cn";
-import { useDictation, VoiceMeter } from "./Dictation";
+import { useDictation, VoiceMeter } from "@/components/composer/Dictation";
 import { ReachMenu } from "./ReachMenu";
 import { reachOf } from "./reach";
 import { answersOf } from "@/lib/roomRoute";

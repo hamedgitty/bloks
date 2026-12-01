@@ -62,7 +62,8 @@ import { useBrowserState } from "./browser/BrowserPanel";
 import { hostLabel } from "@/lib/appBrowser";
 import { escapeTaken } from "@/lib/useEscape";
 import { ComparePicker } from "./composer/ComparePicker";
-import { t, type MessageKey } from "@/lib/i18n";
+import { t } from "@/lib/i18n";
+import { useDictation, VoiceMeter } from "./composer/Dictation";
 
 /** Fade whichever edges have more text beyond them (see edgeMask). */
 function shadeEdges(el: HTMLTextAreaElement) {
@@ -153,34 +154,6 @@ function useAutoSize(value: string) {
     shadeEdges(el);
   }, [value, tall]);
   return ref;
-}
-
-/** What the helper's error words mean to a person. */
-const SPEECH_TROUBLE: Record<string, MessageKey> = {
-  "speech-not-authorized": "composer.speech.notAuthorized",
-  "recognizer-unavailable": "composer.speech.recognizerUnavailable",
-  "mic-failed": "composer.speech.micFailed",
-  "recognition-error": "composer.speech.recognitionError",
-};
-
-/**
- * Five bars that move with your voice. A recording state that shows only
- * a red dot cannot distinguish "listening" from "deaf", which is exactly
- * the doubt somebody has when nothing appears in the field.
- */
-function VoiceMeter({ level }: { level: number }) {
-  const bars = [0.45, 0.75, 1, 0.75, 0.45];
-  return (
-    <span className="flex h-[17px] items-center gap-[2px]" aria-hidden>
-      {bars.map((weight, i) => (
-        <span
-          key={i}
-          className="w-[2px] rounded-full bg-current transition-[height] duration-100 ease-out"
-          style={{ height: `${Math.max(3, Math.min(15, 3 + level * weight * 22))}px` }}
-        />
-      ))}
-    </span>
-  );
 }
 
 /** What the next message answers, inside the box with the files, since it
@@ -345,17 +318,6 @@ export function Composer({
   const [rehearsing, setRehearsing] = useState(false);
   const [rehearseError, setRehearseError] = useState<string | null>(null);
   const others = state.bots.filter((b) => b.id !== bot.id && !b.hidden);
-  const [recording, setRecording] = useState(false);
-  const [speechError, setSpeechError] = useState<string | null>(null);
-  /** A standing denial: macOS will not prompt again, so we offer the pane. */
-  const [micDenied, setMicDenied] = useState(false);
-  /** Which Privacy pane would fix the current complaint. */
-  const [speechPane, setSpeechPane] = useState<"mic" | "speech">("mic");
-  /** Loudness right now, 0 to 1, straight from the microphone tap. */
-  const [level, setLevel] = useState(0);
-  // whatever was already typed, so speech is appended rather than
-  // replacing what someone had started writing
-  const baseText = useRef("");
   const inputRef = useAutoSize(text);
   const mounted = useRef(true);
   // the words a failed send hands back, into this box when it is the one
@@ -656,87 +618,6 @@ export function Composer({
       });
   };
 
-  // Dictation runs through a native helper rather than the browser speech
-  // APIs, which need a network round trip and are not available offline.
-  // Partial results land in the field as they arrive and the finished text
-  // simply stays there: it is a draft to edit, not a command to send.
-  useEffect(() => {
-    if (!recording) return;
-    const bridge = window.bloks;
-    if (!bridge) {
-      setRecording(false);
-      return;
-    }
-    setSpeechError(null);
-    const offTranscript = bridge.onSpeechTranscript((line) => {
-      // The helper speaks three kinds of line on one channel. Reading only
-      // the transcript, as we used to, threw its errors away: a missing
-      // Speech Recognition grant arrived, was dropped, and the button
-      // looked broken.
-      if (typeof line.level === "number") {
-        setLevel(Math.max(0, Math.min(1, line.level)));
-        return;
-      }
-      if (typeof line.error === "string") {
-        setRecording(false);
-        setSpeechError(t(SPEECH_TROUBLE[line.error] ?? "composer.speech.stoppedUnexpectedly"));
-        setSpeechPane(line.error === "speech-not-authorized" ? "speech" : "mic");
-        return;
-      }
-      if (typeof line.text === "string") {
-        const base = baseText.current;
-        setText(base ? `${base} ${line.text}` : line.text);
-      }
-    });
-    const offEnd = bridge.onSpeechEnd(({ code }) => {
-      setRecording(false);
-      setLevel(0);
-      // only if nothing more specific already explained itself
-      if (code === 1) {
-        setSpeechError((current) =>
-          current ?? t("composer.speech.allowInSettings"),
-        );
-      }
-    });
-    void bridge.speechStart();
-    return () => {
-      offTranscript();
-      offEnd();
-      void bridge.speechStop();
-    };
-  }, [recording]);
-
-  /**
-   * Dictation is worthless if the button silently does nothing, which is
-   * exactly what a missing microphone grant looked like: macOS refuses,
-   * the helper never starts, and the icon just sits there. So the grant
-   * is settled before recording starts. A first refusal is macOS's to
-   * ask; a standing denial it will never ask about again, so that case
-   * offers the Settings pane instead of a dead end.
-   */
-  const toggleMic = async () => {
-    if (!window.bloks) {
-      setSpeechError(t("composer.speech.needsDesktop"));
-      return;
-    }
-    if (recording) return setRecording(false);
-
-    setSpeechError(null);
-    setMicDenied(false);
-    const status = await window.bloks.permStatus().catch(() => null);
-    let mic = status?.mic ?? "unknown";
-    if (mic === "not-determined") {
-      mic = (await window.bloks.permRequestMic().catch(() => false)) ? "granted" : "denied";
-    }
-    if (mic === "denied" || mic === "restricted") {
-      setMicDenied(true);
-      setSpeechError(t("composer.speech.noMicAccess"));
-      return;
-    }
-    baseText.current = text.trim();
-    setRecording(true);
-  };
-
   // a picture on its way counts: Send is pressed for it, and says why it waits
   const canSend = Boolean(text.trim()) || attachments.length > 0 || images.items.length > 0;
 
@@ -748,9 +629,9 @@ export function Composer({
   // take it with it. Without this the helper keeps listening with no
   // waveform, no stop button and nothing to type into.
   const quiet = Boolean(bot.held || bot.archivedAt);
-  useEffect(() => {
-    if (quiet && recording) setRecording(false);
-  }, [quiet, recording]);
+  // Dictation, the same as a room's box (composer/Dictation.tsx): what is
+  // heard lands in the field as a draft to edit, never a message sent.
+  const dictation = useDictation(text, setText, quiet);
 
   // What the tray says. The conversation's (approvals, the engine, other
   // conversations, the goal, what waits to send) and the box's own (a
@@ -807,19 +688,7 @@ export function Composer({
           onDismiss: () => setSendHeld(false),
         }
       : null,
-    speechError
-      ? {
-          id: "speech",
-          tone: "warn",
-          rank: RANK.feedback,
-          icon: <Mic size={14} />,
-          title: speechError,
-          actions: (micDenied || speechPane === "speech") && (
-            <TrayButton onClick={() => void window.bloks?.permOpenSettings(speechPane)}>{t("composer.openSettings")}</TrayButton>
-          ),
-          onDismiss: () => setSpeechError(null),
-        }
-      : null,
+    dictation.notice,
     modeRefused
       ? {
           id: "approvals-refused",
@@ -1068,11 +937,13 @@ export function Composer({
             <FlaskConical size={16} />
           </BoxButton>
           <BoxButton
-            title={recording ? t("composer.stopDictationEsc") : t("composer.dictate")}
-            onClick={() => void toggleMic()}
-            className={cn(recording && "animate-pulse bg-destructive/15 text-destructive hover:bg-destructive/20 hover:text-destructive motion-reduce:animate-none")}
+            title={dictation.recording ? t("composer.stopDictationEsc") : t("composer.dictate")}
+            onClick={() => void dictation.toggle()}
+            className={cn(
+              dictation.recording && "animate-pulse bg-destructive/15 text-destructive hover:bg-destructive/20 hover:text-destructive motion-reduce:animate-none",
+            )}
           >
-            {recording ? <VoiceMeter level={level} /> : <Mic size={17} />}
+            {dictation.recording ? <VoiceMeter level={dictation.level} /> : <Mic size={17} />}
           </BoxButton>
           <SendStop
             mode={canSend ? "send" : working ? "stop" : "idle"}
@@ -1249,7 +1120,7 @@ export function Composer({
               e.preventDefault();
               send((e.metaKey || e.ctrlKey) && openLaneWorking(bot));
             }
-            if (e.key === "Escape" && recording) return setRecording(false);
+            if (e.key === "Escape" && dictation.recording) return dictation.stop();
             // Esc stops the agent, as the stop button does (GitHub 258).
             // Last in line: the `/` list and dictation have taken theirs
             // above, anything open on top of the conversation closes
@@ -1261,7 +1132,7 @@ export function Composer({
             }
           }}
           placeholder={
-            recording
+            dictation.recording
               ? t("composer.listening")
               : rehearse
                 ? compareWith.length

@@ -238,6 +238,14 @@ const HEARING_NOW: Record<"whisper" | "elevenlabs" | "openai" | "mac", MessageKe
   mac: "pages.hearingNow.mac",
 };
 
+/** Who hears on the server, by name, for the dictation row. */
+function hearerName(engine: "whisper" | "elevenlabs" | "openai"): string {
+  // product names, the same in every language
+  if (engine === "elevenlabs") return "ElevenLabs";
+  if (engine === "openai") return "OpenAI";
+  return t("pages.hearing.whisper");
+}
+
 /**
  * Who turns what you say into text, for calls, meeting notes and voice
  * messages (server/speech.ts hearer). Automatic takes a Whisper server
@@ -250,6 +258,7 @@ function HearingGroup() {
   const { ears, macApp } = useEars();
   const choice = state.config?.speech?.hearing?.choice ?? "auto";
   const [error, setError] = useState<string | null>(null);
+  const [dictationError, setDictationError] = useState<string | null>(null);
 
   const choose = (next: string) => {
     setError(null);
@@ -267,6 +276,21 @@ function HearingGroup() {
     ...(macApp || choice === "mac" ? [["mac", t("pages.hearing.mac")] as [HearingChoice, string]] : []),
   ];
   const now = ears.kind === "none" ? missingText(ears.missing) : t(HEARING_NOW[ears.kind === "server" ? ears.by : "mac"]);
+  const engine = state.config?.speech?.hearing?.engine ?? null;
+  const dictation = state.config?.speech?.hearing?.dictation ?? "mac";
+  const dictationNow =
+    dictation === "mac"
+      ? t("pages.dictationNow.mac")
+      : engine
+        ? t("pages.dictationNow.hearer", { name: hearerName(engine) })
+        : t("pages.dictationNow.hearerUnset");
+
+  const chooseDictation = (next: string) => {
+    setDictationError(null);
+    api("/api/config", { method: "PUT", body: JSON.stringify({ speech: { dictation: next } }) })
+      .then((status) => dispatch({ type: "configStatus", config: status }))
+      .catch((e: Error) => setDictationError(e.message));
+  };
 
   return (
     <SettingsGroup title={t("pages.hearingTitle")} footnote={t("pages.hearingFootnote")}>
@@ -285,6 +309,22 @@ function HearingGroup() {
           </SettingsSelect>
         }
       />
+      {/* Only where both can hear: anywhere else dictation is heard by
+          whoever hears above, since nothing else can. */}
+      {macApp && (
+        <SettingRow
+          label={t("pages.dictationUses")}
+          htmlFor="dictation-choice"
+          description={dictationNow}
+          error={dictationError}
+          control={
+            <SettingsSelect id="dictation-choice" value={dictation} onChange={(e) => chooseDictation(e.target.value)} disabled={!state.config}>
+              <option value="mac">{t("pages.hearing.mac")}</option>
+              <option value="hearer">{engine ? hearerName(engine) : t("pages.dictation.hearer")}</option>
+            </SettingsSelect>
+          }
+        />
+      )}
       <LocalServerRow
         field="whisperUrl"
         rowId="whisper-server"

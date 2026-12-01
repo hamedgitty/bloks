@@ -15,9 +15,14 @@
 export type Hearer = "whisper" | "elevenlabs" | "openai";
 export type HearingChoice = "auto" | Hearer | "mac";
 
+/** What a message box's microphone uses where the Mac can hear too. */
+export type DictationChoice = "mac" | "hearer";
+
 /** What the server says about hearing (GET /api/config, speech.hearing). */
 export interface HearingStatus {
   choice: HearingChoice;
+  /** Absent from a server older than the choice, which means the Mac. */
+  dictation?: DictationChoice;
   /** Who hears on the server, or null with nothing set up there. */
   engine: Hearer | null;
   whisper: boolean;
@@ -44,6 +49,35 @@ export function pickEars(status: HearingStatus | undefined, macHere: boolean): E
   return { kind: "none", missing: choice };
 }
 
+/** Why listening could not start or carry on, as a code the screen says
+ * in words (src/lib/hearingWords.ts); `message` is the server's own.
+ * `silent` is a recording with no speech in it, so nothing was sent. */
+export type Trouble =
+  | { code: "insecure" | "no-mic" | "mic-denied" | "mic-busy" | "no-recorder" | "deaf" | "silent" }
+  | { code: "server"; message: string }
+  | { code: "mac"; error: string }
+  /** Nothing can hear: what was wanted and is not set up. */
+  | { code: "nobody"; missing: HearingChoice };
+
+/** How a message box's microphone turns speech into words: the Mac's
+ * recognizer, which writes as you go; a recording sent to the server's
+ * hearer when you stop; or nothing, with what to set up. */
+export type DictationWay = { kind: "mac" } | { kind: "server"; by: Hearer } | { kind: "none" };
+
+/**
+ * How dictation hears, for this window. The Mac's own recognizer where
+ * there is one, as it always has, unless the person chose the server's
+ * hearer for it and one is set up; anywhere else the server's hearer,
+ * which is how a browser, or a language the Mac does not speak, gets
+ * dictation at all.
+ */
+export function pickDictation(status: HearingStatus | undefined, macHere: boolean): DictationWay {
+  const engine = status?.engine ?? null;
+  if (macHere && (status?.dictation !== "hearer" || !engine)) return { kind: "mac" };
+  if (engine) return { kind: "server", by: engine };
+  return { kind: "none" };
+}
+
 /** Loudness of a run of samples, lifted into a usable 0 to 1, the same
  * scale the Mac's helper reports (electron/resources/speech-helper.swift). */
 export function loudness(samples: ArrayLike<number>): number {
@@ -63,12 +97,31 @@ export interface PauseRules {
   /** How long a stretch with no speech in it is kept before it is
    * thrown away and begun again, so silence is never sent anywhere. */
   idleMs: number;
+  /** The most a stretch may weigh before it is cut anyway, for a
+   * recording long enough that its size, not only its length, could
+   * outgrow what the server takes in one go. */
+  maxBytes?: number;
 }
 
 /** A call answers when you stop, so it waits only a breath. */
 export const CALL_PAUSES: PauseRules = { quietMs: 1_200, maxMs: 60_000, idleMs: 15_000 };
 /** A meeting has longer pauses that are not the end of anything. */
 export const MEETING_PAUSES: PauseRules = { quietMs: 1_500, maxMs: 45_000, idleMs: 30_000 };
+/**
+ * Dictation goes on through every pause until you press Stop, so no quiet
+ * ends it. Only a limit does: the most the server takes in one go
+ * (server/speech.ts HEAR_MAX_BYTES), or two minutes, which a vendor
+ * writes down well inside the two minutes the server waits for it. There
+ * it stops by itself and what there is is written down. Two minutes with
+ * no speech in them end it too, with nothing sent.
+ */
+export const DICTATION_PAUSES: PauseRules = { quietMs: Infinity, maxMs: 120_000, idleMs: 120_000, maxBytes: 8 * 1024 * 1024 };
+
+/** Whether a recording that grows a slice at a time should stop now, so
+ * the next slice and the last of the sound still fit under `max`. */
+export function nearlyFull(bytes: number, slice: number, max: number): boolean {
+  return bytes + slice * 2 >= max;
+}
 
 /** Never quieter than this counts as speech, however still the room. */
 const SPEECH_FLOOR = 0.08;

@@ -2405,7 +2405,7 @@ describe("agent voices", () => {
       chatterbox: false,
       system: mac,
       // and nothing to hear with: xAI speaks, but does not listen
-      hearing: { choice: "auto", engine: null, whisper: false },
+      hearing: { choice: "auto", dictation: "mac", engine: null, whisper: false },
     });
     assert.ok(r.voices.every((v: any) => v.provider === "system" || v.provider === "xai"), "no paid voice without its key");
     if (!mac) assert.ok(r.voices.every((v: any) => v.provider === "xai"));

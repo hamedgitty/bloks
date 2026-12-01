@@ -2,7 +2,9 @@
 // page, cut into stretches of speech at the pauses, and each stretch sent
 // to the server to be written down (POST /api/speech/transcribe). Or, in
 // the Mac app with the Mac chosen to hear, the native helper, which hears
-// on device and sends words instead of sound.
+// on device and sends words instead of sound. Dictation into a message
+// box records the same way, as one stretch that runs until you stop it
+// (src/lib/dictation.ts).
 //
 // The browser's own speech recognition is not used. In the desktop app it
 // has no service behind it and fails with "network", and in a browser it
@@ -11,16 +13,21 @@
 // Nothing is kept. A stretch lives in memory until the server has its
 // words, and silence is never sent anywhere: a stretch with no speech in
 // it is thrown away where it was recorded.
-import { CALL_PAUSES, NoWords, Pauses, loudness, type Ears, type HearingChoice, type PauseRules } from "./hearing";
+import {
+  CALL_PAUSES,
+  DICTATION_PAUSES,
+  NoWords,
+  Pauses,
+  loudness,
+  nearlyFull,
+  type Ears,
+  type PauseEvent,
+  type PauseRules,
+  type Trouble,
+} from "./hearing";
+import type { ClipHandlers, ClipMicrophone } from "./dictation";
 
-/** Why listening could not start or carry on, as a code the screen says
- * in words (src/lib/hearingWords.ts); `message` is the server's own. */
-export type Trouble =
-  | { code: "insecure" | "no-mic" | "mic-denied" | "mic-busy" | "no-recorder" | "deaf" }
-  | { code: "server"; message: string }
-  | { code: "mac"; error: string }
-  /** Nothing can hear: what was wanted and is not set up. */
-  | { code: "nobody"; missing: HearingChoice };
+export type { Trouble };
 
 export class TroubleError extends Error {
   readonly trouble: Trouble;
@@ -40,10 +47,11 @@ const BITS_PER_SECOND = 32_000;
 
 /**
  * The microphone, or why not. A call wants echo cancelled, so the agent's
- * own voice is not heard back; a meeting does not, since the other side
- * of a call playing out loud is exactly what it is there to hear.
+ * own voice is not heard back, and so does dictation, beside a reply that
+ * may be read aloud; a meeting does not, since the other side of a call
+ * playing out loud is exactly what it is there to hear.
  */
-export async function openMicrophone(kind: "call" | "meeting"): Promise<MediaStream> {
+export async function openMicrophone(kind: "call" | "meeting" | "dictation"): Promise<MediaStream> {
   if (typeof window !== "undefined" && !window.isSecureContext) throw new TroubleError({ code: "insecure" });
   if (!navigator.mediaDevices?.getUserMedia) throw new TroubleError({ code: "no-mic" });
   if (typeof MediaRecorder === "undefined") throw new TroubleError({ code: "no-recorder" });
@@ -58,7 +66,7 @@ export async function openMicrophone(kind: "call" | "meeting"): Promise<MediaStr
   }
   try {
     return await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: kind === "call", noiseSuppression: true, autoGainControl: true },
+      audio: { echoCancellation: kind !== "meeting", noiseSuppression: true, autoGainControl: true },
     });
   } catch (e) {
     const name = (e as { name?: string })?.name;
@@ -87,6 +95,11 @@ export interface RecorderHandlers {
   onSpeech?: () => void;
   /** A finished stretch with speech in it, and when it began. */
   onClip: (clip: Blob, startedAt: number) => void;
+  /** A stretch that never had speech in it has run its time. Given,
+   * listening stops there and says so (dictation, which waits for the
+   * person, not for the next stretch); otherwise the stretch is let go
+   * of and listening begins again. */
+  onSilence?: () => void;
 }
 
 /**
@@ -104,6 +117,7 @@ export class SpeechRecorder {
   private readonly source: MediaStreamAudioSourceNode;
   private readonly tap: ScriptProcessorNode;
   private readonly pauses: Pauses;
+  private readonly maxBytes: number | undefined;
   private readonly format = FORMATS.find((f) => MediaRecorder.isTypeSupported(f)) ?? "";
   private recorder: MediaRecorder | null = null;
   private startedAt = 0;
@@ -118,6 +132,7 @@ export class SpeechRecorder {
     this.continuous = continuous;
     this.handlers = handlers;
     this.pauses = new Pauses(rules);
+    this.maxBytes = rules.maxBytes;
     this.context = new AudioContext();
     this.source = this.context.createMediaStreamSource(stream);
     this.tap = this.context.createScriptProcessor(2048, 1, 1);
@@ -165,11 +180,20 @@ export class SpeechRecorder {
       audioBitsPerSecond: BITS_PER_SECOND,
     });
     const parts: Blob[] = [];
+    let bytes = 0;
+    const max = this.maxBytes;
     recorder.ondataavailable = (event) => {
-      if (event.data.size) parts.push(event.data);
+      if (!event.data.size) return;
+      parts.push(event.data);
+      bytes += event.data.size;
+      // ended as a stretch that ran its time would be: a recorder already
+      // cut still hands over its last slice, which is no reason to cut again
+      if (max && this.recorder === recorder && nearlyFull(bytes, event.data.size, max)) this.act(this.pauses.heardSpeech ? "end" : "idle");
     };
     (recorder as MediaRecorder & { parts: Blob[] }).parts = parts;
-    recorder.start();
+    // weighed a second at a time only where there is a weight to keep under
+    if (max) recorder.start(1_000);
+    else recorder.start();
     this.recorder = recorder;
     this.startedAt = Date.now();
     this.pauses.reset(this.startedAt);
@@ -202,10 +226,47 @@ export class SpeechRecorder {
       this.handlers.onLevel?.(level);
     }
     const event = this.pauses.push(level, now);
+    if (event) this.act(event);
+  }
+
+  private act(event: PauseEvent) {
     if (event === "speech") this.handlers.onSpeech?.();
     else if (event === "end") void this.cut(true, this.continuous);
-    else if (event === "idle") void this.cut(false, true);
+    else if (this.handlers.onSilence) {
+      void this.cut(false, false);
+      this.handlers.onSilence();
+    } else void this.cut(false, true);
   }
+}
+
+/**
+ * The microphone for dictation (src/lib/dictation.ts): one stretch that
+ * runs through every pause until it is finished, or until it reaches
+ * what the server takes in one go (DICTATION_PAUSES), where it ends by
+ * itself and is handed over the same as at Stop.
+ */
+export async function dictationMicrophone(handlers: ClipHandlers): Promise<ClipMicrophone> {
+  const stream = await openMicrophone("dictation");
+  let recorder: SpeechRecorder;
+  try {
+    recorder = new SpeechRecorder(stream, DICTATION_PAUSES, false, {
+      onLevel: handlers.onLevel,
+      onClip: (clip) => handlers.onClip(clip),
+      onSilence: handlers.onSilence,
+    });
+  } catch {
+    stream.getTracks().forEach((track) => track.stop());
+    throw new TroubleError({ code: "no-recorder" });
+  }
+  return {
+    start: () => recorder.start(),
+    finish: () => recorder.finish(),
+    stop: () => recorder.stop(),
+    release: () => {
+      recorder.close();
+      stream.getTracks().forEach((track) => track.stop());
+    },
+  };
 }
 
 // ── a call's ears ──────────────────────────────────────────────────────

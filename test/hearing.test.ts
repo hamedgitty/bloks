@@ -16,9 +16,12 @@ import { after, before, describe, test } from "node:test";
 import type { AppConfig } from "../server/config.ts";
 import { allows } from "../server/agent-cli.ts";
 import {
+  DICTATION_CHOICES,
+  HEAR_MAX_BYTES,
   HEARING_CHOICES,
   HearingError,
   clipName,
+  dictationChoice,
   hear,
   hearer,
   hearingError,
@@ -27,7 +30,17 @@ import {
   nobodyHears,
   transcribe,
 } from "../server/speech.ts";
-import { CALL_PAUSES, MEETING_PAUSES, NoWords, Pauses, loudness, pickEars } from "../src/lib/hearing.ts";
+import {
+  CALL_PAUSES,
+  DICTATION_PAUSES,
+  MEETING_PAUSES,
+  NoWords,
+  Pauses,
+  loudness,
+  nearlyFull,
+  pickDictation,
+  pickEars,
+} from "../src/lib/hearing.ts";
 import { startHarness } from "./helpers/server.ts";
 
 interface Heard {
@@ -101,13 +114,26 @@ describe("who hears", () => {
 
   test("the Mac chosen still leaves the server something to hear with, for voice messages and other devices", () => {
     assert.equal(hearer({ speech: { hearing: "mac", openaiKey: OPENAI } }), "openai");
-    assert.deepEqual(hearingStatus({ speech: { hearing: "mac", openaiKey: OPENAI } }), { choice: "mac", engine: "openai", whisper: false });
+    assert.deepEqual(hearingStatus({ speech: { hearing: "mac", openaiKey: OPENAI } }), {
+      choice: "mac",
+      dictation: "mac",
+      engine: "openai",
+      whisper: false,
+    });
+  });
+
+  test("dictation keeps to the Mac unless the hearer is chosen for it by name (#558)", () => {
+    assert.equal(dictationChoice({}), "mac");
+    assert.equal(dictationChoice({ speech: { dictation: "hearer" } }), "hearer");
+    assert.equal(dictationChoice({ speech: { dictation: "loudly" } }), "mac");
+    assert.equal(hearingStatus({ speech: { openaiKey: OPENAI, dictation: "hearer" } }).dictation, "hearer");
+    assert.deepEqual([...DICTATION_CHOICES], ["mac", "hearer"]);
   });
 
   test("a word that is not a choice reads as automatic, and the status shows the server's address, not a key", () => {
     assert.equal(hearingStatus({ speech: { hearing: "loudly" } }).choice, "auto");
     const status = hearingStatus({ speech: { whisperUrl: "http://studio.local:8000", openaiKey: OPENAI } });
-    assert.deepEqual(status, { choice: "auto", engine: "whisper", whisper: true, whisperUrl: "http://studio.local:8000" });
+    assert.deepEqual(status, { choice: "auto", dictation: "mac", engine: "whisper", whisper: true, whisperUrl: "http://studio.local:8000" });
     assert.ok(!JSON.stringify(status).includes(OPENAI));
     assert.deepEqual([...HEARING_CHOICES], ["auto", "whisper", "elevenlabs", "openai", "mac"]);
   });
@@ -241,6 +267,33 @@ describe("who hears, for this window", () => {
   });
 });
 
+describe("how dictation hears, for this window (#558)", () => {
+  const status = (over: object = {}) => ({ choice: "auto" as const, engine: null, whisper: false, ...over });
+
+  test("in the Mac app the Mac's recognizer dictates, as it always has, even with a hearer set up for calls", () => {
+    // an OpenAI key saved for voices must not quietly start paying for every dictated sentence
+    assert.deepEqual(pickDictation(status({ engine: "openai" }), true), { kind: "mac" });
+    assert.deepEqual(pickDictation(status({ engine: "openai", dictation: "mac" }), true), { kind: "mac" });
+    assert.deepEqual(pickDictation(status(), true), { kind: "mac" });
+    // a server from before the choice says nothing about it, which is the Mac
+    assert.deepEqual(pickDictation(undefined, true), { kind: "mac" });
+  });
+
+  test("the hearer chosen for dictation records and sends, and with none set up the Mac carries on", () => {
+    assert.deepEqual(pickDictation(status({ engine: "whisper", dictation: "hearer" }), true), { kind: "server", by: "whisper" });
+    assert.deepEqual(pickDictation(status({ dictation: "hearer" }), true), { kind: "mac" });
+  });
+
+  test("a browser dictates through the hearer whatever the choice, and with none says what to set up", () => {
+    assert.deepEqual(pickDictation(status({ engine: "elevenlabs" }), false), { kind: "server", by: "elevenlabs" });
+    assert.deepEqual(pickDictation(status({ engine: "elevenlabs", dictation: "mac" }), false), { kind: "server", by: "elevenlabs" });
+    // the Mac chosen for calls still leaves the server's hearer for a browser
+    assert.deepEqual(pickDictation(status({ choice: "mac", engine: "openai" }), false), { kind: "server", by: "openai" });
+    assert.deepEqual(pickDictation(status(), false), { kind: "none" });
+    assert.deepEqual(pickDictation(undefined, false), { kind: "none" });
+  });
+});
+
 describe("where speech starts and stops", () => {
   /**
    * Readings every 50 ms, as speech sounds: inside a span, words with the
@@ -283,6 +336,32 @@ describe("where speech starts and stops", () => {
     const events = run(new Pauses(MEETING_PAUSES), [[0, 120_000]], MEETING_PAUSES.maxMs + 1_000);
     const end = events.find(([, e]) => e === "end")!;
     assert.ok(end[0] >= MEETING_PAUSES.maxMs && end[0] <= MEETING_PAUSES.maxMs + 100);
+  });
+
+  test("dictation carries on through every pause until it is stopped", () => {
+    const events = run(new Pauses(DICTATION_PAUSES), [[500, 3_000], [9_000, 12_000], [40_000, 41_000]], 60_000);
+    assert.deepEqual(events.map(([, e]) => e), ["speech"]);
+  });
+
+  test("dictation ends by itself at two minutes, and silence for as long ends it with nothing to send", () => {
+    // the limit is what the server takes in one go, not a pause
+    const talking = run(new Pauses(DICTATION_PAUSES), [[1_000, 3_000]], DICTATION_PAUSES.maxMs + 1_000);
+    const end = talking.find(([, e]) => e === "end")!;
+    assert.ok(end[0] >= DICTATION_PAUSES.maxMs && end[0] <= DICTATION_PAUSES.maxMs + 100);
+    const silent = run(new Pauses(DICTATION_PAUSES), [], DICTATION_PAUSES.idleMs + 1_000);
+    assert.deepEqual(silent.map(([, e]) => e), ["idle"]);
+    assert.ok(DICTATION_PAUSES.maxMs <= 120_000, "no longer than the two minutes the server waits for a vendor");
+  });
+
+  test("a recording weighed as it grows stops while the next second still fits under what the server takes", () => {
+    const max = DICTATION_PAUSES.maxBytes!;
+    assert.equal(max, HEAR_MAX_BYTES, "the page's limit is the server's own");
+    // a second of speech is a few kilobytes: nowhere near
+    assert.equal(nearlyFull(480_000, 4_000, max), false);
+    // a browser that records far less compressed than asked gets cut in time
+    assert.equal(nearlyFull(max - 300_000, 200_000, max), true);
+    assert.equal(nearlyFull(max - 2 * 200_000, 200_000, max), true);
+    assert.equal(nearlyFull(max - 2 * 200_000 - 1, 200_000, max), false);
   });
 
   test("a steady hum raises the bar instead of reading as one endless sentence", () => {
@@ -350,7 +429,7 @@ describe("through the app", () => {
 
   test("with nothing set up, a recording is refused with what to set up, and nothing is sent anywhere", async () => {
     const config = await h.json("/api/config");
-    assert.deepEqual(config.speech.hearing, { choice: "auto", engine: null, whisper: false });
+    assert.deepEqual(config.speech.hearing, { choice: "auto", dictation: "mac", engine: null, whisper: false });
     const res = await h.fetch("/api/speech/transcribe", { method: "POST", headers: { "content-type": "audio/webm" }, body: WEBM });
     assert.equal(res.status, 409);
     const body = await res.json();
@@ -368,7 +447,19 @@ describe("through the app", () => {
       method: "PUT",
       body: JSON.stringify({ speech: { whisperUrl: `${whisper.url}/v1/audio/transcriptions`, hearing: "whisper" } }),
     });
-    assert.deepEqual(saved.speech.hearing, { choice: "whisper", engine: "whisper", whisper: true, whisperUrl: whisper.url });
+    assert.deepEqual(saved.speech.hearing, { choice: "whisper", dictation: "mac", engine: "whisper", whisper: true, whisperUrl: whisper.url });
+  });
+
+  test("what dictation uses is saved, and a word that is not a choice is refused (#558)", async () => {
+    const bad = await h.fetch("/api/config", { method: "PUT", body: JSON.stringify({ speech: { dictation: "loudly" } }) });
+    assert.equal(bad.status, 400);
+    assert.match((await bad.json()).error, /speech\.dictation is one of mac, hearer/);
+    const saved = await h.json("/api/config", { method: "PUT", body: JSON.stringify({ speech: { dictation: "hearer" } }) });
+    assert.equal(saved.speech.hearing.dictation, "hearer");
+    // the hearer chosen above is kept: one does not reset the other
+    assert.equal(saved.speech.hearing.choice, "whisper");
+    const back = await h.json("/api/config", { method: "PUT", body: JSON.stringify({ speech: { dictation: "mac" } }) });
+    assert.equal(back.speech.hearing.dictation, "mac");
   });
 
   test("a recording comes back as words, from whoever hears", async () => {

@@ -699,8 +699,21 @@ export const WHISPER_MODEL = "whisper-1";
  * browser that records something less compressed. */
 export const HEAR_MAX_BYTES = 8 * 1024 * 1024;
 
+/**
+ * What the microphone in a message box uses in the Mac app, where the
+ * Mac can hear as well as whoever is set up here. The Mac unless the
+ * person says otherwise: it writes as you speak, works offline and costs
+ * nothing, and an OpenAI key saved for voices should not quietly start
+ * paying for every sentence dictated. Anywhere without the Mac's
+ * recognizer, dictation is heard here whatever this says.
+ */
+export const DICTATION_CHOICES = ["mac", "hearer"] as const;
+export type DictationChoice = (typeof DICTATION_CHOICES)[number];
+
 export interface HearingStatus {
   choice: HearingChoice;
+  /** What a message box's microphone uses where both can hear. */
+  dictation: DictationChoice;
   /** Who hears on the server: the one chosen, when it is set up; the
    * first that is, for automatic and for the Mac (whose recognizer only
    * the app's window has, so anything else hears with this); or null. */
@@ -713,6 +726,10 @@ export interface HearingStatus {
 export function hearingChoice(cfg: AppConfig): HearingChoice {
   const saved = cfg.speech?.hearing;
   return (HEARING_CHOICES as readonly string[]).includes(saved ?? "") ? (saved as HearingChoice) : "auto";
+}
+
+export function dictationChoice(cfg: AppConfig): DictationChoice {
+  return cfg.speech?.dictation === "hearer" ? "hearer" : "mac";
 }
 
 /** Who turns speech into text here, or null with nothing set up. */
@@ -731,6 +748,7 @@ export function hearingStatus(cfg: AppConfig): HearingStatus {
   const whisper = whisperUrl(cfg);
   return {
     choice: hearingChoice(cfg),
+    dictation: dictationChoice(cfg),
     engine: hearer(cfg),
     whisper: Boolean(whisper),
     ...(whisper ? { whisperUrl: whisper } : {}),

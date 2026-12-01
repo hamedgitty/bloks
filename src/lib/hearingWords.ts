@@ -4,7 +4,7 @@
 import { useStore } from "@/state/store";
 import { t, type MessageKey } from "@/lib/i18n";
 import { macRecognizerHere } from "@/lib/thisComputer";
-import { pickEars, type Ears, type HearingChoice } from "./hearing";
+import { pickDictation, pickEars, type DictationWay, type Ears, type HearingChoice } from "./hearing";
 import type { Trouble } from "./listen";
 
 /** Who hears you, for this window. */
@@ -12,6 +12,13 @@ export function useEars(): { ears: Ears; macApp: boolean } {
   const { state } = useStore();
   const macApp = macRecognizerHere(Boolean(window.bloks?.speechStart && window.bloks?.meetingStart));
   return { ears: pickEars(state.config?.speech?.hearing, macApp), macApp };
+}
+
+/** How a message box's microphone hears, for this window. Dictation
+ * needs only the helper's dictation mode, not its meeting one. */
+export function useDictationWay(): DictationWay {
+  const { state } = useStore();
+  return pickDictation(state.config?.speech?.hearing, macRecognizerHere(Boolean(window.bloks?.speechStart)));
 }
 
 const HEARD_BY: Record<"mac" | "whisper" | "elevenlabs" | "openai", MessageKey> = {
@@ -51,6 +58,7 @@ const TROUBLE: Record<Exclude<Trouble["code"], "server" | "mac" | "nobody">, Mes
   "mic-busy": "hearing.trouble.micBusy",
   "no-recorder": "hearing.trouble.noRecorder",
   deaf: "hearing.trouble.deaf",
+  silent: "hearing.trouble.silent",
 };
 
 /** Why nothing can hear, said as what to set up. */

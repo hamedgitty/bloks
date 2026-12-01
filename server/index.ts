@@ -28501,7 +28501,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       }
       return;
     }
-    // ── hearing: what you say on a call or in a meeting, as text ──
+    // ── hearing: what you say on a call, in a meeting or into a message box, as text ──
     // The page records a stretch of speech and sends it here as it is;
     // whoever hears for this workspace (server/speech.ts hearer) gets it,
     // with a key the page never sees. Nothing is kept: the bytes live for
@@ -37370,8 +37370,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       // reply read aloud goes to it (server/speech.ts normalizeChatterboxUrl)
       let chatterboxPatch: { chatterboxUrl: string } | null = null;
       // and the same for a Whisper server, which hears what is said on a
-      // call; who hears is one of a few words
-      let hearingPatch: { whisperUrl?: string; hearing?: string } | null = null;
+      // call; who hears, and what dictation uses, are each one of a few words
+      let hearingPatch: { whisperUrl?: string; hearing?: string; dictation?: string } | null = null;
       /** Sections that save themselves, so the empty-patch guard below
        * does not mistake a real write for an empty request. */
       let wroteSomething = false;
@@ -37408,6 +37408,13 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
             return json(res, 400, { error: `speech.hearing is one of ${speech.HEARING_CHOICES.join(", ")}` });
           }
           hearingPatch = { ...hearingPatch, hearing: hearing as string };
+        }
+        const dictation = (body.speech as Record<string, unknown>).dictation;
+        if (dictation !== undefined) {
+          if (!(speech.DICTATION_CHOICES as readonly unknown[]).includes(dictation)) {
+            return json(res, 400, { error: `speech.dictation is one of ${speech.DICTATION_CHOICES.join(", ")}` });
+          }
+          hearingPatch = { ...hearingPatch, dictation: dictation as string };
         }
       }
       // A boolean, not a credential, so it rides outside the string table
