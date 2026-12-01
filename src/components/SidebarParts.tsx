@@ -133,7 +133,11 @@ function LaneMenu({
           dispatch({ type: "openGoal", botId: bot.id, taskId: lane.id });
         })}
       <div className="mx-2 my-1 h-px bg-border" />
-      {busy ? (
+      {/* the team conversation is everyone's on the agent's list, so the
+          server never closes it, and the menu says so rather than offer */}
+      {lane.team ? (
+        <div className="px-2.5 py-1.5 text-small text-muted-foreground">{t("sidebarParts.sharedStaysOpen")}</div>
+      ) : busy ? (
         <div className="px-2.5 py-1.5 text-small text-muted-foreground">{t("sidebarParts.stopItBeforeClosing")}</div>
       ) : (
         item(

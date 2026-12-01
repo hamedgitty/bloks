@@ -1,11 +1,14 @@
-// Read receipts and the Team lock, against the real server.
+// Read receipts, the Team lock and the team conversation itself, against
+// the real server.
 //
 // "Seen by": each person's place in a conversation is kept, said by their
 // own client, shown to everybody in a room or a team conversation, and in
 // a private conversation to its person alone (and the owner, only while
 // the owner may read those). Members are Bloks Team's: when the licence
 // stops being Team's they are paused, told so plainly, nothing is
-// deleted, and they are back when it is Team's again.
+// deleted, and they are back when it is Team's again. And the team
+// conversation is everyone's on the agent's list, so it is one of the
+// owner's tabs that the owner cannot close out from under them.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -14,6 +17,7 @@ import { join } from "node:path";
 
 import { startHarness } from "./helpers/server.ts";
 import { teamPlan } from "./helpers/team-plan.ts";
+import { agentOn, fakeProvider, idle } from "./helpers/turns.ts";
 import { JoinClient } from "../server/join-client.ts";
 
 async function workspace(t: { after(fn: () => unknown): void }) {
@@ -135,4 +139,39 @@ test("Team lapses: members are paused and told why, nothing is lost, and all of 
   assert.equal(back.status, 200);
   assert.ok(back.body.messages.some((m: any) => m.text === "keep this"));
   assert.equal((await as(sam, "/api/member/workspace")).body.paused, undefined);
+});
+
+test("the owner cannot close the team conversation, and clearing it leaves it the team's (GitHub 567)", async (t) => {
+  const { h, joinAs, as } = await workspace(t);
+  const provider = await fakeProvider(t);
+  provider.state.answerAtOnce = true;
+  const chief = await agentOn(h, provider.port, "Chief");
+  const sam = await joinAs("Sam");
+  const team = (who: { deviceToken: string }) => as(who, `/api/member/agents/${chief.id}/team/messages`).then((r) => r.body);
+
+  // Sam starts the team conversation, and it is one of the owner's tabs
+  const said = await as(sam, `/api/member/agents/${chief.id}/team/messages`, { method: "POST", body: { text: "hello team" } });
+  assert.equal(said.status, 202, JSON.stringify(said.body));
+  const owners = await idle(h, chief);
+  const threadId = (await team(sam)).threadId;
+  assert.deepEqual(owners.tasks.filter((t: any) => t.team).map((t: any) => t.id), [threadId]);
+
+  // closing it from the owner's tab is refused, so nothing of it is lost
+  const closed = await h.fetch(`/api/bots/${chief.id}/tasks/${threadId}`, { method: "DELETE" });
+  assert.equal(closed.status, 409);
+  assert.match((await closed.json()).error, /team conversation/);
+  const kept = (await h.json("/api/bots")).bots.find((b: any) => b.id === chief.id);
+  assert.ok(kept.tasks.some((t: any) => t.id === threadId && t.team), "still among the owner's tabs");
+  const again = await team(sam);
+  assert.equal(again.threadId, threadId, "Sam opens the same conversation, not a new one");
+  assert.ok(again.messages.some((m: any) => m.text === "hello team"));
+
+  // cleared, it is emptied for everyone but is still the one Team they share
+  assert.equal((await h.fetch(`/api/bots/${chief.id}/tasks/${threadId}/clear`, { method: "POST" })).status, 200);
+  const cleared = await team(sam);
+  assert.equal(cleared.threadId, threadId);
+  assert.equal(cleared.messages.some((m: any) => m.text === "hello team"), false);
+  const after = (await h.json("/api/bots")).bots.find((b: any) => b.id === chief.id);
+  assert.deepEqual(after.tasks.filter((t: any) => t.team).map((t: any) => t.id), [threadId]);
+  assert.equal(after.tasks.filter((t: any) => t.title === "Team").length, 1, "no second Team beside it");
 });

@@ -1553,11 +1553,15 @@ export class Store {
   }
 
   /** Closing a lane deletes it and its transcript. General, the first
-   * lane, is never closed; it is cleared instead. */
-  deleteTask(botId: string, taskId: string): "ok" | "busy" | "missing" | "general" {
+   * lane, is never closed; it is cleared instead. Nor is the team lane:
+   * it is everyone's on the agent's list, not the owner's alone, and once
+   * closed the next person to open Team would start a new one with none
+   * of what was said in it (GitHub 567). */
+  deleteTask(botId: string, taskId: string): "ok" | "busy" | "missing" | "general" | "team" {
     const bot = this.bot(botId);
     const task = bot?.tasks.find((t) => t.id === taskId);
     if (!bot || !task) return "missing";
+    if (task.team) return "team";
     if (task.busy) return "busy";
     if (task === bot.tasks[0]) return "general";
 
@@ -1583,7 +1587,10 @@ export class Store {
     const task = bot.tasks[index];
     if (task.busy) return "busy";
 
-    bot.tasks[index] = { id: task.id, title: task.title, resumeCursors: {}, createdAt: Date.now() };
+    // A cleared team lane is still the team's: without its mark the owner
+    // would keep an empty lane called Team, and the next person to open
+    // Team would be given a new one beside it.
+    bot.tasks[index] = { id: task.id, title: task.title, resumeCursors: {}, createdAt: Date.now(), ...(task.team ? { team: true } : {}) };
     this.dropTranscript(task.id);
     bot.unread = bot.tasks.some(({ unread }) => unread);
     this.saveBots();

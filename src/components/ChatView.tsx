@@ -683,7 +683,8 @@ export function ChatView({ bot }: { bot: Bot }) {
     }).then((yes) => yes && dispatch({ type: "closeTask", botId: bot.id, taskId }));
   };
   // The open one, or the reason it stays, which the tab's × says by
-  // being a Clear, or by being greyed while it works.
+  // being a Clear, by being greyed while it works, or on the team
+  // conversation by not being there.
   const closeOpen = () => {
     const open = bot.activeTaskId ?? bot.threadId;
     const lane = bot.tasks?.find((t) => t.id === open);
@@ -693,6 +694,8 @@ export function ChatView({ bot }: { bot: Bot }) {
         id: "close-first",
         description: t("chatView.keepsFirst"),
       });
+    } else if (why === "team") {
+      toast.info(t("chatView.staysOpen", { title: lane?.title ?? "" }), { id: "close-team", description: t("chatView.keepsTeam") });
     } else if (why === "working") {
       toast.info(t("chatView.stopBeforeClosing"), { id: "close-working", description: t("chatView.stillWorking", { title: lane?.title ?? "" }) });
     } else closeLane(open);

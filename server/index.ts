@@ -8043,6 +8043,10 @@ async function interruptLane(bot: BotRecord, laneId: string) {
 /** store.deleteTask, counting a lane still getting a turn ready as busy:
  * closed then, the turn would start in a lane that no longer exists. */
 function deleteLane(botId: string, laneId: string): ReturnType<typeof store.deleteTask> {
+  // The team lane is never closed, busy or not, so an agent asking from
+  // its own turn there is told so now rather than promised a close that
+  // could never come.
+  if (store.bot(botId)?.tasks.find((t) => t.id === laneId)?.team) return "team";
   if (claimedLanes.has(laneId)) return "busy";
   const waiting = waitingAgentWords(laneId);
   const outcome = store.deleteTask(botId, laneId);
@@ -30929,6 +30933,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       }
       const outcome = deleteLane(m[1], m[2]);
       if (outcome === "missing") return json(res, 404, { error: "no such task" });
+      if (outcome === "team") return json(res, 409, { error: "The team conversation is shared with everyone on the agent's list, so it stays open" });
       // An agent closing its own conversation is doing it from inside its
       // turn there, so that turn is what keeps it busy: close it when the
       // turn ends rather than refuse.

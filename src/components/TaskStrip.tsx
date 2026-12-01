@@ -42,6 +42,8 @@ export interface TaskChipData {
   context?: LaneContext;
   /** Something landed here that nobody has opened yet. */
   unread?: boolean;
+  /** A team agent's shared conversation, which is never closed. */
+  team?: boolean;
 }
 
 /** 842 tokens reads as itself; larger sums read as 12.3k or 1.2M. Zero
@@ -305,28 +307,36 @@ export function TaskStrip({
             {/* A running conversation cannot be closed or cleared (the
                 server refuses), so its × says so instead of trying; the
                 sidebar's menu says the same. */}
-            <button
-              tabIndex={-1}
-              disabled={task.state === "working"}
-              aria-label={isGeneral ? t("taskStrip.clearNamed", { title: task.title }) : t("taskStrip.closeNamed", { title: task.title })}
-              title={
-                task.state === "working"
-                  ? t("taskStrip.stopItBeforeClosing")
-                  : isGeneral
-                    ? t("taskStrip.clearThisConversation")
-                    : t("taskStrip.closeThisConversation")
-              }
-              onClick={(e) => {
-                e.stopPropagation();
-                (isGeneral ? onClear : onClose)(task.id);
-              }}
-              className={cn(
-                "flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[opacity,background-color] duration-150 hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-30 pointer-coarse:opacity-100",
-                active ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
-              )}
-            >
-              <X size={12} />
-            </button>
+            {/* The team conversation is everyone's on the agent's list, so
+                it has no ×: closing it would end it for all of them, and
+                nothing here could bring it back (GitHub 567). The space
+                stays, so its title sits as every other tab's does. */}
+            {task.team ? (
+              <span aria-hidden className="size-5 shrink-0" />
+            ) : (
+              <button
+                tabIndex={-1}
+                disabled={task.state === "working"}
+                aria-label={isGeneral ? t("taskStrip.clearNamed", { title: task.title }) : t("taskStrip.closeNamed", { title: task.title })}
+                title={
+                  task.state === "working"
+                    ? t("taskStrip.stopItBeforeClosing")
+                    : isGeneral
+                      ? t("taskStrip.clearThisConversation")
+                      : t("taskStrip.closeThisConversation")
+                }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  (isGeneral ? onClear : onClose)(task.id);
+                }}
+                className={cn(
+                  "flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[opacity,background-color] duration-150 hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-30 pointer-coarse:opacity-100",
+                  active ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
+                )}
+              >
+                <X size={12} />
+              </button>
+            )}
             {parted && (
               <span aria-hidden className="pointer-events-none absolute right-0 top-1/2 h-4 w-px -translate-y-1/2 bg-border transition-opacity duration-150 group-hover/tab:opacity-0" />
             )}

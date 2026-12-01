@@ -141,6 +141,13 @@ describe("closing the open one", () => {
     assert.equal(closeRefusal(tasks, "c"), "working");
     assert.equal(closeRefusal(tasks, "b"), null);
   });
+
+  test("the team conversation stays, working or not, as the server keeps it (GitHub 567)", () => {
+    const shared = [...tasks, { id: "team", state: "idle", team: true }, { id: "busy-team", state: "working", team: true }];
+    assert.equal(closeRefusal(shared, "team"), "team");
+    assert.equal(closeRefusal(shared, "busy-team"), "team");
+    assert.equal(closeRefusal(shared, "b"), null);
+  });
 });
 
 describe("the arrows on a focused tab", () => {

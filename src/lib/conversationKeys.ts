@@ -87,14 +87,17 @@ export function keysWhere(): KeysWhere {
 }
 
 /** Why the open conversation cannot be closed, if it cannot. The first
- * is General, which an agent always keeps (TaskStrip.tsx), and one at
- * work is stopped before it is closed, as the server insists. */
+ * is General, which an agent always keeps (TaskStrip.tsx), the team
+ * conversation is everyone's on the agent's list and is kept the same
+ * way, and one at work is stopped before it is closed, as the server
+ * insists. */
 export function closeRefusal(
-  tasks: ReadonlyArray<{ id: string; state: string }>,
+  tasks: ReadonlyArray<{ id: string; state: string; team?: boolean }>,
   open: string,
-): "first" | "working" | null {
+): "first" | "team" | "working" | null {
   const at = tasks.findIndex((t) => t.id === open);
   if (at <= 0) return "first";
+  if (tasks[at].team) return "team";
   return tasks[at].state === "working" ? "working" : null;
 }
 
