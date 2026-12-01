@@ -3656,6 +3656,11 @@ const laneTurns = new Map<string, number>();
 /** The lane turn each lane's current work began in: the turn itself, or
  * for a retry, the backup or a pickup, the one it goes on from. */
 const workSince = new Map<string, number>();
+/** When each lane's current work began, by the clock: the turn itself,
+ * or for a retry, the backup or a pickup, the turn it goes on from. What
+ * the agent said before it belongs to an earlier turn, and is no answer
+ * from this one (saidInWork). */
+const workBegan = new Map<string, number>();
 /** Lanes whose goal is being judged right now, for the chip to say so. */
 const goalJudging = new Set<string>();
 /** The active choice survives client reloads, never transcript/history storage. */
@@ -9162,6 +9167,7 @@ async function startClaimedTurn(
   // when its work began is not known, and every open request holds it.
   if (goesOn) workSince.delete(task.id);
   else workSince.set(task.id, laneTurns.get(task.id)!);
+  if (!goesOn) workBegan.set(task.id, Date.now());
   // the busy flag holds the lane from here
   if (claimedLanes.get(task.id) === claim) claimedLanes.delete(task.id);
   codexDispatches.delete(task.id);
@@ -10363,11 +10369,12 @@ function settleOwners(bot: BotRecord, laneId: string, outcome: { ok: boolean; wh
   const { ok, why, unsent, quiet, stopped } = outcome;
   // a run from a script reads how its conversation's turn really ended
   runs.ended(laneId, { ok, why });
-  // what the agent actually said; a turn that never ran said nothing,
-  // and the last reply in its lane belongs to an earlier one. A turn
-  // that ended on the bare quiet word said that, though the chat never
-  // showed it (quietEnds).
-  const said = unsent ? "" : (outcome.said ?? lastSaid(laneId));
+  // what the agent actually said in this turn; a turn that never ran
+  // said nothing, and one that failed before answering said nothing
+  // either, whatever an earlier turn left as the lane's last reply. A
+  // turn that ended on the bare quiet word said that, though the chat
+  // never showed it (quietEnds).
+  const said = unsent ? "" : (outcome.said ?? saidInWork(laneId));
   // A failed turn may still be answered by a backup engine, so its mail
   // waits a little for that (replyByMail). Nothing picks up a turn that
   // never ran, and a sender left waiting would be emailed whatever the
@@ -16913,6 +16920,20 @@ function lastSaid(threadId: string): string {
   const said = [...store.messagesFor(threadId)]
     .reverse()
     .find((msg) => msg.role === "bot" && msg.kind === "text" && msg.text && !msg.deleted);
+  return said?.text ?? "";
+}
+
+/** The last thing the agent said in its lane's current work, or nothing
+ * when it has not answered yet. A reply from before the work began is an
+ * earlier turn's, and a routine's run that failed on its way in would
+ * otherwise be summarised by it (GitHub 566). Work begun before Bloks
+ * last started has no known beginning, and reads the lane's last reply. */
+function saidInWork(laneId: string): string {
+  const began = workBegan.get(laneId);
+  if (began === undefined) return lastSaid(laneId);
+  const said = [...store.messagesFor(laneId)]
+    .reverse()
+    .find((msg) => msg.role === "bot" && msg.kind === "text" && msg.text && !msg.deleted && msg.at >= began);
   return said?.text ?? "";
 }
 
