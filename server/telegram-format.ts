@@ -270,6 +270,14 @@ function line(source: string): Item {
   return { kind: "line", runs: inline(source) };
 }
 
+/** One line of Markdown as its words and where each goes, every other look
+ * dropped, for a caller that shows the words as data of its own and keeps
+ * only the links (server/telegram-openui.ts). Read the way a reply's line is. */
+export function lineLinks(source: string): Array<{ text: string; url?: string }> {
+  const read = line(source);
+  return read.kind === "line" ? read.runs.map((run) => (run.url ? { text: run.text, url: run.url } : { text: run.text })) : [];
+}
+
 /** The text, read into paragraphs and code blocks. Text that is not
  * Markdown is read as lines and nothing else. */
 function units(text: string, markdown: boolean): Unit[] {

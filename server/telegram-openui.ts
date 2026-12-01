@@ -2,7 +2,7 @@
 import { createParser } from "@openuidev/lang-core";
 import { extractUi, MAX_FENCES, MAX_SOURCE, MAX_STRING, safeHttpUrl, withheldShapes, type UiNode, type UiValue } from "./genui.ts";
 import { GENUI_ROOT, genuiShapes, isOpenUiLang } from "./genui-library.ts";
-import { deliveries, messages } from "./telegram-format.ts";
+import { deliveries, lineLinks, messages } from "./telegram-format.ts";
 import type { Message } from "./store.ts";
 import type { TelegramText } from "./telegram-reply.ts";
 
@@ -22,6 +22,38 @@ function shownMarkdown(s: string): string {
   // The ordinary formatter collapses consecutive blank prose lines. A
   // component value can contain them as data, so read its lines separately.
   return s.split("\n").map((line) => messages(line, true, Number.MAX_SAFE_INTEGER).map((part) => part.plain).join("\n")).join("\n");
+}
+
+/** Runs that go to the same place, or to none, read as one. */
+function joined(runs: Array<{ text: string; url?: string }>): Array<{ text: string; url?: string }> {
+  const out: Array<{ text: string; url?: string }> = [];
+  for (const run of runs) {
+    const last = out.at(-1);
+    if (last && last.url === run.url) last.text += run.text;
+    else out.push({ ...run });
+  }
+  return out;
+}
+
+/** A line of prose as Markdown the formatter reads back as the same words,
+ * with its web links kept as links (#565). Everything else is data, as in
+ * shownMarkdown. `original` is the value before redaction: an address
+ * redaction changed is no longer where the agent pointed, so it is written
+ * out after its words instead, the way the plain fallback writes any link. */
+function proseLine(source: string, original: string, redact: (text: string) => string): string {
+  const meant = joined(lineLinks(source).map(({ text, url }) => {
+    const words = redact(text);
+    if (!url) return { text: words };
+    // A "]" in the words would end the link early once written out.
+    const kept = safeHttpUrl(url) && original.includes(url) && !words.includes("]");
+    return kept ? { text: words, url } : { text: url === text ? words : `${words} (${url})` };
+  }));
+  const shown = meant.map(({ text, url }) => (url ? `[${literal(text)}](${url})` : literal(text))).join("");
+  // Escaped parentheses still count toward where an address ends, so a
+  // line the formatter would read differently is shown with no links.
+  const back = joined(lineLinks(shown));
+  if (back.length === meant.length && back.every((run, i) => run.text === meant[i]!.text && run.url === meant[i]!.url)) return shown;
+  return literal(meant.map(({ text, url }) => (url ? `${text} (${url})` : text)).join(""));
 }
 
 function project(root: UiNode, truncated: boolean, disabled: Set<string>, redact: (text: string) => string): string {
@@ -62,9 +94,20 @@ function project(root: UiNode, truncated: boolean, disabled: Set<string>, redact
     if (truncated && v.length >= MAX_STRING) { limited = true; return undefined; }
     return v;
   };
-  const say = (v: unknown, markdown = false) => {
+  const say = (v: unknown) => {
     const s = string(v);
-    if (s !== undefined && s !== "") emit(markdown ? shownMarkdown(s) : s);
+    if (s !== undefined && s !== "") emit(s);
+  };
+  // Prose is read as prose, the way the same words outside a card are:
+  // line by line with its links, never a code block for having more than
+  // one line. Blank lines may close up as they do in any reply; a value
+  // whose every line counts is a table cell or a CodeBlock, not this.
+  const prose = (v: unknown) => {
+    const s = string(v);
+    if (s === undefined || s === "") return;
+    const value = redact(s);
+    if (!value.trim()) return emit(s);
+    for (const line of value.split(/\r\n?|\n/)) lines.push(proseLine(line, s, redact));
   };
   const labelValue = (label: string, value: unknown, markdown = false) => {
     const s = string(value);
@@ -113,8 +156,8 @@ function project(root: UiNode, truncated: boolean, disabled: Set<string>, redact
     switch (value.type) {
       case "Card": children(p.children); break;
       case "CardHeader": fields("title", "subtitle"); break;
-      case "TextContent": say(p.text, true); break;
-      case "Callout": fields("title"); say(p.description, true); break;
+      case "TextContent": prose(p.text); break;
+      case "Callout": fields("title"); prose(p.description); break;
       case "Separator": break;
       case "Image": {
         say(p.alt);

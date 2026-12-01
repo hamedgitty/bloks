@@ -427,3 +427,34 @@ test("parser 1.1 state defaults show their evaluated value, never the state itse
   assert.doesNotMatch(result.text, /STATE_ONLY_VALUE|\$count|\$weights|\$unused/);
   assert.ok(!text.includes("could not be displayed"));
 });
+
+test("prose keeps its links and its lines, and only a CodeBlock becomes code (#565)", () => {
+  const body = "[Example place](https://example.com/map)\nOpen daily.";
+  const html = (text: string) => messages(text, true).map((part) => part.html).join("\n");
+  const outside = html(body);
+  assert.equal(outside, '<a href="https://example.com/map">Example place</a>\nOpen daily.');
+
+  const place = telegramOpenUi(message(fence(`root = Card([place])\nplace = TextContent(${JSON.stringify(body)})`)), [])!;
+  assert.equal(html(place.text), outside, "the same words inside a card read as they do outside one");
+
+  const code = [
+    "root = Card([c, block])",
+    `c = Callout("info", "Where", ${JSON.stringify("See [the map](https://example.com/a-(b)) first, (2) *then*\n\n- [mail](mailto:hello@example.com) us")})`,
+    `block = CodeBlock("text", ${JSON.stringify(body)})`,
+  ].join("\n");
+  const shown = html(telegramOpenUi(message(fence(code)), [])!.text);
+  assert.ok(shown.includes('See <a href="https://example.com/a-(b)">the map</a> first, (2) then'), shown);
+  // an address the projection does not link is still written out, as data
+  assert.ok(shown.includes("• mail (mailto:hello@example.com) us"), shown);
+  assert.ok(shown.includes("<pre>[Example place](https://example.com/map)\nOpen daily.</pre>"), "a CodeBlock stays code");
+  assert.equal((shown.match(/<pre>/g) ?? []).length, 1, "and nothing else is");
+});
+
+test("a link in prose whose address redaction changed is not a link", () => {
+  const secret = "sk_fixture_SECRET_12345";
+  const code = `root = Card([TextContent(${JSON.stringify(`[Report](https://example.com/${secret})\nDone.`)})])`;
+  const rendered = telegramOpenUi(message(fence(code)), [], (s) => s.replaceAll(secret, "[redacted]"))!;
+  const html = messages(rendered.text, true).map((part) => part.html).join("\n");
+  assert.doesNotMatch(html, /SECRET|<a |<pre>/);
+  assert.ok(html.includes("Report (https://example.com/[redacted])\nDone."), html);
+});
