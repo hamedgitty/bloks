@@ -4036,14 +4036,20 @@ handle("auth:confirm", (_event, reason) => {
   return askHelper(["ask", said]);
 });
 
+// The Mac hears in the person's language: the one chosen in Bloks, or
+// with "System" the Mac's own (electron/resources/speech-helper.swift).
+// Only a language chosen outright is passed. "System" resolved the way
+// the menus resolve it comes to English on a Mac set to Russian, since
+// Bloks is not written in Russian, but the person still speaks it (#558).
+const speechLanguage = () => registry?.prefs?.language ?? null;
 handle("speech:start", (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
-  if (win) startSpeech(win);
+  if (win) startSpeech(win, { language: speechLanguage() });
 });
 handle("speech:stop", () => stopSpeech());
 handle("meeting:start", (event, options) => {
   const win = BrowserWindow.fromWebContents(event.sender);
-  if (win) startMeeting(win, { system: Boolean(options?.system) });
+  if (win) startMeeting(win, { system: Boolean(options?.system), language: speechLanguage() });
 });
 handle("meeting:stop", () => stopMeeting());
 

@@ -2,14 +2,19 @@
 // from HERE (never the harness server) so the Microphone + Speech
 // Recognition permission prompts attribute to the app. Each recording
 // session is one helper process.
+//
+// `language` is the one chosen in Bloks, or null for "System", where the
+// helper listens in the Mac's own preferred languages instead.
 import { spawn } from "node:child_process";
 import { nativeHelper } from "./native-helper.mjs";
 
 let child = null;
 
-export function startSpeech(win) {
+const languageArgs = (language) => (language ? ["--language", language] : []);
+
+export function startSpeech(win, { language = null } = {}) {
   stopSpeech();
-  const proc = spawn(nativeHelper("speech-helper"), [], { stdio: ["ignore", "pipe", "pipe"] });
+  const proc = spawn(nativeHelper("speech-helper"), languageArgs(language), { stdio: ["ignore", "pipe", "pipe"] });
   child = proc;
 
   let buf = "";
@@ -52,9 +57,9 @@ export function stopSpeech() {
 
 let meeting = null;
 
-export function startMeeting(win, { system = false } = {}) {
+export function startMeeting(win, { system = false, language = null } = {}) {
   stopMeeting();
-  const proc = spawn(nativeHelper("speech-helper"), ["--meeting", ...(system ? ["--system"] : [])], {
+  const proc = spawn(nativeHelper("speech-helper"), ["--meeting", ...(system ? ["--system"] : []), ...languageArgs(language)], {
     stdio: ["ignore", "pipe", "pipe"],
   });
   meeting = proc;

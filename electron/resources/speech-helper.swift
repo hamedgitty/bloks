@@ -6,7 +6,11 @@
 // reason: the microphone and speech permission prompts attribute to
 // whichever app owns the process, and that has to say Bloks.
 //
-// Two modes. Dictation (no arguments) is one utterance for the composer.
+// Both listen in the person's language: --language names the one chosen
+// in Bloks, and without it the Mac's own preferred languages are tried
+// (listeningLocale, below).
+//
+// Two modes. Dictation (no --meeting) is one utterance for the composer.
 // The contract with electron/speech.mjs, one JSON object per line:
 //
 //   {"partial":true,"text":"…"}   recognition in progress
@@ -327,13 +331,52 @@ func runMeeting(_ recognizer: SFSpeechRecognizer, system: Bool) {
 
 // ── start ─────────────────────────────────────────────────────────────
 
+/// The language to listen in. The one chosen in Bloks when the person
+/// chose one, then the Mac's own preferred languages in order, and US
+/// English only when the recognizer speaks none of them. Listening in
+/// English to someone speaking Russian writes confident nonsense, which
+/// is worse than saying the language is not there (#558).
+///
+/// Each is matched against what the recognizer supports: exactly first
+/// ("pt-BR", "ru-RU"), then by the language alone in the Mac's own region
+/// ("es" in Mexico is es-MX), then in the language's home country, then
+/// anywhere, so a choice that names no region, or a script
+/// ("zh-Hans-CN"), still finds one.
+func listeningLocale(chosen: String?) -> Locale {
+  let supported = SFSpeechRecognizer.supportedLocales()
+  func key(_ id: String) -> String { id.replacingOccurrences(of: "_", with: "-").lowercased() }
+  func language(_ id: String) -> String { String(key(id).split(separator: "-").first ?? "") }
+  var byId: [String: Locale] = [:]
+  for locale in supported { byId[key(locale.identifier)] = locale }
+  let region = Locale.current.regionCode?.lowercased()
+  // where a language is most at home when that is not its own code:
+  // German is de-DE by its name, but English is not en-EN, and without
+  // these the alphabet picks en-AE and de-AT
+  let homes = ["en": "us", "ja": "jp", "zh": "cn", "ko": "kr", "pt": "br", "uk": "ua", "he": "il", "el": "gr", "cs": "cz", "da": "dk", "sv": "se", "nb": "no", "vi": "vn", "hi": "in", "ar": "sa", "ms": "my", "ca": "es"]
+  let wanted = (chosen.map { [$0] } ?? []) + Locale.preferredLanguages
+  for raw in wanted {
+    if let exact = byId[key(raw)] { return exact }
+    let lang = language(raw)
+    guard !lang.isEmpty else { continue }
+    if let region, let local = byId["\(lang)-\(region)"] { return local }
+    if let home = byId["\(lang)-\(homes[lang] ?? lang)"] { return home }
+    let anywhere = supported.filter { language($0.identifier) == lang }.sorted { $0.identifier < $1.identifier }
+    if let first = anywhere.first { return first }
+  }
+  return Locale(identifier: "en-US")
+}
+
 let arguments = CommandLine.arguments
 let meeting = arguments.contains("--meeting")
 let systemSound = arguments.contains("--system")
+/// The language chosen in Bloks, when one was (electron/speech.mjs).
+let chosenLanguage: String? = arguments.firstIndex(of: "--language").flatMap { index in
+  index + 1 < arguments.count ? arguments[index + 1] : nil
+}
 
 SFSpeechRecognizer.requestAuthorization { status in
   guard status == .authorized else { die("speech-not-authorized") }
-  guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
+  guard let recognizer = SFSpeechRecognizer(locale: listeningLocale(chosen: chosenLanguage)),
     recognizer.isAvailable
   else { die("recognizer-unavailable") }
   DispatchQueue.main.async {
