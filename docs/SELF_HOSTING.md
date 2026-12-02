@@ -54,6 +54,7 @@ not need to be trusted with one.
 | `BLOKS_OWNER_TERMINAL=1` | Your own paired devices (desktop app, iPhone, browser) may open terminals on this server. Off unless set. Never a member's device, a device nobody paired, or an agent. Has no effect in the desktop app, whose computer's shell is never reachable from a device. |
 | `BLOKS_SERVER_UPDATES=off` | Settings, About and `bloks-server update` check for new versions but never install one. |
 | `BLOKS_DATA_DIR` | Where the workspace lives. Defaults to `~/.bloks` of the account Bloks runs as. |
+| `BLOKS_KEYS_FILE`, `BLOKS_KEYS_FILE_ATOMIC=1` | An optional, trusted, atomically published file that can be offered for transcription only. See [the transcription key source](#a-transcription-key-source). |
 | `BLOKS_PORT` | The port. Defaults to 8799. |
 | `BLOKS_COMPUTER_NAME` | The name your devices show for this server. Defaults to its host name. |
 | `BLOKS_PUBLIC_URL` | Where your devices reach this server your own way: an https address behind your reverse proxy or tunnel, or an http one on your VPN or network, port and all. Commas for more than one. `bloks-server pair` hands a device this address. No path: Bloks is served from the root of it. |
@@ -62,6 +63,31 @@ not need to be trusted with one.
 | `BLOKS_MODEL_URL` | An OpenAI-compatible model server's `/v1` root (vLLM, llama.cpp, LM Studio, LiteLLM, a self-hosted Qwen), listed as an engine. With `BLOKS_MODEL_KEY` (if it takes one), `BLOKS_MODEL_NAME` (what the app calls it), `BLOKS_MODEL_TOOLS=1` (its model calls tools), `BLOKS_MODEL_VISION=1` (it sees pictures) and `BLOKS_MODEL_EFFORT=1` (it takes a reasoning effort, sent as `reasoning_effort`). Read each start, never written to `config.json`. |
 | `BLOKS_BROWSER` | The Chrome the [Bloks browser](#the-bloks-browser-on-your-server) runs on, by its full path, when it is not where Chrome, Chromium, Brave or Edge usually install. `off` turns the Bloks browser off on this server. |
 | `BLOKS_HOSTED=1` | **Only for managed hosting.** Says a provider runs this machine for you. Do not set it on a server of your own (see below). |
+
+### A transcription key source
+
+On Linux with procfs mounted, an operator may set `BLOKS_KEYS_FILE` to an
+absolute path and `BLOKS_KEYS_FILE_ATOMIC=1` to attest that every writer
+publishes complete private files by atomic replacement. The file holds an
+`OPENAI_API_KEY=value` assignment; Bloks does not evaluate it as shell.
+Never set the attestation for a file that an editor, agent, restore job, or
+rotation can write in place. Two matching reads do not establish completeness.
+Restrict who can read and publish it, and coordinate rotation and restoration.
+Bloks cannot enforce that contract against processes with permission to
+replace the file or the privileges to bypass it.
+
+The owner can approve the named source in Settings, Voices on a paired device
+or signed-in owner browser. That grants transcription only; the owner must
+also select OpenAI for hearing. The binding does not enable voice generation
+or automatic fallback. It follows complete rotations at the same resolved
+path; moving to another source requires fresh approval. Stopping use revokes
+the binding, not an independently approved key or the stored source file.
+An unavailable or unqualified source cannot be used. Other platforms and
+Linux without a usable procfs currently leave this source unavailable.
+After a built-in workspace restore or move, the owner must approve the
+source again. A raw data-directory or whole-machine restore is outside
+that safeguard: keep the source unqualified until its storage permission,
+complete provenance and current approval have been checked independently.
 
 ## What stays with managed hosting, and why
 

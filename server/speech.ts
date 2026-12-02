@@ -20,6 +20,7 @@ import { Readable } from "node:stream";
 
 import type { AppConfig } from "./config.ts";
 import { isHosted } from "./hosted.ts";
+import { keysFileSnapshot } from "./keys-file.ts";
 
 export const VOICE_PROVIDERS = ["elevenlabs", "openai", "fish", "xai", "chatterbox", "system"] as const;
 export type VoiceProvider = (typeof VOICE_PROVIDERS)[number];
@@ -196,6 +197,49 @@ function openaiKey(cfg: AppConfig): string | undefined {
   // money are the worst kind
   if (cfg.speech?.useDiscoveredOpenAI) return discoveredOpenAIKey()?.key;
   return undefined;
+}
+
+/** Where a key for hearing alone can come from: the keys file named at
+ * launch (server/keys-file.ts). */
+export const HEARING_KEY_SOURCES = ["file"] as const;
+export type HearingKeySource = (typeof HEARING_KEY_SOURCES)[number];
+
+/** Whether the person allowed a found key for hearing alone. Its own yes,
+ * apart from useDiscoveredOpenAI, which also gives agents OpenAI's voices,
+ * billed per character: this one turns speech into text and nothing
+ * else, so nothing that speaks ever reads it. */
+function hearingKeyAllowed(cfg: AppConfig): boolean {
+  return cfg.speech?.hearingKey?.source === "file" && Boolean(cfg.speech.hearingKey.id);
+}
+
+/** The OpenAI key that hears: one saved or consented for speech, as
+ * before, else the keys file's, when the person allowed it for hearing.
+ * Read at each use, so a key rotated in the file is the next one used. */
+function hearingOpenAIKey(cfg: AppConfig): string | undefined {
+  const existing = openaiKey(cfg);
+  if (existing) return existing;
+  if (hearingChoice(cfg) !== "openai" || !hearingKeyAllowed(cfg)) return undefined;
+  const snapshot = keysFileSnapshot();
+  return snapshot && snapshot.id === cfg.speech?.hearingKey?.id ? snapshot.key : undefined;
+}
+
+/** The key for hearing alone as the owner's Settings shows it: allowed or
+ * offered, from which file, and whether a key is there now. Never the key,
+ * and nothing else from the file. */
+export function hearingKeyStatus(cfg: AppConfig): {
+  hearingKey?: { source: HearingKeySource; label: string; found: boolean };
+  hearingKeyOffer?: { source: HearingKeySource; label: string; id: string };
+} {
+  const snapshot = keysFileSnapshot();
+  const bound = cfg.speech?.hearingKey;
+  const result: ReturnType<typeof hearingKeyStatus> = {};
+  if (bound?.id && bound.label) {
+    result.hearingKey = { source: "file", label: bound.label, found: snapshot?.id === bound.id };
+  }
+  if (snapshot && snapshot.id !== bound?.id) {
+    result.hearingKeyOffer = { source: "file", label: snapshot.label, id: snapshot.id };
+  }
+  return result;
 }
 
 /** xAI's voice key: one saved for speech, else the Grok engine's. Unlike
@@ -453,6 +497,10 @@ export function speechConfigured(cfg: AppConfig): {
   openaiAvailable?: "env" | "codex";
   /** What turns speech into text, and what it could be. */
   hearing: HearingStatus;
+  /** A found key allowed for hearing alone, and whether it is there now. */
+  hearingKey?: { source: HearingKeySource; label: string; found: boolean };
+  /** A found key that could hear, awaiting the person's yes. */
+  hearingKeyOffer?: { source: HearingKeySource; label: string; id: string };
 } {
   const discovered = cfg.speech?.openaiKey ? null : discoveredOpenAIKey();
   const consented = Boolean(cfg.speech?.useDiscoveredOpenAI);
@@ -470,6 +518,7 @@ export function speechConfigured(cfg: AppConfig): {
     ...(discovered && consented ? { openaiSource: discovered.source } : {}),
     ...(discovered && !consented ? { openaiAvailable: discovered.source } : {}),
     hearing: hearingStatus(cfg),
+    ...hearingKeyStatus(cfg),
   };
 }
 
@@ -708,6 +757,7 @@ export interface HearingStatus {
   whisper: boolean;
   /** Not a secret: the person's own server, shown so the field prefills. */
   whisperUrl?: string;
+  openaiSource?: "pasted" | "environment" | "codex" | "hearing-file";
 }
 
 export function hearingChoice(cfg: AppConfig): HearingChoice {
@@ -720,7 +770,7 @@ export function hearer(cfg: AppConfig): Hearer | null {
   const ready: Record<Hearer, boolean> = {
     whisper: Boolean(whisperUrl(cfg)),
     elevenlabs: Boolean(cfg.speech?.elevenlabsKey),
-    openai: Boolean(openaiKey(cfg)),
+    openai: Boolean(hearingOpenAIKey(cfg)),
   };
   const choice = hearingChoice(cfg);
   if (choice === "whisper" || choice === "elevenlabs" || choice === "openai") return ready[choice] ? choice : null;
@@ -729,9 +779,17 @@ export function hearer(cfg: AppConfig): Hearer | null {
 
 export function hearingStatus(cfg: AppConfig): HearingStatus {
   const whisper = whisperUrl(cfg);
+  const engine = hearer(cfg);
+  const discovered = cfg.speech?.useDiscoveredOpenAI ? discoveredOpenAIKey() : null;
+  const openaiSource = engine !== "openai" ? undefined
+    : cfg.speech?.openaiKey ? "pasted"
+    : discovered?.source === "env" ? "environment"
+    : discovered?.source === "codex" ? "codex"
+    : "hearing-file";
   return {
     choice: hearingChoice(cfg),
-    engine: hearer(cfg),
+    engine,
+    ...(openaiSource ? { openaiSource } : {}),
     whisper: Boolean(whisper),
     ...(whisper ? { whisperUrl: whisper } : {}),
   };
@@ -739,7 +797,16 @@ export function hearingStatus(cfg: AppConfig): HearingStatus {
 
 /** Why nothing can hear, said as the thing to set up. */
 export function nobodyHears(cfg: AppConfig): string {
-  switch (hearingChoice(cfg)) {
+  const choice = hearingChoice(cfg);
+  if (choice === "auto" && hearingKeyAllowed(cfg) && !openaiKey(cfg)) {
+    return hearingKeyStatus(cfg).hearingKey?.found
+      ? "An OpenAI transcription key is approved. Select OpenAI in Settings, Voices to use it."
+      : "The approved transcription key is unavailable. Check its source in Settings, Voices.";
+  }
+  if (choice === "openai" && hearingKeyAllowed(cfg) && !openaiKey(cfg)) {
+    return "The approved transcription key is unavailable. Check its source in Settings, Voices.";
+  }
+  switch (choice) {
     case "whisper":
       return "Hearing is set to your Whisper server, but none is saved. Add its address in Settings, Voices.";
     case "elevenlabs":
@@ -845,9 +912,12 @@ export async function hear(cfg: AppConfig, audio: Uint8Array, mime: string, name
     url = `${elevenlabsBase()}/v1/speech-to-text`;
     headers = { "xi-api-key": cfg.speech!.elevenlabsKey! };
   } else if (by === "openai") {
+    // read once for this recording: the file can change after hearer()
+    const key = hearingOpenAIKey(cfg);
+    if (!key) throw new HearingError(nobodyHears(cfg), null);
     form.append("model", OPENAI_TRANSCRIBE_MODEL);
     url = `${openaiBase()}/v1/audio/transcriptions`;
-    headers = { authorization: `Bearer ${openaiKey(cfg)}` };
+    headers = { authorization: `Bearer ${key}` };
   } else {
     form.append("model", WHISPER_MODEL);
     form.append("response_format", "json");

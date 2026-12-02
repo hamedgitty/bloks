@@ -97,6 +97,9 @@ export async function startHarness(extraEnv: Record<string, string> = {}): Promi
         BLOKS_COMPOSIO_REALTIME: "ws://127.0.0.1:9",
         BLOKS_BOX_TOKEN: "",
         OPENAI_API_KEY: "",
+        // nor a keys file of the person's own (server/keys-file.ts)
+        BLOKS_KEYS_FILE: "",
+        BLOKS_KEYS_FILE_ATOMIC: "",
         ANTHROPIC_API_KEY: "",
         CURSOR_API_KEY: "",
         CURSOR_AUTH_TOKEN: "",

@@ -78,6 +78,8 @@ test("the web door: who signs in, as whom, and every way it is refused", async (
   t.after(() => rmSync(home, { recursive: true, force: true }));
   mkdirSync(join(home, ".bloks"), { recursive: true });
   writeFileSync(join(home, ".bloks", "config.json"), JSON.stringify({ profile: { name: "Hamed" }, ...licence.config }));
+  const hearingFile = join(home, "hearing-fixture.env");
+  writeFileSync(hearingFile, "OPENAI_API_KEY=test-only-web-door-key\n");
   const port = await freePort();
   const door = `http://127.0.0.1:${port}`;
   const h = await startHarness({
@@ -93,6 +95,8 @@ test("the web door: who signs in, as whom, and every way it is refused", async (
     BLOKS_OIDC_ADMIN_GROUP: "bloks-admins",
     BLOKS_OIDC_AUTO_CREATE: "1",
     BLOKS_OIDC_NAME: "Authentik",
+    BLOKS_KEYS_FILE: hearingFile,
+    BLOKS_KEYS_FILE_ATOMIC: "1",
   });
   t.after(() => h.stop());
   for (let i = 0; i < 100; i++) {
@@ -133,6 +137,13 @@ test("the web door: who signs in, as whom, and every way it is refused", async (
     assert.ok(!signed.callback.includes(idp.state.lastTokenRequest!.code_verifier));
     const session = await owner.json("/auth/session");
     assert.equal(session.body.as.role, "owner");
+    if (process.platform === "linux") {
+      const offer = (await owner.json("/api/config")).body.speech.hearingKeyOffer;
+      assert.ok(offer.id);
+      assert.equal((await owner.json("/api/speech/hearing-key", { method: "PUT", headers: { authorization: "Bearer other" }, body: { source: "file", id: offer.id } })).status, 403);
+      assert.equal((await owner.json("/api/speech/hearing-key", { method: "PUT", body: { source: "file", id: offer.id } })).status, 200);
+      assert.equal((await owner.json("/api/speech/hearing-key", { method: "DELETE" })).status, 200);
+    }
     assert.equal((await owner.fetch("/api/bots")).status, 200);
     // an Authorization header means nothing through this door: the cookie is
     // who you are, and without it nobody

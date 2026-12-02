@@ -101,7 +101,7 @@ describe("who hears", () => {
 
   test("the Mac chosen still leaves the server something to hear with, for voice messages and other devices", () => {
     assert.equal(hearer({ speech: { hearing: "mac", openaiKey: OPENAI } }), "openai");
-    assert.deepEqual(hearingStatus({ speech: { hearing: "mac", openaiKey: OPENAI } }), { choice: "mac", engine: "openai", whisper: false });
+    assert.deepEqual(hearingStatus({ speech: { hearing: "mac", openaiKey: OPENAI } }), { choice: "mac", engine: "openai", openaiSource: "pasted", whisper: false });
   });
 
   test("a word that is not a choice reads as automatic, and the status shows the server's address, not a key", () => {

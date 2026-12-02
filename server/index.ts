@@ -28486,6 +28486,45 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         return json(res, 502, { error: redactSecrets(e instanceof Error ? e.message : String(e)) });
       }
     }
+    // A key for hearing alone, found where the person keeps it: an OpenAI
+    // key in the keys file named at launch (server/keys-file.ts) turns
+    // speech into text once the owner says yes, and gives nothing else, no
+    // voices and no other use. Saying yes is the owner's alone, on a device
+    // of their own: a paired phone or browser, Bloks Cloud, or the web door.
+    // Bare loopback is not proof of identity, even on the desktop. Never an
+    // agent's credential, and never the server's local key, which any
+    // process of this account can read (server/local-key.ts). Taking it
+    // back only narrows what Bloks may do, so the local key may do that.
+    if (path === "/api/speech/hearing-key" && (method === "PUT" || method === "DELETE")) {
+      if (asAgent || namesMember()) return json(res, 403, { error: "that is the person's" });
+      if (!local && !ownerDevice) return json(res, 403, { error: "that is the person's" });
+      if (method === "DELETE" && !ownerDevice && !(local && LOCAL_KEY !== null && carriesLocalKey(req, LOCAL_KEY))) {
+        return json(res, 403, { error: "Only you can stop using this key." });
+      }
+      if (method === "PUT") {
+        if (!ownerDevice || req.headers["x-bloks-local"] !== undefined) {
+          return json(res, 403, {
+            error: "Only you can allow this, in Settings, Voices, from Bloks on your phone or in a browser you signed in to it with.",
+          });
+        }
+        const body = await readBody(req);
+        if (!(speech.HEARING_KEY_SOURCES as readonly unknown[]).includes(body.source) || typeof body.id !== "string") {
+          return json(res, 400, { error: `source is one of ${speech.HEARING_KEY_SOURCES.join(", ")}` });
+        }
+        const offer = speech.hearingKeyStatus(cfg).hearingKeyOffer;
+        if (!offer || offer.id !== body.id) {
+          return json(res, 409, { error: "The offered key source changed or is unavailable. Reopen Settings and try again." });
+        }
+        Object.assign(cfg, saveConfig({ speech: { hearingKey: { source: "file", id: offer.id, label: offer.label, at: Date.now() } } }));
+        record({ at: Date.now(), kind: "settings.changed", actor: "you", summary: "Hearing: may use the OpenAI key in the keys file" });
+      } else if (cfg.speech?.hearingKey) {
+        Object.assign(cfg, saveConfig({ speech: { hearingKey: undefined } }));
+        record({ at: Date.now(), kind: "settings.changed", actor: "you", summary: "Hearing: no longer uses the OpenAI key in the keys file" });
+      }
+      const status = configStatus();
+      broadcast({ kind: "config", ...status });
+      return json(res, 200, status);
+    }
 
     // ── the Local VM: status, setup, lifecycle ──
     if (method === "GET" && path === "/api/local-vm") {

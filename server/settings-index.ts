@@ -236,6 +236,7 @@ export const SETTINGS_PAGE_INDEX = [] = [
       "settingsPages.voices.row.fishAudioApiKey",
       "settingsPages.voices.row.xaiApiKey",
       "settingsPages.voices.row.hearing",
+      "settingsPages.voices.row.hearingKey",
       "settingsPages.voices.row.whisperServer",
       "settingsPages.voices.row.chatterboxServer",
     ],

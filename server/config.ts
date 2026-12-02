@@ -114,6 +114,12 @@ export interface AppConfig {
     /** The user's explicit yes to using a key discovered in the
      * environment or Codex's auth file for voice billing. */
     useDiscoveredOpenAI?: boolean;
+    /** The owner's yes, given on a device of their own, to an OpenAI key
+     * found in the keys file named at launch (server/keys-file.ts), for
+     * turning speech into text and nothing else. Where the key is and
+     * when they said yes; never the key. Saved and cleared only by
+     * /api/speech/hearing-key, never by a config write. */
+    hearingKey?: { source: "file"; id: string; label: string; at: number };
   };
   /** `sleepAfter`: minutes without work before Bloks puts an agent's
    * cloud computer to sleep (billing stops, the disk stays). 0 never. */

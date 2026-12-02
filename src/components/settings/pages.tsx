@@ -266,7 +266,12 @@ function HearingGroup() {
     ["openai", "OpenAI"],
     ...(macApp || choice === "mac" ? [["mac", t("pages.hearing.mac")] as [HearingChoice, string]] : []),
   ];
-  const now = ears.kind === "none" ? missingText(ears.missing) : t(HEARING_NOW[ears.kind === "server" ? ears.by : "mac"]);
+  const binding = state.config?.speech?.hearingKey;
+  const now = ears.kind === "none"
+    ? choice === "auto" && binding
+      ? binding.found ? t("pages.hearingKey.select") : t("pages.hearingKey.missing", { file: binding.label })
+      : missingText(ears.missing)
+    : t(HEARING_NOW[ears.kind === "server" ? ears.by : "mac"]);
 
   return (
     <SettingsGroup title={t("pages.hearingTitle")} footnote={t("pages.hearingFootnote")}>
@@ -285,6 +290,7 @@ function HearingGroup() {
           </SettingsSelect>
         }
       />
+      <HearingKeyRow />
       <LocalServerRow
         field="whisperUrl"
         rowId="whisper-server"
@@ -294,6 +300,86 @@ function HearingGroup() {
         removeLabel={t("pages.removeTheWhisperServer")}
       />
     </SettingsGroup>
+  );
+}
+
+/**
+ * An OpenAI key the person already keeps in a file of their own (the
+ * keys file the server was started with), offered for hearing alone:
+ * which file, what it is for and who pays, before anything is used. Only
+ * an owner's own device can say yes (server/index.ts, hearing-key); Not
+ * now saves nothing, and the offer is there again next time.
+ */
+function HearingKeyRow() {
+  const { state, dispatch } = useStore();
+  const speech = state.config?.speech;
+  const bound = speech?.hearingKey;
+  const offer = speech?.hearingKeyOffer;
+  const [later, setLater] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!bound && (!offer || later)) return null;
+  const file = (bound ? bound.label : offer?.label) || t("pages.hearingKey.theKeysFile");
+  const provider = speech?.hearing?.engine === "openai" ? "OpenAI"
+    : speech?.hearing?.engine === "elevenlabs" ? "ElevenLabs"
+    : speech?.hearing?.engine === "whisper" ? "Whisper" : t("pages.hearingKey.none");
+  const sourceName = speech?.hearing?.openaiSource === "hearing-file" ? t("pages.hearingKey.sourceFile")
+    : speech?.hearing?.openaiSource === "pasted" ? t("pages.hearingKey.sourcePasted")
+    : speech?.hearing?.openaiSource === "environment" ? t("pages.hearingKey.sourceEnvironment")
+    : speech?.hearing?.openaiSource === "codex" ? t("pages.hearingKey.sourceCodex") : t("pages.hearingKey.none");
+
+  const send = (method: "PUT" | "DELETE") => {
+    setBusy(true);
+    setError(null);
+    api("/api/speech/hearing-key", { method, ...(method === "PUT" ? { body: JSON.stringify({ source: offer?.source, id: offer?.id }) } : {}) })
+      .then((status) => dispatch({ type: "configStatus", config: status }))
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <SettingRow
+      label={t("settingsPages.voices.row.hearingKey")}
+      error={error}
+      description={
+        <>
+        {bound ? (
+          <>
+            <span className={bound.found ? "text-success" : undefined}>
+              {bound.found ? t("pages.hearingKey.using", { file }) : t("pages.hearingKey.missing", { file })}
+            </span>
+            {bound.found && speech?.hearing?.choice !== "openai" && <span className="block">{t("pages.hearingKey.select")}</span>}
+            {offer && <span className="block">{t("pages.hearingKey.found", { file: offer.label })} {t("pages.hearingKey.offer")}</span>}
+          </>
+        ) : (
+          <>
+            <span className="block font-medium text-foreground">{t("pages.hearingKey.found", { file })}</span>
+            <span className="mt-0.5 block">{t("pages.hearingKey.offer")}</span>
+          </>
+        )}
+        <span className="block">{t("pages.hearingKey.effective", { provider, source: sourceName })}</span>
+        </>
+      }
+      control={
+        bound ? (
+          <>
+            {offer && <Button variant="brand" size="sm" disabled={busy} onClick={() => send("PUT")}>{t("pages.hearingKey.use")}</Button>}
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => send("DELETE")}>
+              {t("pages.stopUsingIt")}
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => setLater(true)}>
+              {t("pages.hearingKey.notNow")}
+            </Button>
+            <Button variant="brand" size="sm" disabled={busy} onClick={() => send("PUT")}>
+              {busy ? <Loader2 size={13} className="animate-spin" /> : t("pages.hearingKey.use")}
+            </Button>
+          </>
+        )
+      }
+    />
   );
 }
 

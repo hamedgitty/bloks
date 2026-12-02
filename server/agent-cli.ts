@@ -398,6 +398,8 @@ export const NEVER = [
   "/api/calls",
   // turning the person's recorded speech into text, on their key
   "/api/speech/transcribe",
+  // and which key that is: allowing one found in a file, or taking it back
+  "/api/speech/hearing-key",
   "/api/terminal",
   "/api/usage",
   // the person's plan and the way to their billing, which their own

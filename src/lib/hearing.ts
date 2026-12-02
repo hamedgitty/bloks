@@ -22,6 +22,7 @@ export interface HearingStatus {
   engine: Hearer | null;
   whisper: boolean;
   whisperUrl?: string;
+  openaiSource?: "pasted" | "environment" | "codex" | "hearing-file";
 }
 
 /** Who will hear you here: the server's hearer, the Mac's own recognizer,

@@ -8,8 +8,10 @@
 // crypto on the other.
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { gunzipSync } from "node:zlib";
 
@@ -129,9 +131,12 @@ let relay: ReturnType<typeof stubRelay>;
 let sealKey: Buffer;
 let openKey: Buffer;
 let deviceId = "";
+const hearingHome = mkdtempSync(join(tmpdir(), "relay-hearing-"));
 
 before(async () => {
-  h = await startHarness();
+  const hearingFile = join(hearingHome, "key.env");
+  writeFileSync(hearingFile, "OPENAI_API_KEY=test-only-relay-key\n");
+  h = await startHarness({ BLOKS_KEYS_FILE: hearingFile, BLOKS_KEYS_FILE_ATOMIC: "1" });
 
   // pair a device the honest way, so the Mac holds a real digest and the
   // test holds the token only a phone would have
@@ -161,6 +166,7 @@ before(async () => {
 after(async () => {
   relay?.server.close();
   await h?.stop();
+  rmSync(hearingHome, { recursive: true, force: true });
 });
 
 async function waitUntil<T>(check: () => T | undefined | false, timeoutMs = 10_000): Promise<T | undefined> {
@@ -256,6 +262,22 @@ describe("the relay link", () => {
     relay.ask("ask-4", seal(sealKey, deviceId, { method: "GET", path: "/../etc/passwd" }));
     const fourth = await waitUntil(() => relay.results.get("ask-4"));
     assert.equal(fourth!.status, 404);
+  });
+
+  test("a paired owner can approve and revoke the hearing source over the relay", { skip: process.platform !== "linux" }, async () => {
+    const offer = (await h.json("/api/config")).speech.hearingKeyOffer;
+    assert.ok(offer?.id);
+    relay.ask("hearing-grant", seal(sealKey, deviceId, {
+      method: "PUT", path: "/api/speech/hearing-key",
+      body: { source: "file", id: offer.id }, ts: Date.now(), nonce: randomUUID(),
+    }));
+    const grant = await waitUntil(() => relay.results.get("hearing-grant"));
+    assert.equal((open(openKey, peek(grant!.payload)!) as { status: number }).status, 200);
+    relay.ask("hearing-revoke", seal(sealKey, deviceId, {
+      method: "DELETE", path: "/api/speech/hearing-key", ts: Date.now(), nonce: randomUUID(),
+    }));
+    const revoke = await waitUntil(() => relay.results.get("hearing-revoke"));
+    assert.equal((open(openKey, peek(revoke!.payload)!) as { status: number }).status, 200);
   });
 
   test("the build a phone names inside its sealed request shows on the Mac's device list", async () => {
