@@ -1,8 +1,9 @@
 // The return address of a Telegram message held while Bloks drains.
 // It belongs to that queued request, never to later turns in the lane.
 import type { Message, Store } from "./store.ts";
-import { send, TelegramError, type TelegramState } from "./telegram.ts";
+import { mayHaveArrived, send, TelegramError, type TelegramState } from "./telegram.ts";
 import { botWords, telegramReply, type TelegramText } from "./telegram-reply.ts";
+import type { NoticeDelivery } from "./telegram-notices.ts";
 import { telegramOpenUi } from "./telegram-openui.ts";
 
 export interface TelegramReply {
@@ -29,10 +30,13 @@ export class TelegramReturns {
   private files?: (laneId: string, chatId: number, said: Message[], reply: TelegramReply) => Promise<void>;
   private sends = new Set<Promise<void>>();
   private redact: (text: string) => string;
+  private told?: (laneId: string, reply: TelegramReply, text: string, delivery: NoticeDelivery) => void;
 
   /** `files` sends what the turn left after its answer has gone. Only
    * then: an answer that did not arrive should not be followed by files
-   * with nothing to say what they are. */
+   * with nothing to say what they are. `told` hears of a stand-in sent
+   * for an answer that had no words, and how it went, so the agent's
+   * next turn can be told (server/telegram-notices.ts). */
   constructor(
     store: Store,
     state: (laneId: string, reply: TelegramReply) => TelegramState,
@@ -40,6 +44,7 @@ export class TelegramReturns {
     notice: (laneId: string, text: string) => void,
     files?: (laneId: string, chatId: number, said: Message[], reply: TelegramReply) => Promise<void>,
     redact: (text: string) => string = (text) => text,
+    told?: (laneId: string, reply: TelegramReply, text: string, delivery: NoticeDelivery) => void,
   ) {
     this.store = store;
     this.state = state;
@@ -47,6 +52,7 @@ export class TelegramReturns {
     this.notice = notice;
     this.files = files;
     this.redact = redact;
+    this.told = told;
   }
 
   get busy() { return this.sends.size > 0; }
@@ -158,6 +164,10 @@ export class TelegramReturns {
     // Synchronous atomic message writes, before any network I/O.
     change({ state: "sending", parts: 0 });
     let parts = 0;
+    let stopped = false;
+    // a stand-in the agent may hear of counts as taken only with Telegram's
+    // receipt; an answer with words is sent as it always was
+    const receipt = Boolean(answer.empty) && !reply.delegate;
     try {
       await send(state.token, chatId, answer.text, answer.markdown, () => {
         change({ parts: ++parts });
@@ -165,16 +175,26 @@ export class TelegramReturns {
         if (!current.enabled || current.token !== state.token || current.generation !== state.generation) throw new Error("the Telegram connection changed during the answer");
       }, () => {
         const current = this.state(laneId, reply);
-        return Boolean(current.enabled && current.token === state.token && current.generation === state.generation);
-      });
+        stopped = !(current.enabled && current.token === state.token && current.generation === state.generation);
+        return !stopped;
+      }, false, receipt);
       change({ state: "sent", parts });
+      if (answer.empty) this.tell(laneId, reply, answer.text, "sent");
     } catch (error) {
       const uncertain = !(error instanceof TelegramError);
       change({ state: uncertain ? "uncertain" : "failed", parts });
+      // The agent is told a refusal only when nothing of it can have
+      // arrived, and nothing when Bloks stopped it before any of it left.
+      if (answer.empty && !(stopped && !parts)) this.tell(laneId, reply, answer.text, uncertain || mayHaveArrived(error) ? "uncertain" : "failed");
       const partly = parts > 0 ? " It was partly delivered." : uncertain ? " It may have been delivered." : "";
       this.notice(laneId, `The answer ${uncertain ? "may not have reached" : "was not fully sent to"} Telegram.${partly} It has not been sent again. The answer is in the app.`);
       return;
     }
     if (said.length) await this.files?.(laneId, chatId, said, reply).catch(() => {});
+  }
+
+  private tell(laneId: string, reply: TelegramReply, text: string, delivery: NoticeDelivery) {
+    try { this.told?.(laneId, reply, text, delivery); }
+    catch (error) { console.error("[bloks] A Telegram notice could not be kept for the agent:", error); }
   }
 }

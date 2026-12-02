@@ -366,6 +366,7 @@ import { cookieStores, readCookies } from "./cookie-import.ts";
 import * as telegram from "./telegram.ts";
 import { CardButtons, outcomeOf, settledText, type ForwardedCard } from "./telegram-cards.ts";
 import { TelegramReturns, queuedTelegramReply, type TelegramReply } from "./telegram-returns.ts";
+import { CarriedNotices, noticeLine, noticesFor, type NoticeDelivery } from "./telegram-notices.ts";
 import * as slack from "./slack.ts";
 import { agentCommands, engineCommand, type ClaudeCatalog } from "./agent-commands.ts";
 import {
@@ -2232,6 +2233,11 @@ const engineAskedAt = new Map<string, number>();
  * agent can tell the person, check what the failed attempt already did,
  * and report it if that is how it works. */
 const failureNotes = new Map<string, { text: string }>();
+/** The Telegram notices each lane's running turn heard (server/
+ * telegram-notices.ts). They are kept on the lane until that turn ends
+ * well, unlike a failure line, which goes once an engine takes the turn:
+ * an engine can take a turn and refuse it after. */
+const carriedNotices = new CarriedNotices();
 /** The held messages (takeHeldSays) each lane's latest turn opened with,
  * for a retry or a backup going on with that turn to hear again. */
 const heldRiding = new Map<string, string>();
@@ -6489,6 +6495,10 @@ async function onRuntimeEvent(event: RuntimeEvent) {
       break;
     }
     case "turn.completed": {
+      {
+        const heard = carriedNotices.end(event.threadId, event.turnId, event.ok);
+        if (heard.length) store.dropTelegramNotices(event.threadId, heard);
+      }
       const endingCheckIn = checkInTurns.has(event.threadId);
       // The bare quiet word this turn ended on, kept out of the chat. What
       // reads a turn's last words (settleOwners) still reads it.
@@ -10222,6 +10232,25 @@ async function startClaimedTurn(
         sending.text = `${note}\n\n${sending.text}`;
         if (sending.handoff) sending.handoff = `${note}\n\n${sending.handoff}`;
       }
+      // What Bloks said in the owner's paired Telegram chat since this
+      // lane's last turn, for the owner's own turn here and no other: not
+      // a person's, a delegate's, a group's, mail's or a shared one. Only
+      // notices said on the agent's current connection to its current
+      // owner are heard; any other can never be, and is let go.
+      const heardNotices = !command && ownersOwn && !personSource && !groupSource && !delegateSource && !opts.answersMail
+        ? (() => {
+            // fresh: a notice kept while this turn got ready is heard too,
+            // and a conversation cleared meanwhile has none
+            const { hear, stale } = noticesFor(store.taskByThread(task.id)?.task.telegramNotices, telegramBinding(bot.id));
+            if (stale.length) store.dropTelegramNotices(task.id, stale);
+            return hear;
+          })()
+        : [];
+      if (heardNotices.length) {
+        const told = noticeLine(heardNotices);
+        sending.text = `${told}\n\n${sending.text}`;
+        if (sending.handoff) sending.handoff = `${told}\n\n${sending.handoff}`;
+      }
       sending.codexSpeed = codexSpeed;
       // The pictures this turn's own words attach go as pictures to an
       // engine that takes them (GitHub 365). An API model that is not
@@ -10253,8 +10282,9 @@ async function startClaimedTurn(
         claim.preparation.imageBytes = engine.adapter.capabilities.images === true;
         claim.preparation.imageCount = claim.preparation.imageBytes && attachments.hasAttachedImage(text) ? attachments.attachedImages(text).length : 0;
       }
+      let started: Awaited<ReturnType<typeof engine.adapter.sendTurn>>;
       try {
-        const started = await engine.adapter.sendTurn(sending);
+        started = await engine.adapter.sendTurn(sending);
         if (claim.preparation && preparations.get(task.id) === claim.preparation) claim.preparation.engineTurnId = started.turnId;
       } catch (error) {
         if (codexOrigins.get(task.id) === textOrigin) codexOrigins.delete(task.id);
@@ -10262,6 +10292,12 @@ async function startClaimedTurn(
       }
       tryAccepted = true;
       ownTry?.reservation.accepted();
+      // Let go of the notices this turn heard once it ends well, and only
+      // those: one said meanwhile waits for the next turn.
+      if (heardNotices.length) {
+        const heard = carriedNotices.carry(task.id, started.turnId, heardNotices.map((notice) => notice.id));
+        if (heard.length) store.dropTelegramNotices(task.id, heard);
+      }
       // Keep an undelivered failure line, and never consume a newer failure.
       if (pendingFailure && failureNotes.get(task.id) === pendingFailure) failureNotes.delete(task.id);
       // A stopped preparation or a command did not hear this line. Keep
@@ -18035,16 +18071,48 @@ const telegramReturns = new TelegramReturns(
   async (laneId, chatId, said, reply) => {
     const owner = store.bots.find((bot) => bot.tasks.some((lane) => lane.id === laneId));
     const runtime = owner ? liveTelegram(owner.id) : undefined;
-    if (runtime && telegramReturnState(laneId, reply).token) await telegramFiles(runtime, chatId, deliverablesIn(runtime.botId, said), reply.delegate);
+    if (runtime && telegramReturnState(laneId, reply).token) await telegramFiles(runtime, chatId, deliverablesIn(runtime.botId, said), reply.delegate, laneId);
   },
   redactSecrets,
+  // the stand-in for an answer with no words, kept for the agent
+  (laneId, reply, text, delivery) => {
+    if (!reply.delegate && reply.botId && reply.generation) keepTelegramNotice(laneId, reply.botId, reply.generation, reply.chatId, "empty", text, delivery);
+  },
 );
+
+/**
+ * What Bloks said in the owner's paired chat after one of this lane's
+ * turns, kept for the owner's next turn here (server/telegram-notices.ts):
+ * the same words that went to the phone, how that went, and the
+ * connection and owner they went to. Both the immediate answer and one
+ * held through a restart come here. Only what was said in the owner's
+ * own chat, while that connection is still the agent's: anything else
+ * would never be heard.
+ */
+function keepTelegramNotice(laneId: string, botId: string, generation: string, chatId: number, kind: "empty" | "files", text: string, delivery: NoticeDelivery): void {
+  try {
+    const state = telegramBinding(botId);
+    if (!state || state.generation !== generation || state.ownerUserId === undefined || state.ownerChatId !== chatId) return;
+    if (!store.bot(botId)?.tasks.some((task) => task.id === laneId)) return;
+    store.addTelegramNotice(laneId, { id: newId(), kind, text, delivery, generation, ownerUserId: state.ownerUserId, at: Date.now() });
+  } catch (error) {
+    console.error("[bloks] A Telegram notice could not be kept for the agent:", error);
+  }
+}
 
 /** A reply to a chat. A failed send is not worth a crash. Only what an
  * agent wrote is read as Markdown: the bot's own lines and a card's
- * summary of a command are shown exactly as they are. */
-async function telegramSay(runtime: TelegramRuntime, chatId: number, text: string, markdown = false, still?: () => boolean): Promise<void> {
-  if (currentTelegram(runtime)) await telegram.send(runtime.token, chatId, text, markdown, undefined, () => Boolean(currentTelegram(runtime)) && (!still || still())).catch(() => {});
+ * summary of a command are shown exactly as they are. Returns how it
+ * went, for a notice the agent hears of: refused only when Telegram said
+ * no, nothing when Bloks stopped it before it left (a notice is one
+ * message), and not confirmed otherwise, since it may have arrived. With
+ * receipt, as for such a notice, it is taken only when Telegram's answer
+ * carries the message's id; a success without one is not confirmed. */
+async function telegramSay(runtime: TelegramRuntime, chatId: number, text: string, markdown = false, still?: () => boolean, receipt = false): Promise<NoticeDelivery | undefined> {
+  if (!currentTelegram(runtime)) return undefined;
+  let stopped = false;
+  return telegram.send(runtime.token, chatId, text, markdown, undefined, () => !(stopped = !currentTelegram(runtime) || Boolean(still && !still())), false, receipt)
+    .then((): NoticeDelivery => "sent", (error): NoticeDelivery | undefined => stopped ? undefined : error instanceof telegram.TelegramError && !telegram.mayHaveArrived(error) ? "failed" : "uncertain");
 }
 
 /** Silent notes in this chat, paused while a card waits on the person. */
@@ -18127,7 +18195,7 @@ function makeTelegramRuntime(botId: string, state: AgentTelegram): TelegramRunti
   };
   runtime.inbox = new telegram.Inbox({
     state: () => { const current = currentTelegram(runtime); return current ? inboxState(current) : {}; },
-    send: (chatId, text) => telegramSay(runtime, chatId, text),
+    send: async (chatId, text) => { await telegramSay(runtime, chatId, text); },
     // The owner is the Telegram account that sent the word in a private
     // chat (decide), kept by its user id: a chat id or a display name
     // says where a message came from, not who wrote it.
@@ -18200,6 +18268,13 @@ function makeTelegramRuntime(botId: string, state: AgentTelegram): TelegramRunti
     deliver(chatId, text, suppliedReply, origin) {
       deliverOverTelegram(runtime, chatId, text, replyRef(suppliedReply), undefined, origin);
     },
+    // Only the verified owner, in their private chat: Bloks' words there
+    // go without secrets, to the phone and to the agent.
+    ownerClean(origin) {
+      const state = currentTelegram(runtime);
+      const owner = state && origin?.chatType === "private" && origin.fromId !== undefined && origin.fromId === state.ownerUserId && origin.chatId === state.ownerChatId;
+      return owner ? redactSecrets : undefined;
+    },
   });
   runtime.groups = new TelegramGroupMessages(() => currentTelegram(runtime), (parts, destination) => takeTelegramGroup(runtime, parts, destination));
   return runtime;
@@ -18269,7 +18344,7 @@ function deliverOverTelegram(runtime: TelegramRuntime, chatId: number, text: str
     if (bot && lane && runtime.turns.has(chatId) && (await steerLane(bot, lane, text, who).catch(() => null))) return;
     const turn = (runtime.turns.get(chatId) ?? Promise.resolve()).then(async () => {
       if (!current()) return;
-      if (!bot) return telegramSay(runtime, chatId, "There is no agent here to answer yet, so that did not reach anyone.");
+      if (!bot) { await telegramSay(runtime, chatId, "There is no agent here to answer yet, so that did not reach anyone."); return; }
       // The reply goes back to the chat that asked, and the exchange lands
       // in the agent's own thread like any other conversation.
       const answer = await answerOverTelegram(bot.id, text, chatId, runtime, replyTo, delegate).catch(
@@ -18283,9 +18358,13 @@ function deliverOverTelegram(runtime: TelegramRuntime, chatId: number, text: str
       // Once handed over, a changed row no longer stops the rest of it; the
       // connection and a person's access are still checked before each part.
       const component = answer.component?.current() ? answer.component.reply() : undefined;
-      await telegramSay(runtime, chatId, component?.text ?? answer.text, component?.markdown ?? answer.markdown,
-        component ? current : undefined);
-      await telegramFiles(runtime, chatId, answer.files, delegate);
+      // A stand-in for an answer with no words is Bloks' own, and the
+      // agent's next turn hears it, and whether Telegram took it.
+      const notice = !delegate && !component && answer.empty && Boolean(answer.laneId);
+      const delivery = await telegramSay(runtime, chatId, component?.text ?? answer.text, component?.markdown ?? answer.markdown,
+        component ? current : undefined, notice);
+      if (notice && answer.laneId && delivery) keepTelegramNotice(answer.laneId, botId, runtime.generation, chatId, "empty", answer.text, delivery);
+      await telegramFiles(runtime, chatId, answer.files, delegate, answer.laneId);
     });
     runtime.turns.set(chatId, turn);
     void turn.finally(() => { if (runtime.turns.get(chatId) === turn) runtime.turns.delete(chatId); }).catch(() => {});
@@ -18585,7 +18664,7 @@ async function answerOverTelegram(botId: string, text: string, chatId: number, r
       // the turn may have ended while its engine was asked
       if (!steered) drainSteer(laneId);
       await answeredAfter(botId, laneId, sent.id, progress, runtime.abort.signal);
-      return replyIn(botId, progress, !steered);
+      return { ...replyIn(botId, progress, !steered), laneId };
     } finally {
       await settled();
     }
@@ -18603,12 +18682,14 @@ async function answerOverTelegram(botId: string, text: string, chatId: number, r
   } finally {
     await settled();
   }
-  return replyIn(botId, progress, true);
+  return { ...replyIn(botId, progress, true), laneId };
 }
 
 /** A Telegram turn's reply: what the agent said, and what it left. */
 interface TelegramAnswer extends TelegramText {
   files: telegram.Deliverable[];
+  /** The lane the turn ran in, when it ran. */
+  laneId?: string;
   component?: { reply: () => TelegramText | null; current: () => boolean };
 }
 
@@ -18679,13 +18760,19 @@ function deliverablesIn(botId: string, messages: readonly Message[]): telegram.D
 
 /** What a turn left, sent after its answer, to the chat that asked. The
  * pairing is asked again here, since a turn can outlast it. */
-async function telegramFiles(runtime: TelegramRuntime, chatId: number, files: telegram.Deliverable[], delegate?: TelegramSender): Promise<void> {
+async function telegramFiles(runtime: TelegramRuntime, chatId: number, files: telegram.Deliverable[], delegate?: TelegramSender, laneId?: string): Promise<void> {
   const state = currentTelegram(runtime);
   // a person with full access gets them in their own chat, while it holds
   const still = () => Boolean(currentTelegram(runtime)) && (!delegate || telegramDelegateCurrent(telegramBinding(runtime.botId), delegate));
   if (!files.length || !state || !(delegate ? delegate.chatId === chatId && still() : pairedChats(state).includes(chatId))) return;
-  const note = await telegram.sendFiles(runtime.token, chatId, files, telegram.FILES_PER_TURN, still).catch(() => "");
-  if (note) await telegramSay(runtime, chatId, note);
+  // made once, cleaned and one message long: what goes to the phone is
+  // what the agent hears of it
+  const notice = await telegram.sendFiles(runtime.token, chatId, files, telegram.FILES_PER_TURN, still, redactSecrets).catch(() => "");
+  if (!notice) return;
+  // kept for the agent, with whether Telegram took it, only in the owner's
+  // own chat
+  const delivery = await telegramSay(runtime, chatId, notice, false, undefined, !delegate && Boolean(laneId));
+  if (!delegate && laneId && delivery) keepTelegramNotice(laneId, runtime.botId, runtime.generation, chatId, "files", notice, delivery);
 }
 
 /** Wait for the saved request's consuming turn, not a deadline or another

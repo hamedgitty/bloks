@@ -13,6 +13,7 @@ import {
   download,
   edit,
   FILES_PER_TURN,
+  filesLine,
   Inbox,
   type InboxHooks,
   type Incoming,
@@ -572,7 +573,7 @@ describe("the inbox", () => {
     });
     await box.take(photo("p1", { text: "what do you make of this?" }));
     assert.deepEqual(seen.delivered, ["what do you make of this?\n\n[A photo came with this and did not arrive (timed out).]"]);
-    assert.deepEqual(seen.sent, ["I couldn't take that photo (timed out). Your caption went to your agent without it."]);
+    assert.deepEqual(seen.sent, ["I couldn't take that photo (timed out). Your caption went to your agent without it. Try sending it again."]);
   });
 
   test("a caption whose photo is missing is a new message, never the answer to a card", async () => {
@@ -597,7 +598,7 @@ describe("the inbox", () => {
     });
     await box.take(photo("p1"));
     assert.deepEqual(seen.delivered, ["[A photo (7 bytes) did not arrive (timed out).]"]);
-    assert.deepEqual(seen.sent, ["I couldn't take that photo (timed out), so it did not reach your agent."]);
+    assert.deepEqual(seen.sent, ["I couldn't take that photo (timed out), so it did not reach your agent. Try sending it again."]);
   });
 
   test("the agent is told which of an album's photos did not arrive", async () => {
@@ -1077,6 +1078,104 @@ describe("new silent messages for a long turn's notes", () => {
   });
 });
 
+describe("Bloks' notices in the owner's own chat", () => {
+  // The owner's hook as the server wires it: this chat only, and Bloks'
+  // words there cleaned of secrets before they are sent or said.
+  const SECRET = "s3cret-value";
+  const owner = (over: Partial<InboxHooks> = {}) => inbox({
+    ownerClean: (source) => source?.chatId === 42 ? (text) => text.replaceAll(SECRET, "[redacted]") : undefined,
+    ...over,
+  });
+  const bloksNote = (line: string, notice: string) => `[A note from Bloks: ${line} Bloks is also sending the person this notice in Telegram: ${JSON.stringify(notice)}]`;
+
+  test("a photo that failed to download: the agent hears the phone's notice word for word, and no size", async () => {
+    const { box, seen } = owner({ download: async () => { throw new Error("timed out"); } });
+    await box.take(photo("p1", { text: "what do you make of this?" }));
+    assert.deepEqual(seen.sent, ["I couldn't take that photo (timed out). Your caption went to your agent without it. Try sending it again."]);
+    assert.deepEqual(seen.delivered, [`what do you make of this?\n\n${bloksNote("A photo came with this and did not arrive (timed out).", seen.sent[0]!)}`]);
+    assert.doesNotMatch(seen.delivered[0]!, /20 MB|smaller file|shorter clip/);
+  });
+
+  test("a file known to be over the limit keeps its size advice, for both", async () => {
+    const { box, seen } = owner();
+    await box.take({ ...message(), text: "", media: { kind: "file", fileId: "doc", bytes: 21 * 1024 * 1024, what: "files", mime: "application/pdf", name: "notes.pdf" } });
+    assert.deepEqual(seen.downloads, []);
+    assert.deepEqual(seen.sent, ["I couldn't take that file (it is over 20 MB), so it did not reach your agent. Telegram bots have a 20 MB limit. Try a smaller file."]);
+    assert.deepEqual(seen.delivered, [bloksNote("A file (22020096 bytes) did not arrive (it is over 20 MB).", seen.sent[0]!)]);
+  });
+
+  test("a voice message with no speech key: the agent hears the recovery the person got", async () => {
+    const { box, seen } = owner({ transcriber: () => null });
+    await box.take(voice());
+    assert.match(seen.sent[0]!, /did not reach your agent\. Add a speech key in Bloks Settings, or type it/);
+    assert.deepEqual(seen.delivered, [bloksNote("A voice message (6 bytes) did not arrive (there is no speech key to transcribe it).", seen.sent[0]!)]);
+  });
+
+  test("Bloks' words are cleaned wherever they go; the owner's caption and what came are left as they are", async () => {
+    const leak = (): never => { throw new Error(`refused for ${SECRET}`); };
+    const caption = `about ${SECRET}`;
+    const album = (failing: (id: string) => boolean): Partial<InboxHooks> => ({
+      download: async (id) => (failing(id) ? leak() : PNG),
+    });
+    const cases: Array<[string, Partial<InboxHooks>, Incoming[], number]> = [
+      ["a photo's download", { download: async () => leak() }, [photo("p1", { text: caption })], 0],
+      ["a photo that could not be kept", { saveImage: () => leak() }, [photo("p1", { text: caption })], 0],
+      ["a voice message's download", { download: async () => leak() }, [voice({ text: caption })], 0],
+      ["a voice message's transcript", { transcriber: () => async () => leak() }, [voice({ text: caption })], 0],
+      ["a voice message that could not be kept", { saveVoice: () => leak() }, [voice({ text: caption })], 0],
+      ["an album none of which came", album(() => true), [photo("p1", { album: "g", text: caption }), photo("p2", { album: "g" })], 0],
+      ["an album part of which came", album((id) => id === "p2"), [photo("p1", { album: "g", text: caption }), photo("p2", { album: "g" }), photo("p3", { album: "g" })], 2],
+    ];
+    for (const [what, hooks, parts, came] of cases) {
+      const { box, seen } = owner(hooks);
+      for (const part of parts) await box.take(part);
+      await box.flush();
+      assert.equal(seen.sent.length, 1, what);
+      const [notice] = seen.sent;
+      assert.ok(notice!.includes("[redacted]") && !notice!.includes(SECRET), `${what}: ${notice}`);
+      assert.equal(seen.delivered.length, 1, what);
+      // all the agent is given, as it is kept and dispatched: the secret
+      // only where the owner wrote it, Bloks' note and notice cleaned
+      const [said] = seen.delivered;
+      assert.ok(said!.startsWith(`${caption}\n\n[A note from Bloks: `), `${what}: ${said}`);
+      assert.equal(said!.split(SECRET).length - 1, 1, `${what}: ${said}`);
+      assert.ok(said!.includes(`Bloks is also sending the person this notice in Telegram: ${JSON.stringify(notice)}]`), `${what}: ${said}`);
+      assert.equal(splitAttachments(said!).images.length, came, what);
+    }
+  });
+
+  test("an owner caption that reads exactly like the notice stays the owner's, first and apart", async () => {
+    const notice = "I couldn't take that photo (timed out). Your caption went to your agent without it. Try sending it again.";
+    const { box, seen } = owner({ download: async () => { throw new Error("timed out"); } });
+    await box.take(photo("p1", { text: notice }));
+    assert.deepEqual(seen.sent, [notice]);
+    assert.deepEqual(seen.delivered, [`${notice}\n\n${bloksNote("A photo came with this and did not arrive (timed out).", notice)}`]);
+  });
+
+  test("a partly arrived album keeps its caption and every photo that came", async () => {
+    const { box, seen } = owner({
+      download: async (fileId) => {
+        if (fileId === "p2") throw new Error("timed out");
+        return PNG;
+      },
+    });
+    await box.take(photo("p1", { album: "g", text: "the kitchen" }));
+    await box.take(photo("p2", { album: "g" }));
+    await box.take(photo("p3", { album: "g" }));
+    await box.flush();
+    const { display, images } = splitAttachments(seen.delivered[0]!);
+    assert.equal(images.length, 2);
+    assert.deepEqual(seen.sent, ["1 of those 3 did not reach your agent (timed out). The rest did. Try sending it again."]);
+    assert.equal(display, `the kitchen\n\n${bloksNote("1 of 3 photos did not arrive (timed out).", seen.sent[0]!)}`);
+  });
+
+  test("anyone else's chat hears the line alone, as before", async () => {
+    const { box, seen } = inbox({ ownerClean: () => undefined, transcriber: () => null });
+    await box.take(voice());
+    assert.deepEqual(seen.delivered, ["[A voice message (6 bytes) did not arrive (there is no speech key to transcribe it).]"]);
+  });
+});
+
 describe("files back to the phone", () => {
   type Upload = { method: string; chat: string | null; field: string; name: string; type: string };
   /** Every upload, read back from its form. `refuse` answers a method
@@ -1151,6 +1250,58 @@ describe("files back to the phone", () => {
     assert.equal(calls, 2);
     assert.equal(note, "Not sent here: huge.zip (Telegram answered HTTP 413). It is in the app.");
   });
+
+  test("an upload cut off on its way is not called unsent, nor tried again", async (t) => {
+    let calls = 0;
+    t.mock.method(globalThis, "fetch", async () => {
+      calls++;
+      if (calls === 1) throw new TypeError("connection lost");
+      return Response.json({ ok: true, result: {} });
+    });
+    const note = await sendFiles("T", 42, [file("report.pdf", "application/pdf"), file("b.txt", "text/plain")]);
+    assert.equal(calls, 2, "the cut-off upload may have arrived, so it is not sent twice");
+    assert.equal(note, "Telegram did not confirm report.pdf (connection lost). It may have arrived, and it is in the app.");
+  });
+
+  test("however many did not come, the line is one message, cleaned first, counting what it cannot name", async (t) => {
+    const seen = uploads(t);
+    const all = Array.from({ length: 24 }, (_, i) => file(`${"an-extremely-long-file-name-".repeat(6)}${i + 1}.mov`, "video/quicktime", 51 * 1024 * 1024));
+    assert.ok(all.map((f) => `${f.name} (over Telegram's 50 MB)`).join("; ").length > 4_000, "named in full, it would not fit");
+    // cleaning makes each name longer here, so the bound must come after it
+    const note = await sendFiles("T", 42, all, FILES_PER_TURN, undefined, (text) => text.replaceAll("extremely", "[redacted]"));
+    assert.deepEqual(seen, []);
+    assert.ok(note.length <= 4_000, `${note.length}`);
+    assert.doesNotMatch(note, /extremely/);
+    const named = note.split("(over Telegram's 50 MB)").length - 1;
+    assert.ok(named > 0 && named < 24, `${named}`);
+    assert.ok(note.startsWith("Not sent here: an-[redacted]-long-file-name-"), note);
+    assert.ok(note.endsWith(`.mov (over Telegram's 50 MB); ${24 - named} more files not named here. They are in the app.`), note);
+  });
+
+  test("unconfirmed files are named before refused ones, and counted the same way past one message", () => {
+    const names = (n: number, tag: string) => Array.from({ length: n }, (_, i) => `${tag}-${"x".repeat(150)}-${i}.pdf (timed out)`);
+    const line = filesLine(names(30, "gone"), names(30, "maybe"), 2, 5);
+    assert.ok(line.length <= 4_000, `${line.length}`);
+    assert.ok(line.startsWith("Not sent here: 30 files not named here; 2 more files (only 5 come with an answer). They are in the app. Telegram did not confirm maybe-"), line);
+    const named = line.split("maybe-").length - 1;
+    assert.ok(named > 0 && named < 30, `${named}`);
+    assert.ok(line.endsWith(`; ${30 - named} more files not named here. They may have arrived, and they are in the app.`), line);
+    assert.equal(filesLine(["a.zip (Telegram answered HTTP 413)"], [], 0, 5), "Not sent here: a.zip (Telegram answered HTTP 413). It is in the app.");
+  });
+
+  test("a refused file and unconfirmed ones are told apart", async (t) => {
+    let calls = 0;
+    t.mock.method(globalThis, "fetch", async () => {
+      calls++;
+      if (calls === 1) return Response.json({ ok: false }, { status: 413 });
+      if (calls === 2) return Response.json({ ok: false }, { status: 502 });
+      throw new TypeError("connection lost");
+    });
+    const note = await sendFiles("T", 42, [file("huge.zip", "application/zip"), file("a.txt", "text/plain"), file("b.txt", "text/plain")]);
+    assert.equal(calls, 3);
+    assert.equal(note, "Not sent here: huge.zip (Telegram answered HTTP 413). It is in the app. "
+      + "Telegram did not confirm a.txt (Telegram answered HTTP 502); b.txt (connection lost). They may have arrived, and they are in the app.");
+  });
 });
 
 describe("buttons over the wire", () => {
@@ -1185,6 +1336,24 @@ describe("buttons over the wire", () => {
       { method: "sendMessage", body: { chat_id: 42, text: "Working...", disable_notification: true } },
       { method: "sendMessage", body: { chat_id: 42, text: "Here is the answer." } },
     ]);
+  });
+
+  test("a notice asks for Telegram's receipt: a success without the message's id is not confirmed, and nothing goes again", async (t) => {
+    const answers: unknown[] = [{ ok: true, result: { message_id: 81 } }, {}, { ok: true, result: {} }, {}];
+    const sent: string[] = [];
+    t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)).text);
+      return Response.json(answers[sent.length - 1]);
+    });
+    let taken = 0;
+    await send("T", 42, "taken", false, () => taken++, undefined, false, true);
+    await assert.rejects(send("T", 42, "no body", false, () => taken++, undefined, false, true), /did not confirm/);
+    await assert.rejects(send("T", 42, "no id", false, () => taken++, undefined, false, true), /did not confirm/);
+    assert.equal(taken, 1, "only the message with an id counts as taken");
+    // any other send is as it was: a success is taken
+    await send("T", 42, "an answer", false, () => taken++);
+    assert.equal(taken, 2);
+    assert.deepEqual(sent, ["taken", "no body", "no id", "an answer"], "each went once");
   });
 
   test("an answered card is rewritten without its buttons, and the press is answered", async (t) => {

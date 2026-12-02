@@ -14,6 +14,8 @@ import { startHarness } from "./server.ts";
 
 export const CHAT = 10101;
 export const STRANGER = 20202;
+/** What a photo getFile hands over holds: enough of a PNG to be one. */
+const PHOTO = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000", "hex");
 const preload = new URL("./telegram-fetch.mjs", import.meta.url).href;
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -34,14 +36,17 @@ interface Call { method: string; body: any; at: number; token: string }
  * big they were. */
 async function telegramStub(t: TestContext) {
   const state = { updates: [] as any[], next: 1, calls: [] as Call[], messageId: 100, holdToken: "", heldPolls: [] as Array<() => void>, pollTokens: [] as string[], getMeReplies: new Map<string, { status?: number; body: unknown }>(), holdDelete: false, deleteReleases: [] as Array<() => void>, deleted: [] as Array<{ id: number; at: number }>,
-    /** How Telegram answers one send: held until a test releases it, or
-     * the connection dropped once the message arrived (an unknown result). */
-    answer: undefined as ((call: Call) => "hold" | "drop" | undefined) | undefined, heldReplies: [] as Array<() => void> };
+    /** How Telegram answers one send: held until a test releases it, the
+     * connection dropped once the message arrived (an unknown result),
+     * refused outright, or a success with no receipt in it (bare). */
+    answer: undefined as ((call: Call) => "hold" | "drop" | "refuse" | "bare" | undefined) | undefined, heldReplies: [] as Array<() => void> };
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk) => chunks.push(chunk));
     req.on("end", async () => {
       const raw = Buffer.concat(chunks);
+      // the bytes of a file getFile handed over
+      if (req.url!.startsWith("/file/")) return void res.end(PHOTO);
       const method = req.url!.split("/").pop()!;
       const token = req.url!.split("/")[1].slice(3);
       const type = String(req.headers["content-type"] ?? "");
@@ -61,6 +66,8 @@ async function telegramStub(t: TestContext) {
         return void setTimeout(finish, 30);
       }
       if (method !== "sendChatAction") state.calls.push({ method, body, at: Date.now(), token });
+      // a photo whose id says it can be had; any other is not handed over
+      if (method === "getFile" && String(body.file_id).startsWith("ok-")) return reply({ file_id: body.file_id, file_path: `photos/${body.file_id}.png`, file_size: PHOTO.length });
       if (method === "getMe") {
         const override = state.getMeReplies.get(token);
         if (override) {
@@ -74,7 +81,12 @@ async function telegramStub(t: TestContext) {
         const id = ++state.messageId;
         const how = state.answer?.(state.calls.at(-1)!);
         if (how === "drop") return void req.socket.destroy();
+        if (how === "refuse") {
+          res.statusCode = 400;
+          return res.end(JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: synthetic refusal" }));
+        }
         if (how === "hold") return void state.heldReplies.push(() => reply({ message_id: id }));
+        if (how === "bare") return res.end("{}");
         return reply({ message_id: id });
       }
       if (method === "deleteMessage") {
@@ -351,6 +363,16 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     const dir = deliverables();
     for (let i = 1; i <= 7; i++) { writeFileSync(join(dir, "part-" + i + ".txt"), "part " + i); await nap(15); }
     return finish("Seven parts.");
+  }
+  // forty files over Telegram's 50 MB, sparse, each with a long name:
+  // too many to name in one message
+  if (text.includes("BIGBATCH")) {
+    const dir = deliverables();
+    for (let i = 1; i <= 40; i++) {
+      const file = join(dir, "a-long-file-name-".repeat(6) + i + ".mov");
+      writeFileSync(file, ""); truncateSync(file, 51 * 1024 * 1024);
+    }
+    return finish("A big batch.");
   }
   if (text.includes("HOLD_UNPAIR")) {
     writeFileSync(root + "/unpair-started", "1");

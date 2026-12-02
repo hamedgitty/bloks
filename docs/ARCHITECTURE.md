@@ -2917,6 +2917,36 @@ messages went, so the agent does not send it all again. `--silent` sends
 either without a sound (`disable_notification`), for a batch. A paired
 agent is told the command alongside `bloks share`.
 
+What Bloks itself says in the owner's paired private chat, the agent
+hears too, marked as Bloks' and word for word (`server/telegram-notices.ts`).
+Media that did not arrive is noted in the turn it came with, after the
+caption and before what did arrive: Bloks' note and the notice it is
+sending the person, each cleaned of secrets before either goes
+(`InboxHooks.ownerClean`, `withBloksNote`), while the caption and what
+arrived stay as they were. The note says the notice is being sent, not
+that it arrived. Other chats keep the plain line, since a note inside a
+sender's words would read as theirs. The stand-in for an answer with no
+words and the line about files that did not come are kept on the lane
+(`telegramNotices`, up to `MAX_TELEGRAM_NOTICES`) with what Telegram said
+of the send: it took it, refused it, or did not answer. It took it only if
+its answer carries the message's id (`send` with `receipt`); a success
+without one is not confirmed, and nothing is sent again. One Bloks stopped
+before it left, since the connection changed, is not kept: the person got
+nothing either. The owner's next
+own turn there opens with them; a person's, a delegate's, a group's or
+mail's never does, nor does one on another connection or for another
+owner. Nothing starts a turn for them and nothing sends them again. They
+are let go when a turn that heard them ends well (`CarriedNotices`), so a
+refused start, a failed turn or a restart leaves them for the next. The
+files line is made once, cleaned and one message long (`filesLine`):
+files past what fits are counted, not named, so what is kept is what was
+sent, and a refusal is never of half of it. A file whose upload was cut
+off, or met a Telegram server error, may have arrived, so it is named as
+not confirmed rather than not sent. A photo or file whose download failed
+for an unknown reason is told to try again; a file known to be too big
+still names the limit, and a missing file id or a file that could not be
+kept gets neither.
+
 While a Telegram turn runs the chat shows "typing" (`keepTyping`).
 Completed visible notes from its consuming turn go out as new silent messages
 in order, starting after twenty seconds (`telegram.Progress`, fed from stored

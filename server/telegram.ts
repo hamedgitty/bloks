@@ -24,7 +24,7 @@
 //   the pairing closes behind it.
 import { IMAGE_MAX_BYTES, VOICE_MAX_BYTES } from "./attachments.ts";
 import { clamp, MAX_MESSAGE_CHARS, MAX_TELEGRAM_REPLY_CHARS } from "./limits.ts";
-import { deliveries } from "./telegram-format.ts";
+import { deliveries, MESSAGE_CHARS } from "./telegram-format.ts";
 import { clipTelegramText, TELEGRAM_MESSAGE_CHARS } from "./telegram-reply.ts";
 import { randomInt } from "node:crypto";
 
@@ -492,6 +492,20 @@ export function withMissing(caption: string, note: string): string {
   return [caption.trim(), `[${note}]`].filter(Boolean).join("\n\n");
 }
 
+/**
+ * The same line in the owner's own chat, said to be Bloks' and carrying
+ * the notice the person is being sent there, word for word: the agent
+ * knows what they were told, what to do about it included, and that it
+ * did not come from them. Quoted whole, so nothing in it reads as
+ * theirs. Not that they saw it: it goes after this, and may not arrive.
+ * The note and the notice are Bloks' words and come already cleaned of
+ * secrets (InboxHooks.ownerClean); the caption is the owner's and stays
+ * as they wrote it.
+ */
+export function withBloksNote(caption: string, note: string, notice: string): string {
+  return withMissing(caption, `A note from Bloks: ${note} Bloks is also sending the person this notice in Telegram: ${JSON.stringify(notice)}`);
+}
+
 /** The word a person sends to claim the bot. Short enough to type on a
  * phone, long enough that guessing it is not a strategy. */
 export function pairingWord(random?: () => number): string {
@@ -507,10 +521,13 @@ export class TelegramError extends Error {
   status: number;
   /** Seconds Telegram asked us to wait, when it asked. */
   retryAfter: number;
-  constructor(status: number, retryAfter = 0) {
+  /** Why, in Telegram's words, when it said. */
+  description: string;
+  constructor(status: number, retryAfter = 0, description = "") {
     super(`Telegram answered HTTP ${status}`);
     this.status = status;
     this.retryAfter = retryAfter;
+    this.description = description;
   }
 }
 
@@ -526,8 +543,8 @@ async function call(token: string, method: string, body: unknown, timeoutMs = 15
 }
 
 async function refusal(response: Response): Promise<TelegramError> {
-  const said = (await response.json().catch(() => null)) as { parameters?: { retry_after?: number } } | null;
-  return new TelegramError(response.status, Number(said?.parameters?.retry_after) || 0);
+  const said = (await response.json().catch(() => null)) as { description?: unknown; parameters?: { retry_after?: number } } | null;
+  return new TelegramError(response.status, Number(said?.parameters?.retry_after) || 0, typeof said?.description === "string" ? said.description : "");
 }
 
 /** Telegram slows a bot that sends quickly by asking it to wait. Waiting
@@ -643,9 +660,13 @@ function confirmReply(value: unknown): void {
  * only if Telegram refuses that do its lines go like any others. Each
  * message is sent only after the one before it, so they arrive in order,
  * and a failure stops the rest rather than leaving a gap nobody can see.
- * With silent, none of them rings the phone.
+ * With silent, none of them rings the phone. With receipt, a message counts
+ * as taken only when Telegram's answer carries its id (confirmReply): a
+ * success without one stops there, not confirmed, and nothing goes again.
+ * Bloks' notices to the owner ask for it, since the agent is told whether
+ * Telegram took them; other sends are as they were.
  */
-export async function send(token: string, chatId: number, text: string, markdown = false, accepted?: () => void, canSend?: () => boolean, silent = false): Promise<void> {
+export async function send(token: string, chatId: number, text: string, markdown = false, accepted?: () => void, canSend?: () => boolean, silent = false, receipt = false): Promise<void> {
   const quiet = silent ? { disable_notification: true } : {};
   for (const delivery of deliveries(text, markdown)) {
     if (delivery.richHtml !== undefined) {
@@ -681,7 +702,7 @@ export async function send(token: string, chatId: number, text: string, markdown
           result = await sendOne(token, { chat_id: chatId, text: chunk.plain, ...quiet }, canSend);
         }
       }
-      if (delivery.richHtml !== undefined) confirmReply(result);
+      if (receipt || delivery.richHtml !== undefined) confirmReply(result);
       accepted?.();
     }
   }
@@ -767,13 +788,27 @@ export async function sendFile(token: string, chatId: number, file: Deliverable,
 /** One file sent, or why not in a few words ("" when it went): the same
  * reasons sendFiles names, for an answer about a single file. */
 export async function trySendFile(token: string, chatId: number, file: Deliverable, canSend?: () => boolean): Promise<string> {
-  if (file.size > UPLOAD_MAX_BYTES) return TOO_BIG;
+  return (await sendOneFile(token, chatId, file, canSend)).why;
+}
+
+/** One file, and if it did not go, why, and whether it may have arrived
+ * all the same (`mayHaveArrived`). */
+async function sendOneFile(token: string, chatId: number, file: Deliverable, canSend?: () => boolean): Promise<{ why: string; unconfirmed: boolean }> {
+  if (file.size > UPLOAD_MAX_BYTES) return { why: TOO_BIG, unconfirmed: false };
   try {
     await sendFile(token, chatId, file, canSend);
-    return "";
+    return { why: "", unconfirmed: false };
   } catch (error) {
-    return reason(error);
+    return { why: reason(error), unconfirmed: mayHaveArrived(error) };
   }
+}
+
+/** Whether something that failed to send may have arrived anyway: the
+ * line dropped or timed out once it was on its way, or Telegram failed on
+ * its own side. A refusal, or a check that stopped it before it left,
+ * means it did not. */
+export function mayHaveArrived(error: unknown): boolean {
+  return dropped(error) !== null || (error instanceof TelegramError && error.status >= 500);
 }
 
 /**
@@ -781,10 +816,12 @@ export async function trySendFile(token: string, chatId: number, file: Deliverab
  * another so they arrive in order. Returns a line for the person about
  * whatever did not come (too big, past the few, or refused), or "" when
  * everything did: a file that silently never arrives reads as one the
- * agent never made.
+ * agent never made. The line is made once, cleaned and bounded
+ * (filesLine), so what is sent is what can be kept for the agent.
  */
-export async function sendFiles(token: string, chatId: number, files: Deliverable[], max = FILES_PER_TURN, canSend?: () => boolean): Promise<string> {
+export async function sendFiles(token: string, chatId: number, files: Deliverable[], max = FILES_PER_TURN, canSend?: () => boolean, clean: (text: string) => string = (text) => text): Promise<string> {
   const missing: string[] = [];
+  const unconfirmed: string[] = [];
   let sent = 0;
   let over = 0;
   for (const file of files) {
@@ -797,14 +834,51 @@ export async function sendFiles(token: string, chatId: number, files: Deliverabl
       over++;
       continue;
     }
-    const why = await trySendFile(token, chatId, file, canSend);
-    if (why) missing.push(`${file.name} (${why})`);
+    const { why, unconfirmed: maybe } = await sendOneFile(token, chatId, file, canSend);
+    if (why) (maybe ? unconfirmed : missing).push(`${file.name} (${why})`);
     else sent++;
   }
-  const left = missing.length + over;
-  if (over) missing.push(`${over} more ${over === 1 ? "file" : "files"} (only ${max} come with an answer)`);
-  if (!left) return "";
-  return `Not sent here: ${missing.join("; ")}. ${left === 1 ? "It is" : "They are"} in the app.`;
+  return filesLine(missing, unconfirmed, over, max, clean);
+}
+
+/**
+ * The line about files that did not come, cleaned (`clean`) and short
+ * enough to go as one Telegram message, so it is never cut and never sent
+ * in parts that could arrive one and not the other. Files past what fits
+ * are counted, not named. A file whose upload was cut off may be in the
+ * chat already: saying it was not sent would have it sent twice.
+ */
+export function filesLine(missing: readonly string[], unconfirmed: readonly string[], over: number, max: number, clean: (text: string) => string = (text) => text): string {
+  const files = (n: number, more: boolean) => `${n}${more ? " more" : ""} ${n === 1 ? "file" : "files"}`;
+  const line = (named: number, unsure: number) => {
+    const gone = missing.slice(0, named);
+    if (named < missing.length) gone.push(`${files(missing.length - named, named > 0)} not named here`);
+    if (over) gone.push(`${files(over, true)} (only ${max} come with an answer)`);
+    const maybe = unconfirmed.slice(0, unsure);
+    if (unsure < unconfirmed.length) maybe.push(`${files(unconfirmed.length - unsure, unsure > 0)} not named here`);
+    const left = missing.length + over;
+    return clean([
+      left ? `Not sent here: ${gone.join("; ")}. ${left === 1 ? "It is" : "They are"} in the app.` : "",
+      unconfirmed.length ? `Telegram did not confirm ${maybe.join("; ")}. ${unconfirmed.length === 1 ? "It may have arrived, and it is" : "They may have arrived, and they are"} in the app.` : "",
+    ].filter(Boolean).join(" "));
+  };
+  // as many names as could fit, the unconfirmed first, then fewer until
+  // the line as it goes does
+  let room = MESSAGE_CHARS;
+  const fit = (names: readonly string[]) => {
+    let n = 0;
+    while (n < names.length && (room -= names[n]!.length + 2) >= 0) n++;
+    return n;
+  };
+  let unsure = fit(unconfirmed);
+  let named = fit(missing);
+  let said = line(named, unsure);
+  while (said.length > MESSAGE_CHARS && named + unsure > 0) {
+    if (named) named--;
+    else unsure--;
+    said = line(named, unsure);
+  }
+  return said;
 }
 
 /** "typing" under the bot's name. Telegram shows it for five seconds
@@ -1000,6 +1074,10 @@ export async function download(token: string, fileId: string, maxBytes: number):
   }
 }
 
+/** A file known to be over the limit: what Telegram said of it, or what
+ * came. The one download failure whose cause is its size. */
+class TooBig extends Error {}
+
 /** What went wrong, in the words the person is told, when it was the
  * line rather than the file; null for anything else. */
 function dropped(error: unknown): string | null {
@@ -1011,12 +1089,15 @@ function dropped(error: unknown): string | null {
 }
 
 async function fetchFile(token: string, fileId: string, maxBytes: number): Promise<Uint8Array> {
-  const body = (await call(token, "getFile", { file_id: fileId })) as {
+  const tooBig = new TooBig(`it is over ${Math.round(maxBytes / (1024 * 1024))} MB`);
+  const body = (await call(token, "getFile", { file_id: fileId }).catch((error: unknown) => {
+    // Telegram's own word that the file is over what a bot may fetch
+    throw error instanceof TelegramError && /file is too big/i.test(error.description) ? tooBig : error;
+  })) as {
     result?: { file_path?: string; file_size?: number };
   };
   const path = body?.result?.file_path;
   if (!path) throw new Error("Telegram did not hand it over");
-  const tooBig = new Error(`it is over ${Math.round(maxBytes / (1024 * 1024))} MB`);
   if (Number(body.result?.file_size) > maxBytes) throw tooBig;
   const response = await fetch(`${API}/file/bot${token}/${path}`, { signal: AbortSignal.timeout(60_000) });
   if (!response.ok) throw new Error(`Telegram answered HTTP ${response.status}`);
@@ -1170,6 +1251,8 @@ export function mediaDescription(media: Media, capital = true): string {
 }
 
 const refusalNote = (media: Media, why: string) => `${mediaDescription(media)} did not arrive (${why}).`;
+/** For a download that failed for a reason other than its size. */
+const TRY_AGAIN = "Try sending it again.";
 const fileAdvice = (media: Extract<Media, { kind: "file" }>) =>
   `Telegram bots have a 20 MB limit. Try a ${media.what === "files" ? "smaller file" : "shorter clip"}.`;
 
@@ -1197,6 +1280,13 @@ export interface InboxHooks {
   press(chatId: number, press: Press): Promise<void>;
   /** Start a turn with this text. Returns at once; the reply follows. */
   deliver(chatId: number, text: string, replyTo?: ReplyRef, source?: Incoming): void;
+  /** The owner's own paired chat only: what cleans Bloks' words there of
+   * secrets, the notice about something that did not arrive and the
+   * agent's note about it alike, before either is sent or said
+   * (withBloksNote). Undefined for any other chat, where a sender's words
+   * are framed as theirs and a note inside them would read as theirs too;
+   * the agent there hears the line alone, as before. */
+  ownerClean?(source: Incoming | undefined): ((text: string) => string) | undefined;
 }
 
 const reason = (error: unknown) => (error instanceof Error && error.message) || "something went wrong";
@@ -1277,8 +1367,16 @@ export class Inbox {
    * marked with what was missing and why.
    */
   private async missed(chatId: number, caption: string, note: string, alone: string, captioned: string, standalone: string, replyTo?: ReplyRef, source?: Incoming) {
-    this.hooks.deliver(chatId, withMissing(caption, caption ? note : standalone), replyTo, source);
-    await this.hooks.send(chatId, caption ? captioned : alone);
+    const said = this.told(source, caption ? captioned : alone, caption ? note : standalone);
+    this.hooks.deliver(chatId, said.owner ? withBloksNote(caption, said.note, said.notice) : withMissing(caption, said.note), replyTo, source);
+    await this.hooks.send(chatId, said.notice);
+  }
+
+  /** The notice as it goes and the agent's note, each made once, cleaned
+   * in the owner's chat, and whether the agent hears the notice too. */
+  private told(source: Incoming | undefined, notice: string, note: string): { notice: string; note: string; owner: boolean } {
+    const clean = this.hooks.ownerClean?.(source);
+    return clean ? { notice: clean(notice), note: clean(note), owner: true } : { notice, note, owner: false };
   }
 
   private async voice(chatId: number, media: Extract<Media, { kind: "voice" }>, caption = "", replyTo?: ReplyRef, source?: Incoming): Promise<void> {
@@ -1363,20 +1461,26 @@ export class Inbox {
         told.add(media ? `${mediaDescription(media, false)}: ${why}` : why);
         continue;
       }
-      let sizeOrDownload = false;
+      let downloading = false;
       try {
         const max = media.kind === "image" ? IMAGE_MAX_BYTES : VOICE_MAX_BYTES;
         if (!media.fileId) throw new Error("Telegram did not provide a file ID");
-        sizeOrDownload = true;
-        if (media.bytes > max) throw new Error(`it is over ${max / (1024 * 1024)} MB`);
+        if (media.bytes > max) throw new TooBig(`it is over ${max / (1024 * 1024)} MB`);
+        downloading = true;
         const bytes = await hooks.download(media.fileId, max);
-        sizeOrDownload = false;
+        downloading = false;
         const path = media.kind === "image" ? hooks.saveImage(bytes) : hooks.saveFile(bytes, fileExtension(media));
         paths.push({ kind: media.kind, path });
       } catch (error) {
         problems.add(reason(error));
         told.add(caption && onlyImages ? reason(error) : `${mediaDescription(media, false)}: ${reason(error)}`);
-        if (media.kind === "file" && sizeOrDownload) advice.add(fileAdvice(media));
+        // The limit is named only for a file known to be over it. A
+        // download that failed for any other reason, or none given, is
+        // not a size, and saying so would send the person off to shrink
+        // a file that was never too big; sending it again may work. A
+        // missing file id or a file that could not be kept is neither.
+        if (media.kind === "file" && error instanceof TooBig) advice.add(fileAdvice(media));
+        else if (downloading && !(error instanceof TooBig)) advice.add(TRY_AGAIN);
       }
     }
     if (!problems.size) return hooks.deliver(chatId, attachmentsText(caption, paths), replyTo, parts[0]);
@@ -1412,9 +1516,10 @@ export class Inbox {
     }
     // The agent is told what is missing beside what came, so it does not
     // describe an album of three as if two were all of it.
-    const note = `${missing} of ${parts.length} ${noun} did not arrive (${toAgent}).`;
-    hooks.deliver(chatId, attachmentsText(withMissing(caption, note), paths), replyTo, parts[0]);
-    await hooks.send(chatId, `${missing} of those ${parts.length} did not reach your agent (${why}). The rest did.${hint}`);
+    const said = this.told(parts[0], `${missing} of those ${parts.length} did not reach your agent (${why}). The rest did.${hint}`,
+      `${missing} of ${parts.length} ${noun} did not arrive (${toAgent}).`);
+    hooks.deliver(chatId, attachmentsText(said.owner ? withBloksNote(caption, said.note, said.notice) : withMissing(caption, said.note), paths), replyTo, parts[0]);
+    await hooks.send(chatId, said.notice);
   }
 
   private hold(message: Incoming): void {

@@ -151,8 +151,10 @@ describe("Telegram file intake", () => {
       if (caption) assert.ok(text.startsWith(caption + "\n\n"));
       else { assert.match(text, /video.*5 bytes/i); assert.doesNotMatch(text, /came with this/); }
       assert.match(f.seen.replies[0]!, /planted failure/);
-      if (where === "download") assert.match(f.seen.replies[0]!, /20 MB.*shorter clip/);
-      else assert.doesNotMatch(f.seen.replies[0]!, /20 MB|shorter clip/);
+      // a download that failed for no known size is never called too big
+      assert.doesNotMatch(f.seen.replies[0]!, /20 MB|shorter clip/);
+      if (where === "download") assert.match(f.seen.replies[0]!, /Try sending it again\.$/);
+      else assert.doesNotMatch(f.seen.replies[0]!, /Try sending it again/);
       assert.deepEqual(f.seen.saved, []);
     }
   });
@@ -375,11 +377,11 @@ describe("single-item refusals and file advice", () => {
     assert.deepEqual(f.seen.delivered, [{ chat: 42, text: "show this bug\n\n[A video (22020096 bytes) came with this and did not arrive (it is over 20 MB).]" }]);
   });
 
-  test("v2 wording: a failed document names one file and the download advice", async (t) => {
+  test("v2 wording: a failed document download names one file and asks for it again, with no size advice", async (t) => {
     const f = fixture(t, { download: async () => { throw new Error("timed out"); } });
     await f.box.take(incoming({ document: document() }));
     assert.deepEqual(f.seen.saved, []);
-    assert.deepEqual(f.seen.replies, ["I couldn't take that file (timed out), so it did not reach your agent. Telegram bots have a 20 MB limit. Try a smaller file."]);
+    assert.deepEqual(f.seen.replies, ["I couldn't take that file (timed out), so it did not reach your agent. Try sending it again."]);
     assert.deepEqual(f.seen.delivered, [{ chat: 42, text: "[A file (5 bytes) did not arrive (timed out).]" }]);
   });
 
@@ -442,7 +444,7 @@ describe("single-item refusals and file advice", () => {
       const f = fixture(t, { download: async () => { throw new Error("timed out"); } });
       await f.box.take(incoming(fields));
       assert.deepEqual(f.seen.saved, []);
-      assert.deepEqual(f.seen.replies, [`I couldn't take that ${name} (timed out), so it did not reach your agent. Telegram bots have a 20 MB limit. Try a shorter clip.`]);
+      assert.deepEqual(f.seen.replies, [`I couldn't take that ${name} (timed out), so it did not reach your agent. Try sending it again.`]);
       assert.deepEqual(f.seen.delivered, [{ chat: 42, text: `[${item} (5 bytes) did not arrive (timed out).]` }]);
     }
   });
@@ -465,6 +467,36 @@ describe("file bounds and the existing wire retry", () => {
       assert.match(f.seen.delivered[0]!.text, /over 20 MB/);
       t.mock.restoreAll();
     }
+  });
+
+  test("Telegram's own refusal of a big file names the limit; another refusal does not", async (t) => {
+    for (const [description, size] of [
+      ["Bad Request: file is too big", true],
+      ["Bad Request: wrong file_id or the file is temporarily unavailable", false],
+    ] as const) {
+      let calls = 0;
+      t.mock.method(globalThis, "fetch", async () => {
+        calls++;
+        return Response.json({ ok: false, error_code: 400, description }, { status: 400 });
+      });
+      const f = fixture(t, { download: (id, max) => download("TEST", id, max) });
+      // no size in the message, so only Telegram's answer can say
+      await f.box.take(incoming({ document: document({ file_size: undefined }) }));
+      assert.equal(calls, 1, "a refusal is not tried again");
+      assert.deepEqual(f.seen.saved, []);
+      assert.deepEqual(f.seen.replies, [size
+        ? "I couldn't take that file (it is over 20 MB), so it did not reach your agent. Telegram bots have a 20 MB limit. Try a smaller file."
+        : "I couldn't take that file (Telegram answered HTTP 400), so it did not reach your agent. Try sending it again."]);
+      t.mock.restoreAll();
+    }
+  });
+
+  test("a photo Telegram itself calls too big is not sent off to try again", async (t) => {
+    t.mock.method(globalThis, "fetch", async () => Response.json({ ok: false, error_code: 400, description: "Bad Request: file is too big" }, { status: 400 }));
+    const f = fixture(t, { download: (id, max) => download("TEST", id, max) });
+    await f.box.take(incoming({ photo: [{ file_id: "photo", file_size: 5 }] }));
+    assert.equal(f.seen.replies.length, 1);
+    assert.match(f.seen.replies[0]!, /^I couldn't take that photo \(it is over \d+ MB\), so it did not reach your agent\.$/);
   });
 
   test("dropped connection retries once; a persistent drop gives a note", async (t) => {
