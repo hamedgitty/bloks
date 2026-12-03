@@ -277,8 +277,9 @@ function HearingGroup() {
   ];
   const binding = state.config?.speech?.hearingKey;
   const now = ears.kind === "none"
-    ? choice === "auto" && binding
-      ? binding.found ? t("pages.hearingKey.select") : t("pages.hearingKey.missing", { file: binding.label })
+    ? binding && (choice === "auto" || (choice === "openai" && binding.source === "path"))
+      ? binding.changed ? t("pages.hearingKey.changed", { file: binding.label })
+        : binding.found ? t("pages.hearingKey.select") : t("pages.hearingKey.missing", { file: binding.label })
       : missingText(ears.missing)
     : t(HEARING_NOW[ears.kind === "server" ? ears.by : "mac"]);
   const engine = state.config?.speech?.hearing?.engine ?? null;
@@ -386,7 +387,7 @@ function HearingKeyRow() {
         {bound ? (
           <>
             <span className={bound.found ? "text-success" : undefined}>
-              {bound.found ? t("pages.hearingKey.using", { file }) : t("pages.hearingKey.missing", { file })}
+              {bound.changed ? t("pages.hearingKey.changed", { file }) : bound.found ? t("pages.hearingKey.using", { file }) : t("pages.hearingKey.missing", { file })}
             </span>
             {bound.found && speech?.hearing?.choice !== "openai" && <span className="block">{t("pages.hearingKey.select")}</span>}
             {offer && <span className="block">{t("pages.hearingKey.found", { file: offer.label })} {t("pages.hearingKey.offer")}</span>}

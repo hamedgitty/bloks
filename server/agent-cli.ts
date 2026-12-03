@@ -173,6 +173,11 @@ export const RULES: Rule[] = [
   // and nothing more: the server reads the owner's words as stored and
   // decides what changes, so an agent cannot widen, reuse or invent one.
   { method: "POST", path: "/api/agent/models/instruction", why: "carry out the owner's own instruction in this conversation to change agents' primary models on the engines they are on, read and checked by the server from the owner's message" },
+  // The owner's own instruction to set up hearing (server/hearing-setup.ts).
+  // The credential names a message and a key file and nothing more: the
+  // server reads the owner's words, and the file is read only after the
+  // owner's own Approve, which goes to /api/speech/hearing-key (NEVER).
+  { method: "POST", path: "/api/agent/hearing/setup", why: "carry out the owner's own instruction in this conversation to set up hearing (voice transcription): the server reads their message, and asks them itself before any key file is read or any key sent" },
   // The goal the person set for the conversation this turn runs in, if
   // any. Reading only: a goal starts turns unattended and can run a
   // command on the person's computer, so setting one is theirs alone,

@@ -128,6 +128,24 @@ const COMMANDS = {
       return request("GET", "/api/agent/models");
     },
   },
+  hearing: {
+    use: "hearing setup [--message <id>] [--file <absolute path>]",
+    about:
+      "setup carries out the owner's own instruction in this conversation to set up hearing, which turns their calls, meeting notes, dictation and voice messages into text (\"set up voice messages\"): " +
+      "--message names their message (default: their newest here); --file names the file that holds OPENAI_API_KEY, as an absolute path, when hearing needs a key. The server reads their words itself. " +
+      "Hearing that is set up stays as it is, and a key file they approved before, still holding the key they approved, is selected with no prompt. " +
+      "Otherwise Bloks shows them its own prompt, Approve or Decline, on a card here and, when they wrote from Telegram, in that chat: nothing is read or sent unless they approve it there. " +
+      "You never see or send the key. Each message is carried out once; the same --message again says where its prompt stands",
+    run: (args) => {
+      if (args[0] !== "setup") throw new Error("hearing takes setup, like `hearing setup --file /home/me/project/.env`");
+      const flags = parseFlags(args.slice(1));
+      const message = flags.message && flags.message !== "true" ? flags.message : undefined;
+      const file = flags.file && flags.file !== "true" ? flags.file : undefined;
+      // anything else is passed on only to be named as unread
+      const also = [...positional(args.slice(1)), ...Object.keys(flags).filter((k) => k !== "message" && k !== "file").map((k) => `--${k}`)];
+      return request("POST", "/api/agent/hearing/setup", { ...(message ? { message } : {}), ...(file ? { file } : {}), ...(also.length ? { also } : {}) });
+    },
+  },
   where: {
     use: "where <words…>",
     about:

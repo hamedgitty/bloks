@@ -3,6 +3,8 @@ import { own, type InspectionContext } from "./settings-records.ts";
 import { parseBriefTime } from "./brief.ts";
 import type { SettingsCategory } from "./settings-pages.ts";
 import { keysFileSnapshot } from "./keys-file.ts";
+import { pathGrantKey } from "./speech.ts";
+import type { AppConfig } from "./config.ts";
 
 const get=(root:unknown,...path:string[]):unknown=>path.reduce((value,key)=>own(value,key).value,root);
 const configured=(value:unknown):InspectionValue=>({status:"configured",configured:Boolean(value)});
@@ -30,13 +32,18 @@ export function inspectWorkspaceCategory(category:SettingsCategory,input:Workspa
     fields.push(...core.filter((f)=>f.id.startsWith('speech.')));
     plain(['speech','useDiscoveredOpenAI'],'Settings > Voices > Discovered key consent',Boolean(read('speech','useDiscoveredOpenAI')));
     add(['speech','discoveredKeyAvailability'],'Settings > Voices', {status:'unknown',reason:'auth_discovery_not_run'});
-    // An OpenAI key for hearing alone, from the keys file named at launch
-    // (server/speech.ts): whether the owner allowed it and whether a key is
-    // there now. Never the file's name or anything in it.
-    plain(['speech','hearingKey','source'],'Settings > Voices > OpenAI key for hearing',read('speech','hearingKey','source')==='file'?'file':null);
-    const hearingSnapshot=keysFileSnapshot();
+    // An OpenAI key for hearing alone (server/speech.ts), from the keys
+    // file named at launch or a key file the owner approved on an agent's
+    // request: whether the owner allowed it and whether the key they
+    // allowed is there now. Never the file's name, the key's hash or
+    // anything in the file.
+    const hearingSource=read('speech','hearingKey','source');
+    plain(['speech','hearingKey','source'],'Settings > Voices > OpenAI key for hearing',hearingSource==='file'||hearingSource==='path'?hearingSource:null);
+    const hearingSnapshot=hearingSource==='path'?null:keysFileSnapshot();
     const hearingBinding=read('speech','hearingKey','id');
-    add(['speech','hearingKeyFound'],'Settings > Voices > OpenAI key for hearing',{status:'value',value:Boolean(hearingSnapshot && (!hearingBinding || hearingSnapshot.id===hearingBinding))});
+    add(['speech','hearingKeyFound'],'Settings > Voices > OpenAI key for hearing',{status:'value',value:hearingSource==='path'
+      ?pathGrantKey(input.runtime as AppConfig)?.state==='ok'
+      :Boolean(hearingSnapshot && (!hearingBinding || hearingSnapshot.id===hearingBinding))});
   }else if(category==='workspace.apps'){
     fields.push(...core.filter((f)=>f.id.startsWith('composio.')));
     opaque(['composio','url'],'Settings > Apps and keys');

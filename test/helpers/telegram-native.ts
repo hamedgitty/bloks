@@ -34,12 +34,15 @@ interface Call { method: string; body: any; at: number; token: string }
 /** Telegram, as far as this bot ever sees it. Files arrive as forms and
  * are kept as what they were called, what they said they were and how
  * big they were. */
-async function telegramStub(t: TestContext) {
+export async function telegramStub(t: TestContext) {
   const state = { updates: [] as any[], next: 1, calls: [] as Call[], messageId: 100, holdToken: "", heldPolls: [] as Array<() => void>, pollTokens: [] as string[], getMeReplies: new Map<string, { status?: number; body: unknown }>(), holdDelete: false, deleteReleases: [] as Array<() => void>, deleted: [] as Array<{ id: number; at: number }>,
     /** How Telegram answers one send: held until a test releases it, the
      * connection dropped once the message arrived (an unknown result),
      * refused outright, or a success with no receipt in it (bare). */
-    answer: undefined as ((call: Call) => "hold" | "drop" | "refuse" | "bare" | undefined) | undefined, heldReplies: [] as Array<() => void> };
+    answer: undefined as ((call: Call) => "hold" | "drop" | "refuse" | "bare" | undefined) | undefined, heldReplies: [] as Array<() => void>,
+    /** Telegram's answer to the bot's acknowledgement of a button tap,
+     * held until a test releases it. */
+    holdPressAnswers: false, pressAnswers: [] as Array<() => void> };
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk) => chunks.push(chunk));
@@ -79,31 +82,33 @@ async function telegramStub(t: TestContext) {
       }
       if (["sendMessage", "sendRichMessage", "sendPhoto", "sendDocument"].includes(method)) {
         const id = ++state.messageId;
+        const sent = { message_id: id, chat: { id: body.chat_id, type: "private" }, from: { id: Number(token.split(":")[0]), is_bot: true } };
         const how = state.answer?.(state.calls.at(-1)!);
         if (how === "drop") return void req.socket.destroy();
         if (how === "refuse") {
           res.statusCode = 400;
           return res.end(JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: synthetic refusal" }));
         }
-        if (how === "hold") return void state.heldReplies.push(() => reply({ message_id: id }));
+        if (how === "hold") return void state.heldReplies.push(() => reply(sent));
         if (how === "bare") return res.end("{}");
-        return reply({ message_id: id });
+        return reply(sent);
       }
       if (method === "deleteMessage") {
         const finish = () => { state.deleted.push({ id: body.message_id, at: Date.now() }); reply(true); };
         if (state.holdDelete) return void state.deleteReleases.push(finish);
         return finish();
       }
+      if (method === "answerCallbackQuery" && state.holdPressAnswers) return void state.pressAnswers.push(() => reply(true));
       reply(true);
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => { state.deleteReleases.forEach((f) => f()); state.heldReplies.forEach((f) => f()); server.closeAllConnections(); server.close(); });
+  t.after(() => { state.deleteReleases.forEach((f) => f()); state.heldReplies.forEach((f) => f()); state.pressAnswers.forEach((f) => f()); server.closeAllConnections(); server.close(); });
   return {
     state,
     url: `http://127.0.0.1:${(server.address() as any).port}`,
-    say(text: string, token = "12345:TEST_ONLY_TOKEN", chatId = CHAT, replyTo?: unknown) {
-      state.updates.push({ _token: token, update_id: state.next++, message: { message_id: state.next, chat: { id: chatId, type: "private" }, from: { id: chatId, is_bot: false, first_name: chatId === CHAT ? "Sam" : "Lee" }, text, ...(replyTo ? { reply_to_message: replyTo } : {}) } });
+    say(text: string, token = "12345:TEST_ONLY_TOKEN", chatId = CHAT, replyTo?: unknown, entities?: Array<{ type: string; offset: number; length: number }>) {
+      state.updates.push({ _token: token, update_id: state.next++, message: { message_id: state.next, chat: { id: chatId, type: "private" }, from: { id: chatId, is_bot: false, first_name: chatId === CHAT ? "Sam" : "Lee" }, text, ...(replyTo ? { reply_to_message: replyTo } : {}), ...(entities ? { entities } : {}) } });
     },
     press(messageId: number, data: string, over: { chat?: number; from?: number } = {}) {
       state.updates.push({

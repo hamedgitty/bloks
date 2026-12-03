@@ -31,12 +31,16 @@ export class TelegramReturns {
   private sends = new Set<Promise<void>>();
   private redact: (text: string) => string;
   private told?: (laneId: string, reply: TelegramReply, text: string, delivery: NoticeDelivery) => void;
+  private confirmed?: (laneId: string, reply: TelegramReply) => ((result: unknown) => void) | undefined;
 
   /** `files` sends what the turn left after its answer has gone. Only
    * then: an answer that did not arrive should not be followed by files
    * with nothing to say what they are. `told` hears of a stand-in sent
    * for an answer that had no words, and how it went, so the agent's
-   * next turn can be told (server/telegram-notices.ts). */
+   * next turn can be told (server/telegram-notices.ts). `confirmed`,
+   * asked as the answer leaves, gives what hears Telegram's receipt for
+   * each message of it, so an owner's native reply to that message can
+   * show it came after (server/hearing-instruction.ts). */
   constructor(
     store: Store,
     state: (laneId: string, reply: TelegramReply) => TelegramState,
@@ -45,6 +49,7 @@ export class TelegramReturns {
     files?: (laneId: string, chatId: number, said: Message[], reply: TelegramReply) => Promise<void>,
     redact: (text: string) => string = (text) => text,
     told?: (laneId: string, reply: TelegramReply, text: string, delivery: NoticeDelivery) => void,
+    confirmed?: (laneId: string, reply: TelegramReply) => ((result: unknown) => void) | undefined,
   ) {
     this.store = store;
     this.state = state;
@@ -53,6 +58,7 @@ export class TelegramReturns {
     this.files = files;
     this.redact = redact;
     this.told = told;
+    this.confirmed = confirmed;
   }
 
   get busy() { return this.sends.size > 0; }
@@ -168,6 +174,7 @@ export class TelegramReturns {
     // a stand-in the agent may hear of counts as taken only with Telegram's
     // receipt; an answer with words is sent as it always was
     const receipt = Boolean(answer.empty) && !reply.delegate;
+    const heard = this.confirmed?.(laneId, reply);
     try {
       await send(state.token, chatId, answer.text, answer.markdown, () => {
         change({ parts: ++parts });
@@ -177,7 +184,7 @@ export class TelegramReturns {
         const current = this.state(laneId, reply);
         stopped = !(current.enabled && current.token === state.token && current.generation === state.generation);
         return !stopped;
-      }, false, receipt);
+      }, false, receipt, heard);
       change({ state: "sent", parts });
       if (answer.empty) this.tell(laneId, reply, answer.text, "sent");
     } catch (error) {

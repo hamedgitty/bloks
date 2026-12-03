@@ -69,6 +69,18 @@ export interface Incoming {
   anonymous?: boolean;
   automaticForward?: boolean;
   forwarded?: boolean;
+  /** Original transport evidence for an owner instruction. Never rebuilt
+   * from the trimmed transcript or from a caption or edited message. */
+  hearingInput?: {
+    original?: string;
+    originalLength: number;
+    edited: boolean;
+    forwarded: boolean;
+    entities: Array<{ type: string; offset: number; length: number }> | null;
+    caption: boolean;
+    sentAt?: number;
+    replyChatId?: number;
+  };
   chatTitle?: string;
   topicId?: number;
   /** Only the outer text/caption entities, never a quote's entities. */
@@ -322,7 +334,10 @@ export function parseUpdates(payload: unknown): Incoming[] {
     if (!text && !media) continue;
     const replyTo = replyOf(message, chatId);
     const album = typeof message.media_group_id === "string" ? message.media_group_id.slice(0, 64) : undefined;
-    out.push({
+    const original = typeof message.text === "string" ? message.text : undefined;
+    const forwarded = Boolean(message.forward_origin || message.forward_from || message.forward_from_chat || message.forward_sender_name || message.forward_date || message.is_automatic_forward);
+    const entities = typeof message.text === "string" ? message.entities : message.caption_entities;
+    const incoming: Incoming = {
       chatId,
       updateId,
       ...(Number.isSafeInteger(message.message_id) && message.message_id > 0 ? { messageId: message.message_id } : {}),
@@ -347,7 +362,19 @@ export function parseUpdates(payload: unknown): Incoming[] {
       ...(media ? { media } : {}),
       ...(album ? { album } : {}),
       ...(replyTo ? { replyTo } : {}),
-    });
+    };
+    Object.defineProperty(incoming, "hearingInput", { value: {
+      ...(original !== undefined && original.length <= 400 ? { original } : {}),
+      originalLength: typeof said === "string" ? said.length : 0,
+      edited: Boolean(update.edited_message || message.edit_date),
+      forwarded,
+      entities: entities === undefined ? [] : Array.isArray(entities) && entities.length <= 32 && entities.every((entity: any) => entity && typeof entity.type === "string" && Number.isSafeInteger(entity.offset) && Number.isSafeInteger(entity.length))
+        ? entities.map((entity: any) => ({ type: entity.type, offset: entity.offset, length: entity.length })) : null,
+      caption: original === undefined,
+      ...(Number.isSafeInteger(message.date) && message.date > 0 ? { sentAt: message.date } : {}),
+      ...(Number.isSafeInteger(message.reply_to_message?.chat?.id) ? { replyChatId: message.reply_to_message.chat.id } : {}),
+    }, enumerable: false });
+    out.push(incoming);
   }
   return out;
 }
@@ -672,7 +699,7 @@ function confirmReply(value: unknown): void {
  * Bloks' notices to the owner ask for it, since the agent is told whether
  * Telegram took them; other sends are as they were.
  */
-export async function send(token: string, chatId: number, text: string, markdown = false, accepted?: () => void, canSend?: () => boolean, silent = false, receipt = false): Promise<void> {
+export async function send(token: string, chatId: number, text: string, markdown = false, accepted?: () => void, canSend?: () => boolean, silent = false, receipt = false, confirmed?: (result: unknown) => void): Promise<void> {
   const quiet = silent ? { disable_notification: true } : {};
   for (const delivery of deliveries(text, markdown)) {
     if (delivery.richHtml !== undefined) {
@@ -691,6 +718,7 @@ export async function send(token: string, chatId: number, text: string, markdown
       if (!fallback) {
         confirmReply(result);
         accepted?.();
+        confirmed?.(result);
         continue;
       }
     }
@@ -710,6 +738,7 @@ export async function send(token: string, chatId: number, text: string, markdown
       }
       if (receipt || delivery.richHtml !== undefined) confirmReply(result);
       accepted?.();
+      confirmed?.(result);
     }
   }
 }
@@ -1125,7 +1154,7 @@ export async function poll(token: string, offset: number, signal?: AbortSignal):
     token,
     "getUpdates",
     // Presses as well as messages: a card is answered with a tap.
-    { offset, timeout: 20, allowed_updates: ["message", "callback_query"] },
+    { offset, timeout: 20, allowed_updates: ["message", "edited_message", "callback_query"] },
     30_000,
     signal,
   );

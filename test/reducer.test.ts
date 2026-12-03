@@ -55,6 +55,14 @@ const msg = (id: string, over: Partial<Message> = {}): Message => ({
 
 const withState = (over: Partial<AppState>): AppState => ({ ...initialState, ...over });
 
+test("a hearing instruction marker update keeps the other settings intact", () => {
+  const state = withState({ config: { composio: { configured: false }, box: { configured: false }, speech: { openai: true, elevenlabs: false, instructionEpoch: "old" } } });
+  const next = reducer(state, { type: "hearingInstructionEpoch", epoch: "new" });
+  assert.equal(next.config?.speech?.instructionEpoch, "new");
+  assert.equal(next.config?.speech?.openai, true);
+  assert.equal(state.config?.speech?.instructionEpoch, "old");
+});
+
 test("a message for an agent lands in that agent's thread", () => {
   const state = withState({ bots: [bot("a"), bot("b")] });
   const next = reducer(state, { type: "messageAdded", threadId: "t-a", message: msg("m1") });
