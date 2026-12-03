@@ -458,3 +458,25 @@ test("a link in prose whose address redaction changed is not a link", () => {
   assert.doesNotMatch(html, /SECRET|<a |<pre>/);
   assert.ok(html.includes("Report (https://example.com/[redacted])\nDone."), html);
 });
+
+test("a step's detail and a one line TextContent keep their links too (#565)", () => {
+  const code = [
+    "root = Card([s, c])",
+    's = Steps([StepsItem("10:00 Walk", "[Example route](https://example.com/route): 20 min", "done")])',
+    'c = TextContent("Lunch at [Example cafe](https://example.com/cafe).")',
+  ].join("\n");
+  const html = messages(telegramOpenUi(message(fence(code)), [])!.text, true).map((part) => part.html).join("\n");
+  assert.equal(html, [
+    "10:00 Walk",
+    '<a href="https://example.com/route">Example route</a>: 20 min',
+    "done",
+    'Lunch at <a href="https://example.com/cafe">Example cafe</a>.',
+  ].join("\n"));
+
+  // the same safety as any prose: a web address only, and one redaction left alone
+  const secret = "sk_fixture_SECRET_12345";
+  const unsafe = `root = Card([Steps([StepsItem("Go", ${JSON.stringify(`[Mail](mailto:a@example.com) or [Report](https://example.com/${secret})`)})])])`;
+  const shown = messages(telegramOpenUi(message(fence(unsafe)), [], (s) => s.replaceAll(secret, "[redacted]"))!.text, true).map((part) => part.html).join("\n");
+  assert.doesNotMatch(shown, /SECRET|<a /);
+  assert.ok(shown.includes("Mail (mailto:a@example.com) or Report (https://example.com/[redacted])"), shown);
+});

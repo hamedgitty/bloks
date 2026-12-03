@@ -237,7 +237,8 @@ function project(root: UiNode, truncated: boolean, disabled: Set<string>, redact
         break;
       }
       case "Steps": children(p.items); break;
-      case "StepsItem": fields("title", "details", "state"); break;
+      // A step's detail is the same inline Markdown the app draws for it.
+      case "StepsItem": fields("title"); prose(p.details); fields("state"); break;
       case "ListBlock": children(p.items); break;
       case "ListItem": {
         fields("title", "subtitle");
