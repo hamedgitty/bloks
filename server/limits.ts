@@ -39,6 +39,13 @@ export const MAX_TELEGRAM_SENDS_PER_HOUR = 20;
  * a few Telegram messages at most, and something longer is a file. */
 export const MAX_TELEGRAM_SEND_TEXT_CHARS = 12_000;
 
+/** What Bloks said in the owner's own Telegram chat that the agent did not
+ * write, kept on the lane for the owner's next turn there
+ * (server/telegram-notices.ts): the latest few, none longer than one
+ * Telegram message. */
+export const MAX_TELEGRAM_NOTICES = 20;
+export const MAX_TELEGRAM_NOTICE_CHARS = 4_000;
+
 /** Project instruction text in an isolated person's Claude session. */
 export const MAX_PERSON_PROJECT_BYTES = 100_000;
 

@@ -2,7 +2,7 @@ import { dismissedPreparation } from "./preparation-state.ts";
 import type { Message } from "./store.ts";
 import { withoutUi } from "./genui.ts";
 
-export interface TelegramText { text: string; markdown: boolean }
+export interface TelegramText { text: string; markdown: boolean; empty?: true }
 
 export const TELEGRAM_MESSAGE_CHARS = 4_000;
 
@@ -47,6 +47,7 @@ export function telegramReply(messages: readonly Message[], redact: (text: strin
 export function telegramFallback(messages: readonly Message[], redact: (text: string) => string): TelegramText {
   const notice = messages.findLast((m) => m.role === "bot" && m.kind === "notice" && m.text?.trim() &&
     !m.deleted && !m.quiet && !m.compaction && !m.sessionReset);
-  const text = redact((notice?.phoneText ?? notice?.text)?.trim() ?? "") || "(the agent finished without saying anything)";
-  return { text: clipTelegramText(text), markdown: false };
+  const text = redact((notice?.phoneText ?? notice?.text)?.trim() ?? "");
+  return text ? { text: clipTelegramText(text), markdown: false }
+    : { text: "(the agent finished without saying anything)", markdown: false, empty: true };
 }
