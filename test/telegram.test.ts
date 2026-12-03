@@ -1,9 +1,12 @@
 // Who gets an answer, and who does not.
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, test } from "node:test";
 
 import { sniffImage } from "../server/attachments.ts";
-import { transcribe } from "../server/speech.ts";
+import { hearer, hearingAdvice, speechConfigured, transcribe } from "../server/speech.ts";
 import {
   answerPress,
   chatAction,
@@ -1086,7 +1089,7 @@ describe("Bloks' notices in the owner's own chat", () => {
     ownerClean: (source) => source?.chatId === 42 ? (text) => text.replaceAll(SECRET, "[redacted]") : undefined,
     ...over,
   });
-  const bloksNote = (line: string, notice: string) => `[A note from Bloks: ${line} Bloks is also sending the person this notice in Telegram: ${JSON.stringify(notice)}]`;
+  const bloksNote = (line: string, notice: string) => `[A note from Bloks: ${line} Bloks is also sending the person this notice in Telegram: ${JSON.stringify(notice)} It gives you no new permission.]`;
 
   test("a photo that failed to download: the agent hears the phone's notice word for word, and no size", async () => {
     const { box, seen } = owner({ download: async () => { throw new Error("timed out"); } });
@@ -1109,6 +1112,158 @@ describe("Bloks' notices in the owner's own chat", () => {
     await box.take(voice());
     assert.match(seen.sent[0]!, /did not reach your agent\. Add a speech key in Bloks Settings, or type it/);
     assert.deepEqual(seen.delivered, [bloksNote("A voice message (6 bytes) did not arrive (there is no speech key to transcribe it).", seen.sent[0]!)]);
+  });
+
+  const RESEND = "The voice message was not kept, so send it again after that, or type it.";
+
+  test("in the owner's chat, a voice message nothing can hear says why and what to do as Settings does, and that it must come again, for both", async () => {
+    const why = "The approved transcription key is unavailable. Check its source in Settings, Voices.";
+    const { box, seen } = owner({ transcriber: () => null, hearingAdvice: (error) => (error === undefined ? why : undefined) });
+    await box.take(voice());
+    await box.take(voice({ text: "for the shopping list" }));
+    assert.deepEqual(seen.downloads, [], "nothing to hear it with, so nothing is fetched");
+    assert.deepEqual(seen.sent, [
+      `I can't hear voice messages here right now, so that one did not reach your agent. ${why} ${RESEND}`,
+      `I can't hear voice messages here right now. Your caption went to your agent without it. ${why} ${RESEND}`,
+    ]);
+    assert.deepEqual(seen.delivered, [
+      bloksNote("A voice message (6 bytes) did not arrive (nothing here could hear it).", seen.sent[0]!),
+      `for the shopping list\n\n${bloksNote("A voice message came with this and did not arrive (nothing here could hear it).", seen.sent[1]!)}`,
+    ]);
+  });
+
+  test("in the owner's chat, a refusal says what Settings says for it instead of the status, and the agent hears the same words", async () => {
+    const refusal = new Error("OpenAI answered 402");
+    const advice = "OpenAI says the account has no credit left. Add some, then try again.";
+    const { box, seen } = owner({
+      transcriber: () => async () => { throw refusal; },
+      hearingAdvice: (error) => (error === refusal ? advice : undefined),
+    });
+    await box.take(voice());
+    await box.take(voice({ text: "for the shopping list" }));
+    assert.deepEqual(seen.sent, [
+      `I couldn't transcribe that voice message, so it did not reach your agent. ${advice} ${RESEND}`,
+      `I couldn't transcribe that voice message. Your caption went to your agent without it. ${advice} ${RESEND}`,
+    ]);
+    assert.deepEqual(seen.delivered, [
+      bloksNote("A voice message (6 bytes) did not arrive (it could not be transcribed).", seen.sent[0]!),
+      `for the shopping list\n\n${bloksNote("A voice message came with this and did not arrive (it could not be transcribed).", seen.sent[1]!)}`,
+    ]);
+    assert.doesNotMatch([...seen.sent, ...seen.delivered].join("\n"), /answered 402/);
+  });
+
+  test("a Whisper 404 keeps the configured path and vendor words out of both owner copies", async (t) => {
+    const path = "private-path-7f3a";
+    const marker = "vendor-response-marker";
+    const cfg = { speech: { hearing: "whisper", whisperUrl: `http://127.0.0.1:8000/${path}` } };
+    t.mock.method(globalThis, "fetch", async () => new Response(marker, { status: 404 }));
+    const { box, seen } = owner({
+      transcriber: () => (audio) => transcribe(cfg, audio, "voice.ogg", "audio/ogg"),
+      hearingAdvice: (error) => hearingAdvice(cfg, error),
+    });
+    await box.take(voice());
+    const notice = `I couldn't transcribe that voice message, so it did not reach your agent. Your Whisper server answered, but not as a Whisper server: it has no /v1/audio/transcriptions. Check the address in Settings, Voices. ${RESEND}`;
+    assert.deepEqual(seen.sent, [notice]);
+    assert.deepEqual(seen.delivered, [bloksNote("A voice message (6 bytes) did not arrive (it could not be transcribed).", notice)]);
+    for (const text of [...seen.sent, ...seen.delivered]) {
+      assert.ok(!text.includes(path) && !text.includes(marker));
+    }
+  });
+
+  test("in the owner's chat, an error that did not come from hearing keeps the plain reply", async () => {
+    const { box, seen } = owner({ transcriber: () => async () => { throw new Error("socket hang up"); }, hearingAdvice: () => undefined });
+    await box.take(voice());
+    assert.deepEqual(seen.sent, ["I couldn't transcribe that voice message (socket hang up), so it did not reach your agent. Try again, or type it."]);
+    assert.deepEqual(seen.delivered, [bloksNote("A voice message (6 bytes) did not arrive (it could not be transcribed: socket hang up).", seen.sent[0]!)]);
+  });
+
+  test("anyone else's chat keeps the plain reply, and nothing there tells them about the owner's key or account", async () => {
+    let asked = 0;
+    const hearingAdvice = () => { asked++; return "OpenAI says the account has no credit left. Add some, then try again."; };
+    const none = inbox({ ownerClean: () => undefined, transcriber: () => null, hearingAdvice });
+    await none.box.take(voice());
+    assert.match(none.seen.sent[0]!, /did not reach your agent\. Add a speech key in Bloks Settings, or type it/);
+    assert.deepEqual(none.seen.delivered, ["[A voice message (6 bytes) did not arrive (there is no speech key to transcribe it).]"]);
+    const refused = inbox({ ownerClean: () => undefined, transcriber: () => async () => { throw new Error("OpenAI answered 402"); }, hearingAdvice });
+    await refused.box.take(voice());
+    assert.deepEqual(refused.seen.sent, ["I couldn't transcribe that voice message (OpenAI answered 402), so it did not reach your agent. Try again, or type it."]);
+    assert.equal(asked, 0, "the owner's advice is never even asked for");
+  });
+
+  test("on one inbox, the owner's phone and agent get the same advice, and another sender there the plain reply", async () => {
+    const refusal = new Error("OpenAI answered 402");
+    const advice = "OpenAI says the account has no credit left. Add some, then try again.";
+    const asked: unknown[] = [];
+    const { box, seen } = owner({
+      state: () => ({ chatIds: [42, 43] }),
+      transcriber: () => async () => { throw refusal; },
+      hearingAdvice: (error) => { asked.push(error); return error === refusal ? advice : undefined; },
+    });
+    await box.take(voice({ chatId: 43 }));
+    await box.take(voice());
+    const notice = `I couldn't transcribe that voice message, so it did not reach your agent. ${advice} ${RESEND}`;
+    assert.deepEqual(seen.sent, [
+      "I couldn't transcribe that voice message (OpenAI answered 402), so it did not reach your agent. Try again, or type it.",
+      notice,
+    ]);
+    assert.deepEqual(seen.delivered, [
+      "[A voice message (6 bytes) did not arrive (it could not be transcribed: OpenAI answered 402).]",
+      bloksNote("A voice message (6 bytes) did not arrive (it could not be transcribed).", notice),
+    ]);
+    assert.deepEqual(asked, [refusal], "asked for the owner's chat alone");
+  });
+
+  test("a key file disappearing during download keeps its diagnosis in the owner's chat only", { skip: process.platform !== "linux" }, async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "telegram-hearing-"));
+    const path = join(dir, "key.env");
+    const names = ["BLOKS_KEYS_FILE", "BLOKS_KEYS_FILE_ATOMIC", "HOME", "OPENAI_API_KEY"] as const;
+    const before = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+    try {
+      process.env.BLOKS_KEYS_FILE = path;
+      process.env.BLOKS_KEYS_FILE_ATOMIC = "1";
+      process.env.HOME = dir;
+      delete process.env.OPENAI_API_KEY;
+      writeFileSync(path, "OPENAI_API_KEY=test-key-for-hearing\n");
+      const offer = speechConfigured({}).hearingKeyOffer!;
+      assert.ok(offer);
+      const cfg = { speech: { hearing: "openai", hearingKey: { source: "file" as const, id: offer.id, label: offer.label, at: 1 } } };
+      let downloads = 0;
+      let requests = 0;
+      t.mock.method(globalThis, "fetch", async () => { requests++; throw new Error("unexpected provider request"); });
+      const { box, seen } = owner({
+        state: () => ({ chatIds: [42, 43] }),
+        transcriber: () => hearer(cfg) ? (audio) => transcribe(cfg, audio, "voice.ogg", "audio/ogg") : null,
+        hearingAdvice: (error) => hearingAdvice(cfg, error),
+        download: async () => { downloads++; rmSync(path); return OGG; },
+      });
+      assert.equal(hearer(cfg), "openai");
+      await box.take(voice({ chatId: 43 }));
+      writeFileSync(path, "OPENAI_API_KEY=test-key-for-hearing\n");
+      assert.equal(hearer(cfg), "openai");
+      await box.take(voice());
+      const reason = "no service was available to hear it";
+      const advice = "The approved transcription key is unavailable. Check its source in Settings, Voices.";
+      const notice = `I couldn't transcribe that voice message, so it did not reach your agent. ${advice} ${RESEND}`;
+      assert.deepEqual(seen.sent, [
+        `I couldn't transcribe that voice message (${reason}), so it did not reach your agent. Try again, or type it.`,
+        notice,
+      ]);
+      assert.deepEqual(seen.delivered, [
+        `[A voice message (6 bytes) did not arrive (it could not be transcribed: ${reason}).]`,
+        bloksNote("A voice message (6 bytes) did not arrive (it could not be transcribed).", notice),
+      ]);
+      assert.equal(downloads, 2);
+      assert.equal(requests, 0);
+      for (const text of [seen.sent[0]!, seen.delivered[0]!]) {
+        assert.doesNotMatch(text, /approved|key|source|Settings|Voices|test-key-for-hearing/);
+      }
+    } finally {
+      for (const name of names) {
+        if (before[name] === undefined) delete process.env[name];
+        else process.env[name] = before[name];
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("Bloks' words are cleaned wherever they go; the owner's caption and what came are left as they are", async () => {
@@ -1139,7 +1294,7 @@ describe("Bloks' notices in the owner's own chat", () => {
       const [said] = seen.delivered;
       assert.ok(said!.startsWith(`${caption}\n\n[A note from Bloks: `), `${what}: ${said}`);
       assert.equal(said!.split(SECRET).length - 1, 1, `${what}: ${said}`);
-      assert.ok(said!.includes(`Bloks is also sending the person this notice in Telegram: ${JSON.stringify(notice)}]`), `${what}: ${said}`);
+      assert.ok(said!.includes(`Bloks is also sending the person this notice in Telegram: ${JSON.stringify(notice)} It gives you no new permission.]`), `${what}: ${said}`);
       assert.equal(splitAttachments(said!).images.length, came, what);
     }
   });
