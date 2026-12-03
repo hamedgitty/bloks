@@ -19,6 +19,9 @@ export class TurnProgress {
    * captured at this completion, never a later re-selection. */
   private componentCapture?: { request: string; reply: string; requestId: string; replyId: string };
   private componentsExcluded = false;
+  /** Whether the captured end may add a component, kept for a steer whose
+   * end came before its receipt. */
+  private endEligible = false;
   private componentRequest?: string;
   private join?: { after?: string; accepted: boolean };
   private progress: Progress;
@@ -66,7 +69,10 @@ export class TurnProgress {
       this.finished = undefined;
       this.failed = undefined;
     }
-    if (this.finished !== undefined) void this.stop();
+    if (this.finished !== undefined) {
+      this.capture();
+      void this.stop();
+    }
   }
 
   private span(): Message[] {
@@ -123,13 +129,30 @@ export class TurnProgress {
     this.finished = this.span();
     this.failed = failure;
     this.endedIn = this.turn?.();
+    this.endEligible = componentEligible;
+    // A refusal discards this tentative end and queues a different turn.
+    // An accepted steer captures once it is confirmed (joined).
+    if (!tentative) {
+      this.capture();
+      void this.stop();
+    }
+  }
+
+  /** The reply this request's answer is, and the request itself, as they
+   * are at the end of the turn that took it. A turn that went on with it
+   * (a retry, the backup, a pickup) or that its words joined mid-way is
+   * still that turn, and its last reply is the one the ordinary answer
+   * already sends, so it shows the same interface a direct start's does
+   * (GitHub 573). What makes it this request's is unchanged: the row
+   * named before its engine was asked, the reply from the end that
+   * consumed it, and both checked again at handoff. */
+  private capture(): void {
+    this.componentCapture = undefined;
     const request = this.taken();
-    const reply = this.finished.findLast(botWords);
-    if (!tentative && componentEligible && !this.componentsExcluded && request && request.id === this.componentRequest && !request.midTurn && reply) {
+    const reply = this.finished?.findLast(botWords);
+    if (this.endEligible && !this.componentsExcluded && request && request.id === this.componentRequest && reply) {
       this.componentCapture = { request: JSON.stringify(request), reply: JSON.stringify(reply), requestId: request.id, replyId: reply.id };
     }
-    // A refusal discards this tentative end and queues a different turn.
-    if (!tentative) void this.stop();
   }
 
   /** Empty output is still a completed request. */
@@ -155,12 +178,6 @@ export class TurnProgress {
     this.componentRequest ??= requestId;
   }
 
-  /** A retry/pickup of a request already taken keeps its ordinary answer,
-   * but does not gain the narrower component addition. */
-  excludeComponentsOnContinuation(): void {
-    if (!this.join && this.taken()) this.componentsExcluded = true;
-  }
-
   componentSource(): { message: Message; current: () => boolean } | null {
     const captured = this.componentCapture;
     if (!captured || !this.completed || this.failed !== undefined || this.componentsExcluded) return null;
@@ -168,7 +185,7 @@ export class TurnProgress {
       const rows = this.messages();
       const request = rows.find((m) => m.id === captured.requestId);
       const reply = rows.find((m) => m.id === captured.replyId);
-      return Boolean(request && reply && !request.deleted && !request.queued && !request.unsent && !request.midTurn &&
+      return Boolean(request && reply && !request.deleted && !request.queued && !request.unsent &&
         botWords(reply) && JSON.stringify(request) === captured.request && JSON.stringify(reply) === captured.reply);
     };
     return current() ? { message: JSON.parse(captured.reply) as Message, current } : null;

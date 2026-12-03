@@ -315,17 +315,34 @@ test("component source rejects changed or deleted request and reply at handoff",
   }
 });
 
-test("empty, failed, joined and continued turns never borrow a later component source", async () => {
-  for (const kind of ["empty", "failed", "joined", "continued"] as const) {
+test("empty, failed and joined turns never borrow a later component source", async () => {
+  for (const kind of ["empty", "failed", "joined"] as const) {
     const request = row("request", "user", kind === "joined" ? { midTurn: true } : {});
     const rows = [request];
     const f = fixture(rows);
     f.turn.allowComponentsFor(request.id);
     if (kind !== "empty") rows.push(row("current", "bot"));
-    if (kind === "continued") f.turn.excludeComponentsOnContinuation();
     f.turn.ended(undefined, kind !== "failed");
     rows.push(row("later", "user"), row("later answer", "bot"));
-    assert.equal(f.turn.componentSource(), null, kind);
+    // words that joined a running turn are answered by its last reply (GitHub 573)
+    assert.equal(f.turn.componentSource()?.message.id ?? null, kind === "joined" ? "current" : null, kind);
+    await f.turn.stop();
+  }
+});
+
+test("a steer whose turn ended before its receipt captures that end's reply once confirmed, and a refusal none (GitHub 573)", async () => {
+  for (const accepted of [true, false]) {
+    const rows = [row("older", "user"), row("older output", "bot")];
+    const f = fixture(rows);
+    f.turn.joining();
+    rows.push(row("rapid final", "bot"));
+    f.turn.ended();
+    assert.equal(f.turn.componentSource(), null, "nothing before the receipt");
+    rows.push(row("request", "user", accepted ? { midTurn: true } : { queued: true }));
+    f.turn.allowComponentsFor("request");
+    f.turn.joined(accepted);
+    rows.push(row("later", "user"), row("later output", "bot"));
+    assert.equal(f.turn.componentSource()?.message.id ?? null, accepted ? "rapid final" : null);
     await f.turn.stop();
   }
 });

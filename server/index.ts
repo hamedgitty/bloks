@@ -4394,7 +4394,6 @@ function showHeldErrors(bot: BotRecord, laneId: string, held: string[], why?: st
  * (cancelRecovery).
  */
 function askAgain(bot: BotRecord, laneId: string, recovery: Recovery, delay: number) {
-  for (const waiter of telegramWorking.get(laneId) ?? []) waiter.progress.excludeComponentsOnContinuation();
   // who asked for the turn that failed, before its end clears that
   const requester = laneRequester.get(laneId) ?? askedLast.get(laneId);
   recoveries.set(laneId, recovery);
@@ -6442,7 +6441,6 @@ async function onRuntimeEvent(event: RuntimeEvent) {
         !retriedForContext.has(event.threadId) &&
         !outsider(laneRequester.get(event.threadId)) && !person
       ) {
-        for (const waiter of telegramWorking.get(event.threadId) ?? []) waiter.progress.excludeComponentsOnContinuation();
         retriedForContext.add(event.threadId);
         // what this turn was asked, not words still waiting for the next one
         const said = [...store.messagesFor(event.threadId)]
@@ -8265,9 +8263,6 @@ async function startClaimedTurn(
 ): Promise<void> {
   const bot = store.bot(botId);
   if (!bot) throw Object.assign(new Error("no such agent"), { status: 404 });
-  if (opts.retry || opts.fallback || opts.carriedOn) {
-    for (const waiter of telegramWorking.get(opts.taskId ?? bot.threadId) ?? []) waiter.progress.excludeComponentsOnContinuation();
-  }
   if (opts.serviceMessages) {
     if (!opts.presetMessage || (opts.roomId && opts.roomId !== opts.taskId) || opts.from || opts.routine || opts.rehearsal || (opts.requester && opts.requester !== "owner")) throw Object.assign(new Error("service wakes require their admitted private owner input"), { status: 409 });
     assertServiceTurn(botId, opts.taskId, opts.serviceMessages);
@@ -18697,13 +18692,14 @@ async function answerOverTelegram(botId: string, text: string, chatId: number, r
       if (!steered && delegate && !telegramDelegateCurrent(telegramBinding(botId), delegate)) throw new Error("Your full access to this agent has changed.");
       const sent = steered ?? queueOnLane(botId, laneId, text, who);
       requestId = sent.id;
+      // Named before a confirmed steer captures the end it joined.
+      progress.allowComponentsFor(sent.id);
       progress.joined(Boolean(steered));
-      if (!steered) progress.allowComponentsFor(sent.id);
       progress.observe();
       // the turn may have ended while its engine was asked
       if (!steered) drainSteer(laneId);
       await answeredAfter(botId, laneId, sent.id, progress, runtime.abort.signal);
-      return { ...replyIn(botId, progress, !steered), laneId };
+      return { ...replyIn(botId, progress), laneId };
     } finally {
       await settled();
     }
@@ -18721,7 +18717,7 @@ async function answerOverTelegram(botId: string, text: string, chatId: number, r
   } finally {
     await settled();
   }
-  return { ...replyIn(botId, progress, true), laneId };
+  return { ...replyIn(botId, progress), laneId };
 }
 
 /** A Telegram turn's reply: what the agent said, and what it left. */
@@ -18732,14 +18728,13 @@ interface TelegramAnswer extends TelegramText {
   component?: { reply: () => TelegramText | null; current: () => boolean };
 }
 
-function replyIn(botId: string, progress: TurnProgress, componentEligible = false): TelegramAnswer {
+function replyIn(botId: string, progress: TurnProgress): TelegramAnswer {
   // A turn that could not run says why, as a request held through a
   // restart is told (telegramReturns), and left nothing to send.
   const failure = progress.failure;
   if (failure !== undefined) return { text: redactSecrets(failure), markdown: false, files: [] };
   const messages = progress.answerSpan();
   const answer: TelegramAnswer = { ...telegramReply(messages, redactSecrets), files: deliverablesIn(botId, messages) };
-  if (!componentEligible) return answer;
   const source = progress.componentSource();
   const bot = store.bot(botId);
   if (source && bot) {

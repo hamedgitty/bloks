@@ -139,15 +139,16 @@ test("a separate show row during the eligible turn is not collected or announced
   assertSelected(answers, false);
 });
 
-test("an accepted mid-turn steer keeps the ordinary interactive fallback", async (t) => {
+test("an accepted mid-turn steer gets the table of the turn it joined (GitHub 573)", async (t) => {
   const f = await fixture(t);
   writeFileSync(join(f.root, "rapid-answer.json"), JSON.stringify(table(false)));
   await f.post(`/api/bots/${f.bot.id}/messages`, { text: "CTX_HOLD" });
   await waitFor(() => existsSync(join(f.root, "ctx-started")), "prior turn did not start");
   const before = answersTo(f, CHAT).length;
   f.tg.say("RAPID_INPUT", undefined, CHAT);
-  await waitFor(() => sentTo(f, CHAT).some((c) => c.body.text.includes("interactive")), "ordinary interactive answer did not arrive");
-  assert.ok(!tableIn(answersTo(f, CHAT).slice(before)));
+  await waitFor(() => noteArrived(f, CHAT, before), "the joined turn's table did not arrive");
+  await sleep(250);
+  assertSelected(answersTo(f, CHAT).slice(before), false);
   assert.ok(heardContext(f).some((c) => c.method === "turn/steer" && inputWords(c).includes("RAPID_INPUT")));
 });
 
@@ -172,7 +173,7 @@ test("revoking a full-access grant before completion prevents the added componen
   assert.ok(!tableIn(answersTo(f, CHAT)));
 });
 
-test("a queued request retried after failure keeps the ordinary interactive fallback", async (t) => {
+test("a queued request retried after failure still gets its table (GitHub 573)", async (t) => {
   const f = await fixture(t, "codex", true);
   writeFileSync(join(f.root, "retry-ui.json"), JSON.stringify(table(false)));
   await f.post(`/api/bots/${f.bot.id}/messages`, { text: "SCOPED_MAIN_HOLD" });
@@ -184,12 +185,13 @@ test("a queued request retried after failure keeps the ordinary interactive fall
   await waitFor(() => existsSync(join(f.root, "timeout-retried")), "first attempt did not fail");
   await waitFor(() => existsSync(join(f.root, "timeout-started")), "ordinary retry did not start");
   writeFileSync(join(f.root, "timeout-release"), "1");
-  await waitFor(() => sentTo(f, CHAT).slice(before).some((c) => c.body.text.includes("interactive")), "ordinary fallback did not arrive");
-  assert.ok(!tableIn(answersTo(f, CHAT).slice(before)));
+  await waitFor(() => noteArrived(f, CHAT, before), "the continued request's table did not arrive");
+  await sleep(250);
+  assertSelected(answersTo(f, CHAT).slice(before), false);
   assert.equal(heardContext(f).filter((c) => c.method === "turn/start" && inputWords(c).includes("TIMEOUT_RETRY")).length, 2);
 });
 
-test("a queued request handed to a backup keeps the ordinary interactive fallback", async (t) => {
+test("a queued request handed to a backup still gets its table (GitHub 573)", async (t) => {
   const f = await fixture(t);
   writeFileSync(join(f.root, "fallback-ui.json"), JSON.stringify(table(false)));
   const settings = await f.h.fetch(`/api/bots/${f.bot.id}`, { method: "PATCH", body: JSON.stringify({ backupSelection: { instanceId: "claude", model: "claude-sonnet-5" } }) });
@@ -201,8 +203,9 @@ test("a queued request handed to a backup keeps the ordinary interactive fallbac
   await waitFor(async () => (await f.messages()).some((m) => m.text === "OPENUI_FALLBACK" && m.queued), "backup request did not queue");
   writeFileSync(join(f.root, "main-release"), "1");
   await waitFor(() => existsSync(join(f.root, "fallback-started")), "backup did not start");
-  await waitFor(() => sentTo(f, CHAT).slice(before).some((c) => c.body.text.includes("interactive")), "ordinary fallback did not arrive");
-  assert.ok(!tableIn(answersTo(f, CHAT).slice(before)));
+  await waitFor(() => noteArrived(f, CHAT, before), "the continued request's table did not arrive");
+  await sleep(250);
+  assertSelected(answersTo(f, CHAT).slice(before), false);
   assert.equal(heardContext(f).filter((c) => c.method === "turn/start" && inputWords(c).includes("OPENUI_FALLBACK")).length, 1);
 });
 
@@ -396,7 +399,7 @@ for (const kind of ["EMPTY", "FAILED"] as const) test(`an idle ${kind.toLowerCas
   assert.equal(heardContext(f).filter((c) => c.method === "turn/start" && inputWords(c).includes(request)).length, 1);
 });
 
-test("an idle request retried after failure keeps the ordinary interactive fallback", async (t) => {
+test("an idle request retried after failure still gets its table (GitHub 573)", async (t) => {
   const f = await fixture(t, "codex", true);
   writeFileSync(join(f.root, "retry-ui.json"), JSON.stringify(table(false)));
   const before = answersTo(f, CHAT).length;
@@ -404,12 +407,13 @@ test("an idle request retried after failure keeps the ordinary interactive fallb
   await waitFor(() => existsSync(join(f.root, "timeout-retried")), "first attempt did not fail");
   await waitFor(() => existsSync(join(f.root, "timeout-started")), "ordinary retry did not start");
   writeFileSync(join(f.root, "timeout-release"), "1");
-  await waitFor(() => sentTo(f, CHAT).slice(before).some((c) => c.body.text.includes("interactive")), "ordinary fallback did not arrive");
-  assert.ok(!tableIn(answersTo(f, CHAT).slice(before)));
+  await waitFor(() => noteArrived(f, CHAT, before), "the continued request's table did not arrive");
+  await sleep(250);
+  assertSelected(answersTo(f, CHAT).slice(before), false);
   assert.equal(heardContext(f).filter((c) => c.method === "turn/start" && inputWords(c).includes("TIMEOUT_RETRY")).length, 2);
 });
 
-test("an idle request handed to a backup keeps the ordinary interactive fallback", async (t) => {
+test("an idle request handed to a backup still gets its table (GitHub 573)", async (t) => {
   const f = await fixture(t);
   writeFileSync(join(f.root, "fallback-ui.json"), JSON.stringify(table(false)));
   const settings = await f.h.fetch(`/api/bots/${f.bot.id}`, { method: "PATCH", body: JSON.stringify({ backupSelection: { instanceId: "claude", model: "claude-sonnet-5" } }) });
@@ -417,8 +421,9 @@ test("an idle request handed to a backup keeps the ordinary interactive fallback
   const before = answersTo(f, CHAT).length;
   f.tg.say("OPENUI_FALLBACK", undefined, CHAT);
   await waitFor(() => existsSync(join(f.root, "fallback-started")), "backup did not start");
-  await waitFor(() => sentTo(f, CHAT).slice(before).some((c) => c.body.text.includes("interactive")), "ordinary fallback did not arrive");
-  assert.ok(!tableIn(answersTo(f, CHAT).slice(before)));
+  await waitFor(() => noteArrived(f, CHAT, before), "the continued request's table did not arrive");
+  await sleep(250);
+  assertSelected(answersTo(f, CHAT).slice(before), false);
   assert.equal(heardContext(f).filter((c) => c.method === "turn/start" && inputWords(c).includes("OPENUI_FALLBACK")).length, 1);
 });
 
