@@ -47,16 +47,20 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 import { spawn } from "node:child_process";
 import {
   closeSync,
+  constants,
   copyFileSync,
   createReadStream,
   createWriteStream,
   existsSync,
+  fstatSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
   read,
   readdirSync,
   readFileSync,
+  readlinkSync,
   readSync,
   realpathSync,
   renameSync,
@@ -64,6 +68,7 @@ import {
   statSync,
   chmodSync,
   unlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { mkdir, open, readdir, utimes } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -1695,6 +1700,81 @@ function sweepStaging(target: string) {
   }
 }
 
+/** A restore cannot revive a machine-local transcription approval. Refuse
+ * the swap if its settings cannot be safely inspected or rewritten. */
+function forgetRestoredHearingKey(staging: string): void {
+  const refused = () => new Error("The restored settings could not be checked safely; the workspace stays as it was.");
+  let fd: number | undefined;
+  let temp: string | undefined;
+  try {
+    const root = lstatSync(staging);
+    if (!root.isDirectory() || root.isSymbolicLink()) throw refused();
+    const realRoot = realpathSync(staging);
+    if (realRoot !== join(realpathSync(dirname(staging)), basename(staging))) throw refused();
+    const file = join(staging, "config.json");
+    let initial;
+    try {
+      initial = lstatSync(file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        const now = lstatSync(staging);
+        if (!now.isDirectory() || now.isSymbolicLink() || now.dev !== root.dev || now.ino !== root.ino || realpathSync(staging) !== realRoot) throw refused();
+        try { lstatSync(file); throw refused(); }
+        catch (again) { if ((again as NodeJS.ErrnoException).code === "ENOENT") return; throw again; }
+      }
+      throw error;
+    }
+    if (!initial.isFile() || initial.isSymbolicLink() || initial.nlink !== 1) throw refused();
+    // A restore must also work on Linux without procfs. Unlike the file
+    // serving helper, this is a fixed name inside our own staging folder.
+    // Refuse a leaf link and compare the opened file and folder to the
+    // objects checked before opening, then check them again before the swap.
+    // On macOS O_NOFOLLOW_ANY also refuses a link in an ancestor.
+    const noFollow = process.platform === "darwin" ? 0x20000000 : (constants.O_NOFOLLOW ?? 0);
+    const flags = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | noFollow;
+    fd = openSync(join(realRoot, "config.json"), flags);
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.nlink !== 1 || opened.size > MAX_JSON ||
+        opened.dev !== initial.dev || opened.ino !== initial.ino) throw refused();
+    if (process.platform === "linux") {
+      // Use the descriptor path when available, but ordinary restores must
+      // still work when procfs is absent. The identity checks remain required.
+      let actual: string | undefined;
+      try { actual = readlinkSync(`/proc/self/fd/${fd}`); } catch { /* no procfs */ }
+      if (actual !== undefined && actual !== join(realRoot, "config.json")) throw refused();
+    }
+    const config: unknown = JSON.parse(readFileSync(fd, "utf8"));
+    closeSync(fd);
+    fd = undefined;
+    if (!isRecord(config)) throw refused();
+    const assertUnchanged = () => {
+      const nowRoot = lstatSync(staging);
+      const nowFile = lstatSync(file);
+      if (!nowRoot.isDirectory() || nowRoot.isSymbolicLink() || nowRoot.dev !== root.dev || nowRoot.ino !== root.ino ||
+          !nowFile.isFile() || nowFile.isSymbolicLink() || nowFile.nlink !== 1 ||
+          nowFile.dev !== initial.dev || nowFile.ino !== initial.ino ||
+          nowFile.size !== initial.size || nowFile.mtimeMs !== initial.mtimeMs || nowFile.ctimeMs !== initial.ctimeMs ||
+          realpathSync(staging) !== realRoot) throw refused();
+    };
+    if (!isRecord(config.speech) || !Object.hasOwn(config.speech, "hearingKey")) { assertUnchanged(); return; }
+    delete config.speech.hearingKey;
+    temp = join(staging, `.config-restore-${randomBytes(16).toString("hex")}.tmp`);
+    fd = openSync(temp, "wx", 0o600);
+    writeFileSync(fd, JSON.stringify(config, null, 2));
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    assertUnchanged();
+    renameSync(temp, file);
+    temp = undefined;
+  } catch {
+    throw refused();
+  } finally {
+    if (fd !== undefined) { try { closeSync(fd); } catch {} }
+    if (temp) { try { rmSync(temp, { force: true }); } catch {} }
+  }
+}
+
 /**
  * Swaps a staged restore in, if one is waiting. Called as the server
  * starts, before any store reads the data folder, and by the command
@@ -1722,12 +1802,21 @@ export function applyPendingRestore(opts: { dataDir?: string; log?: (line: strin
     pending.aside.startsWith(`${target}.before-restore-`) &&
     !pending.staging.slice(target.length).includes(sep) &&
     !pending.aside.slice(target.length).includes(sep);
-  if (!fits || !existsSync(pending.staging)) {
+  let missing = false;
+  if (fits) {
+    try { lstatSync(pending.staging); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") missing = true;
+      else throw new Error("The restored settings could not be checked safely; the workspace stays as it was.");
+    }
+  }
+  if (!fits || missing) {
     log("[bloks] a restore was waiting, but its unpacked copy is not where it should be, so the workspace stays as it is");
     rmSync(marker, { force: true });
     sweepStaging(target);
     return null;
   }
+  forgetRestoredHearingKey(pending.staging);
   // The name the note chose may have been taken since, or was taken all
   // along: a note written before names were checked can point at the
   // folder an earlier restore left, and every start then failed on the

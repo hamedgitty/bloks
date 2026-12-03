@@ -520,6 +520,10 @@ export function startWebDoor(settings: WebDoorSettings, deps: WebDoorDeps): { se
   function apiRoute(req: IncomingMessage, res: ServerResponse, method: string, path: string) {
     const unsafe = method !== "GET" && method !== "HEAD";
     if (!sameOrigin(req, unsafe)) return json(res, 403, { error: "cross-origin requests are not allowed" });
+    if (method === "PUT" && path === "/api/speech/hearing-key" &&
+        (req.headers.authorization !== undefined || req.headers["x-bloks-local"] !== undefined)) {
+      return json(res, 403, { error: "Use only your signed-in browser to approve this source." });
+    }
     // a session cookie is the only credential here (see the top of the file)
     delete req.headers.authorization;
     const session = sessionOf(req);

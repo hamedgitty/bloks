@@ -604,6 +604,11 @@ export interface ConfigStatus {
     chatterboxUrl?: string;
     /** Who turns speech into text (src/lib/hearing.ts). */
     hearing?: HearingStatus;
+    /** An OpenAI key from the server's keys file, allowed for hearing
+     * alone: which file, and whether a key is there now. */
+    hearingKey?: { source: "file"; label: string; found: boolean };
+    /** The same, found and not yet allowed. */
+    hearingKeyOffer?: { source: "file"; label: string; id: string };
   };
   /** Shared context for every agent, not a secret, so it round-trips;
    * `name` is what the owner is called, empty until they say. */

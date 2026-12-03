@@ -118,6 +118,7 @@ describe("who hears", () => {
       choice: "mac",
       dictation: "mac",
       engine: "openai",
+      openaiSource: "pasted",
       whisper: false,
     });
   });
