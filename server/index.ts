@@ -18309,6 +18309,7 @@ function makeTelegramRuntime(botId: string, state: AgentTelegram): TelegramRunti
     },
     download: (fileId, maxBytes) => { active(); return telegram.download(runtime.token, fileId, maxBytes); },
     transcriber: () => speech.hearer(cfg) ? (audio) => { active(); return speech.transcribe(cfg, audio, "voice.ogg", "audio/ogg"); } : null,
+    hearingAdvice: (error) => speech.hearingAdvice(cfg, error),
     saveImage: (bytes) => { active(); return attachments.saveImage(bytes); },
     saveVoice: (bytes) => { active(); return attachments.saveBytes(bytes, "ogg"); },
     saveFile: (bytes, extension) => { active(); return attachments.saveBytes(bytes, extension); },

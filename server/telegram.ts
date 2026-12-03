@@ -481,6 +481,11 @@ export function notDelivered(media: Media, captioned = false): string {
 /** Told to the person when their caption went on alone. */
 const WITHOUT = "Your caption went to your agent without it.";
 
+/** After a voice message nothing could hear, in the owner's chat: nothing
+ * kept the recording, so it has to come again once what was said before
+ * this is done. */
+const RESEND_VOICE = "The voice message was not kept, so send it again after that, or type it.";
+
 /**
  * A caption whose attachment did not arrive, with a line saying so.
  *
@@ -500,10 +505,11 @@ export function withMissing(caption: string, note: string): string {
  * theirs. Not that they saw it: it goes after this, and may not arrive.
  * The note and the notice are Bloks' words and come already cleaned of
  * secrets (InboxHooks.ownerClean); the caption is the owner's and stays
- * as they wrote it.
+ * as they wrote it. What the notice tells the person to do, such as a new
+ * key or more credit, is theirs: the agent is told it allows it nothing.
  */
 export function withBloksNote(caption: string, note: string, notice: string): string {
-  return withMissing(caption, `A note from Bloks: ${note} Bloks is also sending the person this notice in Telegram: ${JSON.stringify(notice)}`);
+  return withMissing(caption, `A note from Bloks: ${note} Bloks is also sending the person this notice in Telegram: ${JSON.stringify(notice)} It gives you no new permission.`);
 }
 
 /** The word a person sends to claim the bot. Short enough to type on a
@@ -1268,6 +1274,11 @@ export interface InboxHooks {
   /** Null when there is no speech key, which gets a different reply
    * from a vendor that has one and fails. */
   transcriber(): ((audio: Uint8Array) => Promise<string>) | null;
+  /** Asked in the owner's own chat only: why a voice message could not be
+   * heard and what to do about it, as Settings says it, with no error when
+   * nothing hears here, or for what the transcriber threw. Undefined for
+   * anything else, which keeps the plain reply. */
+  hearingAdvice?(error?: unknown): string | undefined;
   /** Throws when the bytes are not an image the app would take. */
   saveImage(bytes: Uint8Array): string;
   saveVoice(bytes: Uint8Array): string;
@@ -1389,7 +1400,19 @@ export class Inbox {
     const lost = (why: string, alone: string, captioned: string) =>
       this.missed(chatId, caption, `A voice message came with this and did not arrive (${why}).`, alone, captioned, refusalNote(media, why), replyTo, source);
     const transcribe = hooks.transcriber();
+    // In the owner's own chat: why, and what to do about it, as Settings
+    // says it, then that it has to come again. Anywhere else the plain
+    // reply, which tells nobody else about the owner's key or account.
+    const advice = (error?: unknown) => (hooks.ownerClean?.(source) ? hooks.hearingAdvice?.(error) : undefined);
     if (!transcribe) {
+      const why = advice();
+      if (why) {
+        return lost(
+          "nothing here could hear it",
+          `I can't hear voice messages here right now, so that one did not reach your agent. ${why} ${RESEND_VOICE}`,
+          `I can't hear voice messages here right now. ${WITHOUT} ${why} ${RESEND_VOICE}`,
+        );
+      }
       return lost("there is no speech key to transcribe it", notDelivered(media), notDelivered(media, true));
     }
     let audio: Uint8Array;
@@ -1407,6 +1430,14 @@ export class Inbox {
     try {
       said = (await transcribe(audio)).trim().slice(0, MAX_MESSAGE_CHARS);
     } catch (error) {
+      const told = advice(error);
+      if (told) {
+        return lost(
+          "it could not be transcribed",
+          `I couldn't transcribe that voice message, so it did not reach your agent. ${told} ${RESEND_VOICE}`,
+          `I couldn't transcribe that voice message. ${WITHOUT} ${told} ${RESEND_VOICE}`,
+        );
+      }
       const why = reason(error);
       return lost(
         `it could not be transcribed: ${why}`,

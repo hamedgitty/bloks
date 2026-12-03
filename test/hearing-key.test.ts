@@ -11,7 +11,7 @@ import "./helpers/own-data.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -54,12 +54,12 @@ function everything(dir: string): string {
   return all;
 }
 
-async function waitFor<T>(check: () => T | Promise<T>, why: string, ms = 30_000): Promise<NonNullable<T>> {
+async function waitFor<T>(check: () => T | Promise<T>, why: string | (() => string), ms = 30_000): Promise<NonNullable<T>> {
   const end = Date.now() + ms;
   for (;;) {
     const value = await check();
     if (value) return value as NonNullable<T>;
-    if (Date.now() > end) throw new Error(why);
+    if (Date.now() > end) throw new Error(typeof why === "function" ? why() : why);
     await new Promise((r) => setTimeout(r, 40));
   }
 }
@@ -69,9 +69,14 @@ async function waitFor<T>(check: () => T | Promise<T>, why: string, ms = 30_000)
 // ── the fakes a whole server talks to ────────────────────────────────────
 
 const CHAT = 4242;
+// what a vendor's refusal can carry back: the audio's words and a key
+const ECHO = ["spoken", "echo", randomBytes(8).toString("hex")].join("-");
+const VENDOR_KEY = ["sk", "proj", randomBytes(16).toString("hex")].join("-");
 
 /** Telegram's Bot API and OpenAI's transcriptions, on one local port: what
- * was sent to the chat, what was fetched and what was asked to be heard. */
+ * was sent to the chat, what was fetched and what was asked to be heard.
+ * OpenAI answers with words, or with a status or a dropped connection
+ * when a test says so. */
 async function fakeWorld(t: TestContext) {
   const updates: any[] = [];
   const sends: string[] = [];
@@ -79,6 +84,7 @@ async function fakeWorld(t: TestContext) {
   const heard: Array<{ authorization: string; model: string | null }> = [];
   let holdDownload = false;
   let finishDownload: (() => void) | undefined;
+  let refusal: number | "drop" | undefined;
   let next = 1;
   const server = createServer((req, res: ServerResponse) => {
     const parts: Buffer[] = [];
@@ -88,6 +94,11 @@ async function fakeWorld(t: TestContext) {
       if (req.url === "/v1/audio/transcriptions") {
         const form = await new Response(raw, { headers: { "content-type": String(req.headers["content-type"] ?? "") } }).formData().catch(() => null);
         heard.push({ authorization: String(req.headers.authorization ?? ""), model: (form?.get("model") as string) ?? null });
+        if (refusal === "drop") return void req.socket.destroy();
+        if (refusal) {
+          res.writeHead(refusal, { "content-type": "application/json" });
+          return void res.end(JSON.stringify({ error: { message: `Incorrect API key provided: ${VENDOR_KEY}. You said: ${ECHO}` } }));
+        }
         res.writeHead(200, { "content-type": "application/json" });
         return void res.end(JSON.stringify({ text: `Spoken words number ${heard.length}` }));
       }
@@ -130,13 +141,15 @@ async function fakeWorld(t: TestContext) {
     heard,
     holdDownload() { holdDownload = true; },
     releaseDownload() { holdDownload = false; finishDownload?.(); finishDownload = undefined; },
+    /** OpenAI's next answers: a status, a dropped connection, or words again. */
+    hearing(answer: number | "drop" | "words") { refusal = answer === "words" ? undefined : answer; },
     text(text: string) {
       const id = next++;
       updates.push({ update_id: id, message: { message_id: id, date: 1, chat: { id: CHAT, type: "private" }, from, text } });
     },
-    voice() {
+    voice(caption?: string) {
       const id = next++;
-      updates.push({ update_id: id, message: { message_id: id, date: 1, chat: { id: CHAT, type: "private" }, from, voice: { file_id: `voice-${id}`, file_unique_id: `u${id}`, duration: 2, mime_type: "audio/ogg", file_size: 12 } } });
+      updates.push({ update_id: id, message: { message_id: id, date: 1, chat: { id: CHAT, type: "private" }, from, ...(caption ? { caption } : {}), voice: { file_id: `voice-${id}`, file_unique_id: `u${id}`, duration: 2, mime_type: "audio/ogg", file_size: 12 } } });
     },
   };
 }
@@ -224,6 +237,16 @@ function ownerPhone(): { device: Record<string, unknown>; token: string } {
 }
 
 const speechOnDisk = (root: string) => JSON.parse(readFileSync(join(root, ".bloks", "config.json"), "utf8")).speech ?? {};
+
+// what the owner's own chat is told about a voice note that was not heard
+const NOBODY = "I can't hear voice messages here right now, so that one did not reach your agent.";
+const HEARD_NOT = "I couldn't transcribe that voice message, so it did not reach your agent.";
+const RESEND = "The voice message was not kept, so send it again after that, or type it.";
+/** What the agent hears instead of a voice note that came alone: the notice, word for word. */
+const noteFor = (why: string, notice: string) =>
+  `[A note from Bloks: A voice message (12 bytes) did not arrive (${why}). Bloks is also sending the person this notice in Telegram: ${JSON.stringify(notice)} It gives you no new permission.]`;
+/** Text as it sits inside JSON. */
+const escaped = (text: string) => JSON.stringify(text).slice(1, -1);
 
 // ── who may say yes, and who may take it back ─────────────────────────────
 
@@ -339,10 +362,12 @@ test("private General to a Telegram voice note, allowed on the owner's phone, ke
   assert.equal(offered.speech.hearingKey, undefined);
   let sent = world.sends.length;
   world.voice();
-  await waitFor(() => world.sends.slice(sent).some((m) => /did not reach your agent/.test(m)), "no refusal on Telegram");
+  // the key is there to approve, which is the owner's to do
+  const waiting = `${NOBODY} An OpenAI key for hearing is waiting for your approval. Approve it in Settings, Voices, then select OpenAI for hearing. ${RESEND}`;
+  await waitFor(() => world.sends.slice(sent).includes(waiting), () => `no refusal on Telegram: ${JSON.stringify(world.sends.slice(sent))}`);
   assert.deepEqual(world.downloads, []);
   assert.equal(world.heard.length, 0);
-  await waitFor(async () => (await messages()).some((m) => /there is no speech key to transcribe it/.test(JSON.stringify(m))), "the agent was not told");
+  await waitFor(async () => (await messages()).some((m) => JSON.stringify(m).includes(escaped(noteFor("nothing here could hear it", waiting)))), "the agent was not told");
 
   // 2. the agent, in its private General, takes the person to the row; that changes nothing
   const before = config();
@@ -411,10 +436,13 @@ test("private General to a Telegram voice note, allowed on the owner's phone, ke
   assert.equal(no.status, 200);
   assert.equal(speechOnDisk(root).hearingKey, undefined);
   world.releaseDownload();
-  await waitFor(() => world.sends.slice(sent).some((m) => /did not reach your agent/.test(m)), "queued voice was not refused after revocation");
+  // taken back, the key waits for approval again, which is not an
+  // approved key gone missing
+  const ungranted = "An OpenAI key for hearing is waiting for your approval. Approve it in Settings, Voices.";
+  await waitFor(() => world.sends.slice(sent).includes(`${HEARD_NOT} ${ungranted} ${RESEND}`), () => `queued voice was not refused after revocation: ${JSON.stringify(world.sends.slice(sent))}`);
   sent = world.sends.length;
   world.voice();
-  await waitFor(() => world.sends.slice(sent).some((m) => /did not reach your agent/.test(m)), "taken back, and a voice note was not refused");
+  await waitFor(() => world.sends.slice(sent).includes(`${NOBODY} ${ungranted} ${RESEND}`), () => `taken back, and a voice note was not refused: ${JSON.stringify(world.sends.slice(sent))}`);
   await s.h.stop();
   s = await bloksServer(root, world, keys);
   const after2 = await s.ownerJson("/api/config");
@@ -432,4 +460,162 @@ test("private General to a Telegram voice note, allowed on the owner's phone, ke
   const envs = envsOf(root);
   assert.ok(envs.length >= 4, `every turn's environment was written down (${envs.length})`);
   for (const env of envs) assert.ok(!env.includes(KEY), "not in any agent's environment");
+});
+
+// ── a later failure, said the same to the owner and to their agent ───────
+
+/** A server with one agent whose Telegram is paired to the owner's private
+ * chat, and two ways a voice note can go there. */
+async function pairedAgent(t: TestContext, prefix: string, keysText: string, speech: (keys: string) => Record<string, unknown>) {
+  const root = scratch(t, prefix, false);
+  let stop = async () => {};
+  t.after(async () => { try { await stop(); } finally { rmSync(root, { recursive: true, force: true }); } });
+  const world = await fakeWorld(t);
+  const keys = keysFile(root, keysText, "project.env");
+  const cli = fakeClaude(root);
+  mkdirSync(join(root, ".bloks"), { recursive: true });
+  writeFileSync(
+    join(root, ".bloks", "config.json"),
+    JSON.stringify({ brief: { enabled: false }, speech: speech(keys), instances: { claude: { driver: "claudeAgent", config: { cli } } } }),
+  );
+  const s = await bloksServer(root, world, keys);
+  stop = () => s.h.stop();
+  const { bot } = await s.ownerJson("/api/bots", { method: "POST", body: JSON.stringify({ name: "Scribe" }) });
+  const paired = await s.ownerJson("/api/telegram", { method: "POST", body: JSON.stringify({ token: "12345:TEST_ONLY", enabled: true, botId: bot.id, pair: true }) });
+  world.text(paired.pairing);
+  await waitFor(() => world.sends.some((m) => m.startsWith("Paired.")), `never paired: ${JSON.stringify(world.sends)}`);
+  return {
+    root,
+    world,
+    keys,
+    s,
+    /** A voice note heard: its words reach the agent. */
+    async heard() {
+      const words = `Spoken words number ${world.heard.length + 1}`;
+      const turns = turnsOf(root).length;
+      world.voice();
+      await waitFor(() => turnsOf(root).slice(turns).find((turn) => turn.words.includes(words)), `"${words}" never reached the agent`);
+    },
+    /** A voice note not heard: one notice to the owner, and one turn in
+     * which the agent hears that notice word for word. */
+    async unheard(why: string, notice: string, opts: { caption?: string; meanwhile?: () => Promise<void> } = {}) {
+      const sent = world.sends.length;
+      const turns = turnsOf(root).length;
+      world.voice(opts.caption);
+      await opts.meanwhile?.();
+      const note = opts.caption
+        ? `${opts.caption}\n\n[A note from Bloks: A voice message came with this and did not arrive (${why}). Bloks is also sending the person this notice in Telegram: ${JSON.stringify(notice)} It gives you no new permission.]`
+        : noteFor(why, notice);
+      await waitFor(() => turnsOf(root).slice(turns).some((turn) => turn.words.includes(escaped(note))), () => `the agent did not hear ${JSON.stringify(note)}: ${JSON.stringify(turnsOf(root).slice(turns).map((turn) => turn.words))}`);
+      await waitFor(() => world.sends.slice(sent).includes(notice), () => `not told ${JSON.stringify(notice)}: ${JSON.stringify(world.sends.slice(sent))}`);
+      assert.deepEqual(world.sends.slice(sent).filter((m) => m.includes("voice message")), [notice], "one notice, in one message");
+      assert.equal(turnsOf(root).slice(turns).filter((turn) => turn.words.includes("A note from Bloks")).length, 1, "one turn");
+    },
+  };
+}
+
+/** Nothing the vendor said, and no key, reached the phone, the agent, the
+ * server's output or anything Bloks saved (where a saved key is kept). */
+function nothingLeaked(root: string, sends: string[], logs: string, keys: string[], savedKey?: string) {
+  const places = { phone: sends.join("\n"), agent: turnsOf(root).map((turn) => turn.words).join("\n"), log: logs, saved: everything(join(root, ".bloks")) };
+  for (const [where, text] of Object.entries(places)) {
+    for (const secret of [ECHO, VENDOR_KEY, ...keys]) assert.ok(!text.includes(secret), `a vendor's words or a key reached the ${where}`);
+    if (savedKey && where !== "saved") assert.ok(!text.includes(savedKey), `the saved key reached the ${where}`);
+  }
+}
+
+test("when nobody hears, each setup state is explained identically to the owner and agent without contacting a provider", { skip: process.platform !== "linux" }, async (t) => {
+  const cases: Array<{ name: string; keys: string; speech: (keys: string) => Record<string, unknown>; advice: string }> = [
+    { name: "no-grant", keys: "OTHER=1\n", speech: () => ({ hearing: "openai" }), advice: "Hearing is set to OpenAI, but no OpenAI key is saved for speech. Add one in Settings, Voices." },
+    { name: "offer", keys: `${NAME}=${KEY}\n`, speech: () => ({ hearing: "openai" }), advice: "An OpenAI key for hearing is waiting for your approval. Approve it in Settings, Voices." },
+    { name: "not-selected", keys: `${NAME}=${KEY}\n`, speech: (keys) => {
+      const source = keysFileSnapshot(keys)!;
+      return { hearingKey: { source: "file", id: source.id, label: source.label, at: 1 } };
+    }, advice: "An OpenAI transcription key is approved. Select OpenAI in Settings, Voices to use it." },
+  ];
+  for (const item of cases) {
+    const a = await pairedAgent(t, `bloks-hearing-${item.name}-`, item.keys, item.speech);
+    await a.unheard("nothing here could hear it", `${NOBODY} ${item.advice} ${RESEND}`);
+    assert.deepEqual(a.world.heard, [], `${item.name}: no provider request`);
+    assert.deepEqual(a.world.downloads, [], `${item.name}: no audio download`);
+  }
+});
+
+test("an approved keys file that fails later: the owner and the agent hear why, where to fix it, and to send the note again", { skip: process.platform !== "linux" }, async (t) => {
+  const a = await pairedAgent(t, "bloks-hearing-file-later-", `OTHER=1\n${NAME}=${KEY}\n`, (keys) => {
+    const source = keysFileSnapshot(keys)!;
+    return { hearing: "openai", hearingKey: { source: "file", id: source.id, label: source.label, at: 1 } };
+  });
+  const { world, keys, s } = a;
+  const clip = () => ({ method: "POST", headers: { "content-type": "audio/ogg" }, body: new Uint8Array([1, 2, 3]) });
+  await a.heard();
+  assert.equal(world.heard.at(-1)?.authorization, `Bearer ${KEY}`, "the approved file's key hears");
+
+  // its key refused: fixed where the file is kept, not by pasting one over it
+  const refused = "OpenAI did not accept the approved transcription key. Check its source in Settings, Voices.";
+  world.hearing(401);
+  await a.unheard("it could not be transcribed", `${HEARD_NOT} ${refused} ${RESEND}`);
+  const desk = await s.owner("/api/speech/transcribe", clip());
+  assert.equal(desk.status, 502);
+  assert.equal((await desk.json()).error, refused, "the desktop says the same");
+  world.hearing("words");
+
+  // the file goes while a note is on its way: not a refusal, and OpenAI is not asked
+  const gone = "The approved transcription key is unavailable. Check its source in Settings, Voices.";
+  const asked = world.heard.length;
+  const fetched = world.downloads.length;
+  world.holdDownload();
+  await a.unheard("it could not be transcribed", `${HEARD_NOT} ${gone} ${RESEND}`, {
+    async meanwhile() {
+      await waitFor(() => world.downloads.length > fetched, "the note never began downloading");
+      renameSync(keys, `${keys}.away`);
+      world.releaseDownload();
+    },
+  });
+  assert.equal(world.heard.length, asked, "OpenAI was not asked");
+
+  // gone before the next note: the same reason, nothing fetched or asked,
+  // and not the missing grant, which is the owner's to give
+  const before = world.downloads.length;
+  await a.unheard("nothing here could hear it", `${NOBODY} ${gone} ${RESEND}`);
+  assert.equal(world.downloads.length, before, "nothing fetched");
+  assert.equal(world.heard.length, asked, "OpenAI was not asked");
+  const none = await s.owner("/api/speech/transcribe", clip());
+  assert.equal(none.status, 409);
+  assert.equal((await none.json()).error, gone, "the desktop says the same");
+
+  // put back: the note sent again reaches the agent
+  renameSync(`${keys}.away`, keys);
+  await a.heard();
+  nothingLeaked(a.root, world.sends, s.h.logs(), [KEY]);
+});
+
+test("a saved key that fails later: each answer says what to do, the same on the phone and to the agent, and to send the note again", { skip: process.platform !== "linux" }, async (t) => {
+  const saved = ["sk", "saved", randomBytes(16).toString("hex")].join("-");
+  const a = await pairedAgent(t, "bloks-hearing-saved-later-", "OTHER=1\n", () => ({ openaiKey: saved }));
+  const { world, s } = a;
+  await a.heard();
+  assert.equal(world.heard.at(-1)?.authorization, `Bearer ${saved}`);
+  const answers: Array<[number | "drop", string]> = [
+    [401, "OpenAI did not accept the key. Paste a new one in Settings, Voices."],
+    [402, "OpenAI says the account has no credit left. Add some, then try again."],
+    // either cause, as OpenAI does not say which
+    [429, "OpenAI is limiting requests just now, or the account is out of credit. Try again shortly."],
+    [503, "OpenAI is not answering properly right now (503). Try again shortly."],
+    ["drop", "OpenAI could not be reached. Check the internet connection, then try again."],
+  ];
+  for (const [answer, advice] of answers) {
+    world.hearing(answer);
+    await a.unheard("it could not be transcribed", `${HEARD_NOT} ${advice} ${RESEND}`);
+  }
+  // with a caption, the caption goes on and the notice says so
+  world.hearing(429);
+  await a.unheard(
+    "it could not be transcribed",
+    `I couldn't transcribe that voice message. Your caption went to your agent without it. ${answers[2]![1]} ${RESEND}`,
+    { caption: "About the flat" },
+  );
+  world.hearing("words");
+  await a.heard();
+  nothingLeaked(a.root, world.sends, s.h.logs(), [], saved);
 });
