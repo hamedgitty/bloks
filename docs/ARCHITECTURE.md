@@ -2928,7 +2928,20 @@ sending the person, each cleaned of secrets before either goes
 (`InboxHooks.ownerClean`, `withBloksNote`), while the caption and what
 arrived stay as they were. The note says the notice is being sent, not
 that it arrived. Other chats keep the plain line, since a note inside a
-sender's words would read as theirs. The stand-in for an answer with no
+sender's words would read as theirs. A voice message nothing could hear
+is told there as Settings says it (`speech.hearingAdvice`): why nothing
+hears (`nobodyHears`: no key, one in the keys file waiting for approval,
+or an approved one gone or not selected), or what the answer means and
+where the key that was sent is fixed (`hearingError`; one from the
+approved keys file at its source, not by pasting another), with a
+Whisper server named rather than shown, since its address can carry any
+path. Then it says the voice message was not kept and has to be sent
+again. Elsewhere a refusal keeps the status alone, a transport failure
+keeps its safe reason, and a hearer that became unavailable is generic;
+none tells anyone else about the owner's key or account. Every note in
+that chat ends by saying the notice gives the agent no new permission:
+what it asks of the person, such as a new key or more credit, stays theirs. The stand-in for
+an answer with no
 words and the line about files that did not come are kept on the lane
 (`telegramNotices`, up to `MAX_TELEGRAM_NOTICES`) with what Telegram said
 of the send: it took it, refused it, or did not answer. It took it only if
