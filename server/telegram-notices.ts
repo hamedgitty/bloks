@@ -1,6 +1,7 @@
 // What Bloks said in the owner's paired Telegram chat that the agent did
 // not write and was not there to see: the stand-in sent when a turn ended
-// without words, and the line about files from a turn that did not come.
+// without words, the line about files from a turn that did not come, and
+// the line saying an answer Telegram refused could not be sent there.
 // Nothing starts a turn to say them. They wait on the lane (TaskRecord)
 // for the owner's next turn there, which hears each once, and they are let
 // go only when a turn that heard them ends well: a refused start, a failed
@@ -15,8 +16,9 @@ export type NoticeDelivery = "sent" | "failed" | "uncertain";
 
 export interface TelegramNotice {
   id: string;
-  /** In place of an answer with no words, or after one, about its files. */
-  kind: "empty" | "files";
+  /** In place of an answer with no words, or after one, about its files,
+   * or in place of one Telegram refused (GitHub 576). */
+  kind: "empty" | "files" | "unsent";
   /** Exactly what went to the phone, secrets already taken out. */
   text: string;
   delivery: NoticeDelivery;
@@ -54,6 +56,7 @@ export function noticesFor(
 const SAID: Record<TelegramNotice["kind"], string> = {
   empty: "Your turn for their Telegram message ended without words, so in place of an answer",
   files: "After your answer to their Telegram message, about files from that turn,",
+  unsent: "Telegram refused your answer to their Telegram message, so in place of it",
 };
 
 const HOW: Record<NoticeDelivery, string> = {

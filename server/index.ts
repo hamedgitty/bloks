@@ -366,7 +366,7 @@ import { cookieStores, readCookies } from "./cookie-import.ts";
 import * as telegram from "./telegram.ts";
 import { CardButtons, outcomeOf, settledText, type ForwardedCard } from "./telegram-cards.ts";
 import { TelegramReturns, queuedTelegramReply, type TelegramReply } from "./telegram-returns.ts";
-import { CarriedNotices, noticeLine, noticesFor, type NoticeDelivery } from "./telegram-notices.ts";
+import { CarriedNotices, noticeLine, noticesFor, type NoticeDelivery, type TelegramNotice } from "./telegram-notices.ts";
 import * as slack from "./slack.ts";
 import { agentCommands, engineCommand, type ClaudeCatalog } from "./agent-commands.ts";
 import {
@@ -18123,7 +18123,7 @@ const telegramReturns = new TelegramReturns(
  * own chat, while that connection is still the agent's: anything else
  * would never be heard.
  */
-function keepTelegramNotice(laneId: string, botId: string, generation: string, chatId: number, kind: "empty" | "files", text: string, delivery: NoticeDelivery): void {
+function keepTelegramNotice(laneId: string, botId: string, generation: string, chatId: number, kind: TelegramNotice["kind"], text: string, delivery: NoticeDelivery): void {
   try {
     const state = telegramBinding(botId);
     if (!state || state.generation !== generation || state.ownerUserId === undefined || state.ownerChatId !== chatId) return;
@@ -18147,6 +18147,51 @@ async function telegramSay(runtime: TelegramRuntime, chatId: number, text: strin
   let stopped = false;
   return telegram.send(runtime.token, chatId, text, markdown, undefined, () => !(stopped = !currentTelegram(runtime) || Boolean(still && !still())), false, receipt)
     .then((): NoticeDelivery => "sent", (error): NoticeDelivery | undefined => stopped ? undefined : error instanceof telegram.TelegramError && !telegram.mayHaveArrived(error) ? "failed" : "uncertain");
+}
+
+/** The answer to a request from this chat, sent and judged as telegramSay
+ * sends and judges, but never let go quietly when it fails (GitHub 576):
+ * the log says why, the agent's conversation says the answer did not reach
+ * Telegram, and the chat is told only when Telegram said no outright. One
+ * that may have arrived (a timeout, a dropped line, Telegram failing on
+ * its own side) is not told again, and a changed connection or access is
+ * no longer this chat's to be told on. In the owner's own chat, what the
+ * chat is told is kept for the agent too, like any of Bloks' words there. */
+async function telegramAnswer(runtime: TelegramRuntime, chatId: number, laneId: string | undefined, text: string, markdown: boolean, still?: () => boolean, receipt = false, owner = true): Promise<NoticeDelivery | undefined> {
+  const allowed = () => Boolean(currentTelegram(runtime)) && (!still || still());
+  let stopped = !allowed();
+  let parts = 0;
+  let error: unknown;
+  if (!stopped) {
+    try {
+      await telegram.send(runtime.token, chatId, text, markdown, () => parts++, () => !(stopped = !allowed()), false, receipt);
+      return "sent";
+    } catch (caught) {
+      error = caught;
+    }
+  }
+  const refused = !stopped && error instanceof telegram.TelegramError && !telegram.mayHaveArrived(error);
+  const delivery: NoticeDelivery | undefined = stopped ? undefined : refused ? "failed" : "uncertain";
+  const name = (error as { name?: unknown } | null)?.name;
+  const why = stopped ? (currentTelegram(runtime) ? "access to this agent changed" : "the Telegram connection changed")
+    : error instanceof telegram.TelegramError ? `Telegram answered HTTP ${error.status}`
+    : name === "TimeoutError" || name === "AbortError" ? "the send timed out"
+    : error instanceof TypeError ? "the connection to Telegram dropped"
+    : redactSecrets(error instanceof Error ? error.message : String(error));
+  console.error(`[telegram] the answer to a request in ${runtime.botId} did not reach the chat after ${parts} part(s): ${why}`);
+  if (laneId && store.bots.some((bot) => bot.tasks.some((lane) => lane.id === laneId))) {
+    const uncertain = delivery === "uncertain";
+    const partly = parts > 0 ? " It was partly delivered." : uncertain ? " It may have been delivered." : "";
+    const notice = store.appendMessage(laneId, { role: "bot", kind: "notice", text: `The answer ${uncertain ? "may not have reached" : "did not reach"} Telegram: ${why}.${partly} It has not been sent again.` });
+    broadcast({ kind: "message", threadId: laneId, message: notice });
+  }
+  if (refused) {
+    const told = `${parts > 0 ? "The rest of the answer" : "The answer"} could not be sent here.${owner ? " It is in Bloks." : ""}`;
+    const kept = owner && Boolean(laneId);
+    const went = await telegramSay(runtime, chatId, told, false, still, kept);
+    if (kept && laneId && went) keepTelegramNotice(laneId, runtime.botId, runtime.generation, chatId, "unsent", told, went);
+  }
+  return delivery;
 }
 
 /** Silent notes in this chat, paused while a card waits on the person. */
@@ -18385,8 +18430,9 @@ function deliverOverTelegram(runtime: TelegramRuntime, chatId: number, text: str
         (error: unknown): TelegramAnswer => ({ text: `Could not answer: ${redactSecrets((error as Error).message)}`, markdown: false, files: [] }),
       );
       // access taken back while it ran: the turn was stopped, and
-      // nothing more of it goes to them
-      if (!current()) return;
+      // nothing more of it goes to them. A connection that changed is
+      // not let pass quietly: the sender below says the answer did not go.
+      if (delegate && !telegramDelegateCurrent(telegramBinding(botId), delegate)) return;
       // This check and the call into the existing sender have no await
       // between them. A changed row falls back to the ordinary answer.
       // Once handed over, a changed row no longer stops the rest of it; the
@@ -18395,8 +18441,8 @@ function deliverOverTelegram(runtime: TelegramRuntime, chatId: number, text: str
       // A stand-in for an answer with no words is Bloks' own, and the
       // agent's next turn hears it, and whether Telegram took it.
       const notice = !delegate && !component && answer.empty && Boolean(answer.laneId);
-      const delivery = await telegramSay(runtime, chatId, component?.text ?? answer.text, component?.markdown ?? answer.markdown,
-        component ? current : undefined, notice);
+      const delivery = await telegramAnswer(runtime, chatId, answer.laneId, component?.text ?? answer.text, component?.markdown ?? answer.markdown,
+        component ? current : undefined, notice, !delegate);
       if (notice && answer.laneId && delivery) keepTelegramNotice(answer.laneId, botId, runtime.generation, chatId, "empty", answer.text, delivery);
       await telegramFiles(runtime, chatId, answer.files, delegate, answer.laneId);
     });
