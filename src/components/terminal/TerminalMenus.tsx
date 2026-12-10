@@ -76,12 +76,14 @@ export function HeaderButton({
     <Tip label={label}>
     <button
       type="button"
-      onClick={onClick}
-      disabled={disabled}
+      // disabled by aria rather than the attribute, so it can still be
+      // hovered and its tooltip can say why it is unavailable
+      onClick={disabled ? undefined : onClick}
+      aria-disabled={disabled || undefined}
       aria-label={label}
       aria-pressed={pressed}
       className={cn(
-        "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-[background-color,color,scale] duration-150 ease-out hover:bg-accent hover:text-foreground active:scale-[0.96] disabled:pointer-events-none disabled:opacity-40 data-[state=open]:bg-accent data-[state=open]:text-foreground",
+        "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-[background-color,color,scale] duration-150 ease-out hover:bg-accent hover:text-foreground active:scale-[0.96] aria-disabled:opacity-40 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground aria-disabled:active:scale-100 data-[state=open]:bg-accent data-[state=open]:text-foreground",
         pressed && "bg-accent text-foreground",
         className,
       )}

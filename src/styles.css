@@ -600,6 +600,9 @@
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    /* a loop shrunk to nothing lands anywhere in its cycle each frame
+       and strobes; once, it rests on its last frame */
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }

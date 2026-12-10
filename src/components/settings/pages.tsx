@@ -403,7 +403,12 @@ function HearingKeyRow() {
       control={
         bound ? (
           <>
-            {offer && <Button variant="brand" size="sm" disabled={busy} onClick={() => send("PUT")}>{t("pages.hearingKey.use")}</Button>}
+            {offer && (
+              <Button variant="brand" size="sm" disabled={busy} onClick={() => send("PUT")}>
+                {busy && <Loader2 size={13} className="animate-spin" />}
+                {t("pages.hearingKey.use")}
+              </Button>
+            )}
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => send("DELETE")}>
               {t("pages.stopUsingIt")}
             </Button>
@@ -414,7 +419,8 @@ function HearingKeyRow() {
               {t("pages.hearingKey.notNow")}
             </Button>
             <Button variant="brand" size="sm" disabled={busy} onClick={() => send("PUT")}>
-              {busy ? <Loader2 size={13} className="animate-spin" /> : t("pages.hearingKey.use")}
+              {busy && <Loader2 size={13} className="animate-spin" />}
+              {t("pages.hearingKey.use")}
             </Button>
           </>
         )

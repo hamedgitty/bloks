@@ -316,7 +316,9 @@ export function TaskStrip({
             ) : (
               <button
                 tabIndex={-1}
-                disabled={task.state === "working"}
+                // not the disabled attribute: a working one still answers
+                // the pointer, so its tooltip can say to stop it first
+                aria-disabled={task.state === "working" || undefined}
                 aria-label={isGeneral ? t("taskStrip.clearNamed", { title: task.title }) : t("taskStrip.closeNamed", { title: task.title })}
                 title={
                   task.state === "working"
@@ -327,10 +329,11 @@ export function TaskStrip({
                 }
                 onClick={(e) => {
                   e.stopPropagation();
+                  if (task.state === "working") return;
                   (isGeneral ? onClear : onClose)(task.id);
                 }}
                 className={cn(
-                  "flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[opacity,background-color] duration-150 hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-30 pointer-coarse:opacity-100",
+                  "flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[opacity,background-color] duration-150 hover:bg-accent hover:text-foreground aria-disabled:opacity-30 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground pointer-coarse:opacity-100",
                   active ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
                 )}
               >

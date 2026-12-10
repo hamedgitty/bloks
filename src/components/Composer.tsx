@@ -939,8 +939,9 @@ export function Composer({
           <BoxButton
             title={dictation.recording ? t("composer.stopDictationEsc") : t("composer.dictate")}
             onClick={() => void dictation.toggle()}
+            pressed={dictation.recording}
             className={cn(
-              dictation.recording && "animate-pulse bg-destructive/15 text-destructive hover:bg-destructive/20 hover:text-destructive motion-reduce:animate-none",
+              dictation.recording && "bg-destructive/15 text-destructive hover:bg-destructive/20 hover:text-destructive",
             )}
           >
             {dictation.recording ? <VoiceMeter level={dictation.level} /> : <Mic size={17} />}

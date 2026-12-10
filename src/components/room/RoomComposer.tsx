@@ -633,9 +633,10 @@ export function RoomComposer({
           <BoxButton
             title={dictation.recording ? t("roomComposer.stopDictationEsc") : t("roomComposer.dictate")}
             onClick={() => void dictation.toggle()}
+            pressed={dictation.recording}
             className={cn(
               dictation.recording &&
-                "animate-pulse bg-destructive/15 text-destructive hover:bg-destructive/20 hover:text-destructive motion-reduce:animate-none",
+                "bg-destructive/15 text-destructive hover:bg-destructive/20 hover:text-destructive",
             )}
           >
             {dictation.recording ? <VoiceMeter level={dictation.level} /> : <Mic size={17} />}

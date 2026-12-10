@@ -44,6 +44,7 @@ import { X } from "@/components/icons";
 import { useStore, type Bot } from "@/state/store";
 import { AgentAvatar } from "./Avatar";
 import { Button } from "@/components/ui/button";
+import { Tip } from "@/components/ui/tooltip";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { confirm } from "@/components/ui/confirm";
 import { toast } from "@/components/ui/toast";
@@ -631,9 +632,11 @@ function WorkflowCard({
                 .catch((e: Error) => onError(e.message))
             }
           />
-          <Button variant="ghost" size="icon-sm" title={t("common.runNow")} disabled={busy} onClick={run}>
-            <Play size={14} />
-          </Button>
+          <Tip label={t("common.runNow")}>
+            <Button variant="ghost" size="icon-sm" aria-label={t("common.runNow")} disabled={busy} onClick={run}>
+              <Play size={14} />
+            </Button>
+          </Tip>
         </div>
       </div>
 

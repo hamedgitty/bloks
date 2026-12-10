@@ -12,7 +12,7 @@ import { ArrowUp } from "@/components/icons";
 import { Square } from "@/components/icons";
 import { cn } from "@/lib/cn";
 import { useEscape } from "@/lib/useEscape";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tip } from "@/components/ui/tooltip";
 import { NoticeTray, type Notice } from "./Tray";
 import { t } from "@/lib/i18n";
 
@@ -113,7 +113,6 @@ export function BoxButton({
     <button
       type="button"
       onClick={onClick}
-      title={hint ? undefined : title}
       aria-label={title}
       aria-pressed={pressed}
       {...rest}
@@ -126,14 +125,11 @@ export function BoxButton({
       {children}
     </button>
   );
-  if (!hint) return button;
+  // the app's tooltip either way, never the browser's slow title
   return (
-    <TooltipProvider delayDuration={300}>
-      <Tooltip>
-        <TooltipTrigger asChild>{button}</TooltipTrigger>
-        <TooltipContent side="top">{hint}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tip label={hint ?? title} side="top">
+      {button}
+    </Tip>
   );
 }
 

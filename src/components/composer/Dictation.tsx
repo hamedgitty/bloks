@@ -38,8 +38,10 @@ export function VoiceMeter({ level }: { level: number }) {
       {bars.map((weight, i) => (
         <span
           key={i}
-          className="w-[2px] rounded-full bg-current transition-[height] duration-100 ease-out"
-          style={{ height: `${Math.max(3, Math.min(15, 3 + level * weight * 22))}px` }}
+          // a full bar scaled, so each tick moves a layer rather than
+          // laying the row out again
+          className="h-[15px] w-[2px] rounded-full bg-current transition-transform duration-100 ease-out"
+          style={{ transform: `scaleY(${Math.max(3, Math.min(15, 3 + level * weight * 22)) / 15})` }}
         />
       ))}
     </span>
