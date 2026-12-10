@@ -17,6 +17,9 @@ import { customInstanceId, instanceConfigs } from "../server/config.ts";
 import { openAiCompatDriver } from "../server/drivers/openai-compat.ts";
 import { CUSTOM_SPEC, MAX_CUSTOM_HEADERS, customHeaderProblem, sendableHeaders } from "../server/providers.ts";
 import { inspectionRedactor } from "../server/settings-redaction.ts";
+import { inspectCustomEndpoint } from "../server/settings-engines.ts";
+import { SETTINGS_PAGE_ROWS, SettingsPages } from "../server/settings-pages.ts";
+import type { InspectionContext } from "../server/settings-records.ts";
 import type { RuntimeEvent } from "../server/contracts.ts";
 import { startHarness } from "./helpers/server.ts";
 import { waitFor } from "./helpers/turns.ts";
@@ -51,6 +54,39 @@ async function fixture(t: TestContext) {
     server.close();
   });
   return { url: `http://127.0.0.1:${(server.address() as any).port}/v1`, seen };
+}
+
+/** The engines inspection, read to its last page by its own continuation.
+ * Its rows are in an order drawn afresh at every start, and a page ends at
+ * a byte limit, so the endpoint's row can be on any page. CI failed when
+ * the first response lacked the headers field; the in-process test below
+ * shows how reading only the first page can miss the endpoint. */
+async function inspection(read: (path: string) => Promise<Response>) {
+  const path = "/api/agent/settings?category=workspace.engines";
+  const pages: string[] = [];
+  for (let next: string | null = path; next; ) {
+    assert.ok(pages.length < 10, "the inspection did not finish");
+    const res = await read(next);
+    assert.equal(res.status, 200, next);
+    const page = await res.text();
+    pages.push(page);
+    const { continuation } = JSON.parse(page);
+    next = continuation ? `${path}&cursor=${continuation}` : null;
+  }
+  return pages;
+}
+
+/** No page has a value, and one of them has the endpoint's row saying it
+ * has headers, without saying which. */
+function saysHeaders(pages: string[], name: string, values: string[]) {
+  for (const page of pages) {
+    for (const value of values) assert.ok(!page.includes(value), `a header value came back: ${page.slice(0, 300)}`);
+  }
+  const rows = pages.flatMap((page) => JSON.parse(page).rows);
+  const row = rows.find((r: any) => r.observation.fields?.some((f: any) => f.id === "name" && f.effective.value === name));
+  assert.ok(row, `the inspection has no row for ${name}`);
+  assert.deepEqual(row.observation.fields.find((f: any) => f.id === "headers")?.effective, { status: "configured", configured: true },
+    `${name} does not say it has headers`);
 }
 
 test("a header the request already owns, or one with a line break, is refused by name", () => {
@@ -147,6 +183,35 @@ test("a header value is a secret to backups and inspections", () => {
   assert.equal(redact(`said ${value} here`), "said [redacted] here");
 });
 
+test("the endpoint's row is read on whichever page it lands, and checked there", async () => {
+  // the real pager over made-up rows; the endpoint's has the last
+  // reference, so it is past the first page however the order falls
+  const pages = new SettingsPages();
+  const value = sentinel("paged");
+  const ids = Array.from({ length: SETTINGS_PAGE_ROWS + 1 }, (_, i) => `engine-${i}`);
+  const last = ids.reduce((a, b) => (pages.reference("workspace.engines", a) > pages.reference("workspace.engines", b) ? a : b));
+  const ctx = { redact: (text: string) => text } as InspectionContext;
+  const serve = (endpoint: object, extra: object = {}) => async (path: string) => {
+    const result = pages.read(new URL(path, "http://fixture.test").searchParams, "owner", () => ids.map((id) => ({
+      id, visible: true, project: () => (id === last ? { ...extra, fields: inspectCustomEndpoint(endpoint, ctx) } : { fields: [] }),
+    })));
+    return new Response(JSON.stringify(result.body), { status: result.status });
+  };
+  const endpoint = { id: "ep1", name: "Anthropic", headers: { "x-team": value } };
+
+  const found = await inspection(serve(endpoint));
+  assert.equal(found.length, 2);
+  assert.throws(() => saysHeaders(found.slice(0, 1), "Anthropic", [value]), /no row for Anthropic/, "the first page alone");
+  saysHeaders(found, "Anthropic", [value]);
+
+  // and on that second page it still fails for a header gone or a value shown
+  const gone = await inspection(serve({ id: "ep1", name: "Anthropic" }));
+  assert.throws(() => saysHeaders(gone, "Anthropic", [value]), /Anthropic does not say it has headers/);
+  const shown = await inspection(serve(endpoint, { note: value }));
+  assert.ok(!shown[0].includes(value));
+  assert.throws(() => saysHeaders(shown, "Anthropic", [value]), /a header value came back/);
+});
+
 test("headers are saved by name, never sent back, and no route returns a value", async (t) => {
   const f = await fixture(t);
   const home = mkdtempSync(join(tmpdir(), "bloks-custom-headers-"));
@@ -218,18 +283,18 @@ test("headers are saved by name, never sent back, and no route returns a value",
     "/api/providers",
     "/api/config",
     "/api/bots",
-    "/api/agent/settings?category=workspace.engines",
   ]) {
     const res = await h.fetch(path);
     assert.equal(res.status, 200, path);
     answers.push(`${path} ${res.status} ${await res.text()}`);
   }
+  const inspected = await inspection((path) => h.fetch(path));
+  answers.push(...inspected);
   answers.push(h.logs());
   for (const answer of answers) {
     assert.ok(!answer.includes(value), `a header value came back: ${answer.slice(0, 300)}`);
     assert.ok(!answer.includes(kept), `a kept header value came back: ${answer.slice(0, 300)}`);
   }
   // and the inspection says there are headers without saying which
-  const inspected = answers.find((a) => a.startsWith("/api/agent/settings"))!;
-  assert.match(inspected, /"headers"/);
+  saysHeaders(inspected, "Anthropic", [value, kept]);
 });
