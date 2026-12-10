@@ -47,7 +47,7 @@ globalThis.fetch = (input, options) => {
     if (!process.env.BLOKS_TEST_TELEGRAM_URL) throw new Error("No Telegram stub configured");
     return request(new URL(url.pathname + url.search, process.env.BLOKS_TEST_TELEGRAM_URL), options);
   }
-  if (url.origin === "https://api.openai.com" && url.pathname === "/v1/audio/transcriptions" && process.env.BLOKS_TEST_SPEECH_URL) {
+  if (url.origin === "https://api.openai.com" && ["/v1/audio/transcriptions", "/v1/models"].includes(url.pathname) && process.env.BLOKS_TEST_SPEECH_URL) {
     return request(new URL(url.pathname, process.env.BLOKS_TEST_SPEECH_URL), options);
   }
   if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) throw new Error("External request refused by test fixture");

@@ -8,6 +8,7 @@ export interface MessageSend {
   replyTo?: Message["replyTo"];
   taskId?: string;
   stopFirst?: boolean;
+  instructionEpoch?: string;
   /** The person's one tap on how these words meet a running turn: in now,
    * or after it (server/delivery.ts). Unset leaves it to the agent. */
   delivery?: "now" | "wait";
@@ -47,6 +48,7 @@ async function send(api: Api, ref: MessageSend): Promise<any> {
   const lane = taskId ? { taskId } : {};
   const body = JSON.stringify({
     text: ref.text,
+    ...(ref.instructionEpoch ? { instructionEpoch: ref.instructionEpoch } : {}),
     replyTo: ref.replyTo,
     ...lane,
     // steer:false keeps an older server from putting them into the dying turn

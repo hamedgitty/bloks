@@ -166,10 +166,17 @@ export function startSession(input: { personId: string; issuer: string; subject:
 export function sessionFor(token: string | null): WebSession | null {
   if (!token || token.length < 32 || token.length > 128) return null;
   const hash = sha256(token);
-  const found = load().sessions.find((s) => s.hash === hash);
-  if (!found || found.expiresAt <= Date.now()) return null;
+  const found = currentSession(hash);
+  if (!found) return null;
   seen.set(found.hash, Date.now());
   return found;
+}
+
+/** Recheck a previously authenticated session without retaining its
+ * cookie. A hash alone cannot be used to make a browser request. */
+export function currentSession(hash: string): WebSession | null {
+  const found = load().sessions.find((s) => s.hash === hash);
+  return found && found.expiresAt > Date.now() ? found : null;
 }
 
 /** A waiting session let in: it now belongs to the person. */

@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 
 import { sniffImage } from "../server/attachments.ts";
-import { hearer, hearingAdvice, speechConfigured, transcribe } from "../server/speech.ts";
+import { keyHash, OPENAI_ORIGIN } from "../server/hearing-setup.ts";
+import { keysFileSnapshot } from "../server/keys-file.ts";
+import { hearer, hearingAdvice, pathGrantKey, speechConfigured, transcribe } from "../server/speech.ts";
 import {
   answerPress,
   chatAction,
@@ -1266,6 +1268,74 @@ describe("Bloks' notices in the owner's own chat", () => {
     }
   });
 
+  test("an approved key file that goes, changes or is refused during a voice message is diagnosed in the owner's chat only", { skip: process.platform !== "linux" }, async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "telegram-key-file-"));
+    const path = join(dir, "hearing.env");
+    const label = "~/owner-only/hearing.env";
+    const approved = "OPENAI_API_KEY=test-key-for-hearing\n";
+    try {
+      writeFileSync(path, approved);
+      const snap = keysFileSnapshot(path)!;
+      const cfg = { speech: { hearing: "openai", hearingKey: { source: "path" as const, id: snap.id, label, at: 1, path, keyHash: keyHash(snap.key), origin: OPENAI_ORIGIN } } };
+      let refuse = false;
+      const asked: string[] = [];
+      t.mock.method(globalThis, "fetch", async (url: string | URL | Request) => {
+        asked.push(String(url));
+        if (!refuse) throw new Error("unexpected provider request");
+        return new Response(null, { status: 401 });
+      });
+      // what happens to the approved file while each recording downloads
+      const during: Array<() => void> = [];
+      let downloads = 0;
+      const { box, seen } = owner({
+        state: () => ({ chatIds: [42, 43] }),
+        transcriber: () => hearer(cfg) ? (audio) => transcribe(cfg, audio, "voice.ogg", "audio/ogg") : null,
+        hearingAdvice: (error) => hearingAdvice(cfg, error),
+        download: async () => { during[downloads++]!(); return OGG; },
+      });
+      const gone = () => rmSync(path);
+      const changed = () => writeFileSync(path, "OPENAI_API_KEY=another-key-for-hearing\n");
+      const untouched = () => {};
+      for (const [change, refused] of [[gone, false], [changed, false], [untouched, true]] as const) {
+        refuse = refused;
+        for (const chatId of [43, 42]) {
+          writeFileSync(path, approved);
+          assert.equal(pathGrantKey(cfg)?.state, "ok");
+          assert.equal(hearer(cfg), "openai");
+          during.push(change);
+          await box.take(voice({ chatId }));
+        }
+      }
+      const plain = (reason: string) => `I couldn't transcribe that voice message (${reason}), so it did not reach your agent. Try again, or type it.`;
+      const notice = (advice: string) => `I couldn't transcribe that voice message, so it did not reach your agent. ${advice} ${RESEND}`;
+      const unavailable = "The approved transcription key is unavailable. Check its source in Settings, Voices.";
+      const replaced = "The approved OpenAI key or its source changed, so Bloks is not using it. Ask an agent to set up hearing again to approve the current key.";
+      const rejected = "OpenAI did not accept the key from the approved key file. Put a working key in that file, then ask an agent to set up hearing again.";
+      const nobody = "no service was available to hear it";
+      assert.deepEqual(seen.sent, [
+        plain(nobody), notice(unavailable),
+        plain(nobody), notice(replaced),
+        plain("OpenAI answered 401"), notice(rejected),
+      ]);
+      const owners = (i: number) => bloksNote("A voice message (6 bytes) did not arrive (it could not be transcribed).", seen.sent[i]!);
+      assert.deepEqual(seen.delivered, [
+        `[A voice message (6 bytes) did not arrive (it could not be transcribed: ${nobody}).]`, owners(1),
+        `[A voice message (6 bytes) did not arrive (it could not be transcribed: ${nobody}).]`, owners(3),
+        "[A voice message (6 bytes) did not arrive (it could not be transcribed: OpenAI answered 401).]", owners(5),
+      ]);
+      assert.equal(downloads, 6);
+      assert.deepEqual(asked, [`${OPENAI_ORIGIN}/v1/audio/transcriptions`, `${OPENAI_ORIGIN}/v1/audio/transcriptions`], "only the approved bytes were ever sent");
+      for (const text of [...seen.sent, ...seen.delivered]) {
+        assert.ok(!text.includes(label) && !text.includes(dir) && !text.includes("hearing.env") && !/test-key|another-key/.test(text));
+      }
+      for (const text of [0, 2, 4].flatMap((i) => [seen.sent[i]!, seen.delivered[i]!])) {
+        assert.doesNotMatch(text, /approved|key|source|Settings|Voices|file/);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("Bloks' words are cleaned wherever they go; the owner's caption and what came are left as they are", async () => {
     const leak = (): never => { throw new Error(`refused for ${SECRET}`); };
     const caption = `about ${SECRET}`;
@@ -1473,7 +1543,7 @@ describe("buttons over the wire", () => {
   test("polling asks for presses as well as messages", async (t) => {
     const calls = wire(t, []);
     await poll("T", 3);
-    assert.deepEqual(calls[0].body.allowed_updates, ["message", "callback_query"]);
+    assert.deepEqual(calls[0].body.allowed_updates, ["message", "edited_message", "callback_query"]);
   });
 
   test("a card goes with its buttons, and comes back with the id of the message it became", async (t) => {

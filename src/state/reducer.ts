@@ -96,6 +96,21 @@ export interface OptionCardData {
   /** Present when an agent asked to add a new skill to the library and
    * use it (server/skill-requests.ts). Answered through its own route. */
   skillRequest?: SkillRequestPlan;
+  /** Present when an agent asked, on the owner's word, to set up hearing
+   * with an OpenAI key file (server/hearing-setup.ts). Answered through
+   * its own route, by the owner alone. */
+  hearingOffer?: HearingOfferPlan;
+}
+
+/** A prompt to set up hearing with a key file, as the server wrote it. */
+export interface HearingOfferPlan {
+  id: string;
+  laneId: string;
+  agentName: string;
+  path: string;
+  text: string;
+  state: "pending" | "applying" | "approved" | "declined" | "withdrawn" | "replaced" | "expired" | "failed" | "revoked";
+  outcome?: string;
 }
 
 /** A place an agent's card opens, as server/where.ts writes it. */
@@ -589,6 +604,8 @@ export interface ConfigStatus {
   composio: { configured: boolean; apiKeyConfigured?: boolean };
   box: { configured: boolean };
   speech?: {
+    /** Server-lifetime marker captured when a person sends a message. */
+    instructionEpoch?: string;
     elevenlabs: boolean;
     openai: boolean;
     /** The Mac's own voices: no key, no account. */
@@ -604,9 +621,11 @@ export interface ConfigStatus {
     chatterboxUrl?: string;
     /** Who turns speech into text (src/lib/hearing.ts). */
     hearing?: HearingStatus;
-    /** An OpenAI key from the server's keys file, allowed for hearing
-     * alone: which file, and whether a key is there now. */
-    hearingKey?: { source: "file"; label: string; found: boolean };
+    /** An OpenAI key allowed for hearing alone, from the server's keys
+     * file or a key file the owner approved on an agent's request: which
+     * file, whether a key is there now, and whether it is another key
+     * than the one approved. */
+    hearingKey?: { source: "file" | "path"; label: string; found: boolean; changed?: true };
     /** The same, found and not yet allowed. */
     hearingKeyOffer?: { source: "file"; label: string; id: string };
   };
@@ -1148,6 +1167,7 @@ export type Action =
   | { type: "connectProvider"; kind: string; key?: string; url?: string }
   | { type: "disconnectProvider"; kind: string }
   | { type: "configStatus"; config: ConfigStatus }
+  | { type: "hearingInstructionEpoch"; epoch: string }
   | { type: "credits"; credits: CreditsSummary }
   /** `lane` opens that conversation; without it, the one that pinged. */
   | { type: "select"; id: string; lane?: string }
@@ -1465,6 +1485,8 @@ export function reducer(state: AppState, action: Action): AppState {
       return { ...state, providers: action.providers };
     case "configStatus":
       return { ...state, config: action.config };
+    case "hearingInstructionEpoch":
+      return state.config?.speech ? { ...state, config: { ...state.config, speech: { ...state.config.speech, instructionEpoch: action.epoch } } } : state;
     case "credits":
       return state.config ? { ...state, config: { ...state.config, credits: action.credits } } : state;
     case "select":

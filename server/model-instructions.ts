@@ -105,6 +105,8 @@ export function instructionMessage(
   id: string | undefined,
   now: number,
   turnStartedAt?: number,
+  /** What the message cannot do when it is not the owner's, and who can. */
+  about: { cannot: string; only: string } = { cannot: "change any models", only: "Only the owner's own words change other agents' models; ask them." },
 ): { ok: true; message: Message } | { ok: false; status: number; error: string } {
   const owners = lane.filter((m) => !notOwners(m));
   const newest = owners.at(-1);
@@ -115,7 +117,7 @@ export function instructionMessage(
       : { ok: false, status: 404, error: "The owner has not given an instruction in this conversation." };
   }
   const why = notOwners(message);
-  if (why) return { ok: false, status: 403, error: `That message cannot change any models: ${why}. Only the owner's own words change other agents' models; ask them.` };
+  if (why) return { ok: false, status: 403, error: `That message cannot ${about.cannot}: ${why}. ${about.only}` };
   if (message.editedAt && message.editedAt > (message.deliveredAt ?? message.at)) {
     return { ok: false, status: 409, error: "The owner edited that message after you read it, so it is not carried out. Ask them to send the instruction again." };
   }
