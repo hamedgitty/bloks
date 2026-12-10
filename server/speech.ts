@@ -212,12 +212,12 @@ function hearingKeyAllowed(cfg: AppConfig): boolean {
   return cfg.speech?.hearingKey?.source === "file" && Boolean(cfg.speech.hearingKey.id);
 }
 
-type HearingOpenAISource = "pasted" | "env" | "codex" | "file";
+export type HearingOpenAISource = "pasted" | "env" | "codex" | "file";
 
-/** The OpenAI key that hears, and its source: one
- * saved or consented for speech, as before, else the keys file's, when
- * the person allowed it for hearing. Read at each use, so a key rotated
- * in the file is the next one used. */
+/** The OpenAI key that hears, and its source: one saved or consented for
+ * speech, as before, else the keys file's, when the person allowed it for
+ * hearing. Read at each use, so a key rotated in the file is the next one
+ * used. */
 function hearingOpenAI(cfg: AppConfig): { key: string; source: HearingOpenAISource } | undefined {
   if (cfg.speech?.openaiKey) return { key: cfg.speech.openaiKey, source: "pasted" };
   const discovered = cfg.speech?.useDiscoveredOpenAI ? discoveredOpenAIKey() : null;
@@ -1015,7 +1015,10 @@ export async function transcribe(cfg: AppConfig, audio: Uint8Array, name: string
     return (await hear(cfg, audio, mime, name)).text;
   } catch (e) {
     if (!(e instanceof HearingError)) throw e;
-    const reason = !e.vendor ? "no service was available to hear it" : e.status ? `${HEARER_NAMES[e.vendor]} answered ${e.status}` : e.advice;
+    // the message every chat sees: which service and what it answered,
+    // never the advice, which is about the owner's setup and goes to the
+    // owner's own chat alone (hearingAdvice)
+    const reason = !e.vendor ? "no service was available to hear it" : e.status ? `${HEARER_NAMES[e.vendor]} answered ${e.status}` : `${HEARER_NAMES[e.vendor]} did not answer`;
     throw new Untranscribed(reason, e.advice);
   }
 }

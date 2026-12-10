@@ -429,10 +429,12 @@ test("a Whisper server's address stays where it was typed: a voice message's not
     globalThis.fetch = async () => { throw new TypeError("fetch failed"); };
     await assert.rejects(hear(cfg, clip, "audio/ogg"), (e: Error) => e.message === `Nothing answered at ${at}. Start the Whisper server, or check the address in Settings, Voices.`);
     const nothing = "Nothing answered at your Whisper server's address. Start the Whisper server, or check the address in Settings, Voices.";
-    await assert.rejects(voice(), untranscribed(nothing, nothing));
+    // the owner's chat gets the advice; the message others see names the
+    // service alone
+    await assert.rejects(voice(), untranscribed("The Whisper server did not answer", nothing));
     globalThis.fetch = async () => { throw Object.assign(new Error("timed out"), { name: "TimeoutError" }); };
     const slow = "Your Whisper server took too long to answer. A first request can be slow while the model loads; try again.";
-    await assert.rejects(voice(), untranscribed(slow, slow));
+    await assert.rejects(voice(), untranscribed("The Whisper server did not answer", slow));
   } finally {
     globalThis.fetch = fetchBefore;
   }
