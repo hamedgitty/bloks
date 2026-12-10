@@ -617,6 +617,19 @@ function commit(next: DockState) {
   for (const listener of listeners) listener();
 }
 
+// Another window of the app saved the dock (a panel opened in a window of
+// its own keeps its files and tabs here too): read it again, so the next
+// change made in this window is made on top of that one rather than
+// writing this window's older copy over it.
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (e) => {
+    if (e.storageArea !== local() || (e.key !== DOCK_KEY && e.key !== DOCK_WIDTH_KEY && e.key !== DOCK_SIZES_KEY && e.key !== null)) return;
+    if (state === null) return;
+    state = load();
+    for (const listener of listeners) listener();
+  });
+}
+
 /** The keyboard is in a field of the dock (marked data-side-dock), or in a
  * terminal's screen there, which xterm reads through a textarea. */
 function typingInDock(): boolean {

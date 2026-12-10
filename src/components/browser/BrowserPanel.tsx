@@ -19,7 +19,7 @@
 // Elsewhere (a phone, the web app, on a workspace the desktop app runs)
 // there is no browser, only news of the Mac's: a strip in the agent's
 // conversation, with a small live picture when the Mac can send one.
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { api, useOptionalStore } from "@/state/store";
 import { cn } from "@/lib/cn";
 import {
@@ -110,6 +110,7 @@ import type { TerminalInfo } from "@/lib/useTerminalStream";
 import { screenInput, type InputSender } from "./screenInput";
 import { appExtensions, ExtensionsMenu, serverExtensions } from "./ExtensionsMenu";
 import type { ExtensionViewState } from "@/lib/browserExtensions";
+import { openSurfaces } from "@/lib/useEscape";
 
 /** The server's word on the browser, for a page that does not have the
  * app's own; its "browser.app" frames keep it fresh after this. */
@@ -192,7 +193,7 @@ function useSomethingOver(panel: HTMLElement | null, watching: boolean): boolean
     let frame = 0;
     const check = () => {
       frame = 0;
-      const found = [...document.querySelectorAll(OVER_THE_PAGE)].some((el) => !panel?.contains(el));
+      const found = openSurfaces(OVER_THE_PAGE).some((el) => !panel?.contains(el));
       setOver((was) => (was === found ? was : found));
     };
     check();
@@ -239,25 +240,39 @@ export function DockedBrowser({
 }
 
 // Every tab, or only the chat's agent's (tabsInScope), kept on this device
-// like the dock's width: it is about how this screen is used.
+// like the dock's width: it is about how this screen is used. One value
+// for the whole window: the panel's menu sets it and the tab strip over
+// the side panel reads it, and before they shared it the menu's tick
+// changed nothing that showed.
 const SCOPE_KEY = "bloks-browser-scope";
+let scopeNow: TabScope = (() => {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(SCOPE_KEY) === "agent" ? "agent" : "all";
+  } catch {
+    return "all";
+  }
+})();
+const scopeListeners = new Set<() => void>();
+function setTabScope(next: TabScope): void {
+  if (next === scopeNow) return;
+  scopeNow = next;
+  try {
+    localStorage.setItem(SCOPE_KEY, next);
+  } catch {
+    /* kept for this window only */
+  }
+  for (const listener of scopeListeners) listener();
+}
 export function useTabScope(): [TabScope, (next: TabScope) => void] {
-  const [scope, setScope] = useState<TabScope>(() => {
-    try {
-      return localStorage.getItem(SCOPE_KEY) === "agent" ? "agent" : "all";
-    } catch {
-      return "all";
-    }
-  });
-  const set = (next: TabScope) => {
-    setScope(next);
-    try {
-      localStorage.setItem(SCOPE_KEY, next);
-    } catch {
-      /* kept for this window only */
-    }
-  };
-  return [scope, set];
+  const scope = useSyncExternalStore(
+    (listener) => {
+      scopeListeners.add(listener);
+      return () => void scopeListeners.delete(listener);
+    },
+    () => scopeNow,
+    () => "all" as TabScope,
+  );
+  return [scope, setTabScope];
 }
 
 function BrowserPanel({
@@ -1286,15 +1301,19 @@ function Tabs({
                 open ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
               )}
             >
-              {tab.loading ? (
-                <Loader2 size={13} className="shrink-0 animate-spin" aria-hidden />
-              ) : face ? (
-                <AgentAvatar bot={face} size={15} className="shrink-0" />
-              ) : tab.favicon ? (
-                <img src={tab.favicon} alt="" draggable={false} className="size-[15px] shrink-0 rounded-[3px] object-contain" />
-              ) : (
-                <Globe size={13} className="shrink-0" aria-hidden />
-              )}
+              {/* one fixed slot, so the title does not shift when the
+                  spinner gives way to the site's icon */}
+              <span className="flex size-[15px] shrink-0 items-center justify-center" aria-hidden>
+                {tab.loading ? (
+                  <Loader2 size={13} className="animate-spin" />
+                ) : face ? (
+                  <AgentAvatar bot={face} size={15} />
+                ) : tab.favicon ? (
+                  <img src={tab.favicon} alt="" draggable={false} className="size-[15px] rounded-[3px] object-contain" />
+                ) : (
+                  <Globe size={13} />
+                )}
+              </span>
               <span className="truncate">{label}</span>
             </button>
             <button

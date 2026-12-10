@@ -254,6 +254,11 @@ export function SideDock({
     expandAsks.add(ask);
     return () => void expandAsks.delete(ask);
   }, [side]);
+  // hidden, it is put back: opened again later it sits beside the
+  // conversation, rather than covering it from a choice made before
+  useEffect(() => {
+    if (!visible) setExpanded(false);
+  }, [visible]);
   const fits = across ? room === 0 || room >= ACROSS_SIZE.min + ACROSS_SIZE.chat : room === 0 || room >= DOCK_SIDE_BY_SIDE;
   const covering = !fits || expanded;
   const stored = side === "right" ? state.width : state.sizes?.[side];

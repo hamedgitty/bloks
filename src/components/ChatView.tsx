@@ -5,7 +5,7 @@ import { isGroup, otherHumans, receiptsAt, runs, senderOf, speakers, teamHumans 
 import { seedReads, useReadPosition, useReads } from "@/lib/readReceipts";
 import { useLastRead } from "@/lib/lastRead";
 import { useViewingReport } from "@/lib/viewing";
-import { useEffect, useLayoutEffect, useRef, useState, useMemo } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useMemo, type ReactNode } from "react";
 import { Search } from "@/components/icons";
 import { ChevronUp } from "@/components/icons";
 import { ChevronDown } from "@/components/icons";
@@ -70,6 +70,7 @@ import { ForwardDialog, excerptOf, type ReplyDraft } from "./MessageActions";
 import { SelectionQuote } from "./chat/SelectionQuote";
 import { listenForReply } from "@/lib/replyHandoff";
 import { Button } from "@/components/ui/button";
+import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/cn";
 import { placeLine, placeTrouble } from "@/lib/workplace";
 import { useStickToBottom } from "@/lib/useStickToBottom";
@@ -1385,13 +1386,14 @@ export function ChatView({ bot }: { bot: Bot }) {
           </span>
         </button>
         <DropdownMenu modal={false}>
-          <DropdownMenuTrigger
-            aria-label={t("chatView.options", { name: bot.name })}
-            title={t("chatView.options", { name: bot.name })}
-            className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-[background-color,color,scale] duration-150 ease-out hover:bg-accent hover:text-foreground active:scale-[0.96] data-[state=open]:bg-accent data-[state=open]:text-foreground"
-          >
-            <ChevronDown size={15} />
-          </DropdownMenuTrigger>
+          <Tip label={t("chatView.options", { name: bot.name })}>
+            <DropdownMenuTrigger
+              aria-label={t("chatView.options", { name: bot.name })}
+              className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-[background-color,color,scale] duration-150 ease-out hover:bg-accent hover:text-foreground active:scale-[0.96] data-[state=open]:bg-accent data-[state=open]:text-foreground"
+            >
+              <ChevronDown size={15} />
+            </DropdownMenuTrigger>
+          </Tip>
           <DropdownMenuContent align="start" className="min-w-[220px]">
             <DropdownMenuItem onSelect={() => dispatch({ type: "toggleSettings" })}>
               <Settings size={15} />
@@ -1432,20 +1434,28 @@ export function ChatView({ bot }: { bot: Bot }) {
   // browser, the changes, meeting notes) as tabs.
   const headerActions = (
         <div ref={actionsRef} className={cn("flex shrink-0 items-center gap-1.5", titleSlot ? "pr-2" : "ml-auto")}>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => toggleDockRef.current()}
-            className={cn("relative", dockPlace.open && "bg-accent text-foreground")}
-            title={`${someoneBrowsing && browserState?.control.by === "agent" ? t("chatView.browsing", { name: browserState.control.name }) : t("dock.toggle")}  ${keysFor("dockToggle", platformOf())[0]}`}
-            aria-label={t("dock.toggle")}
-            aria-pressed={dockPlace.open}
+          <Tip
+            label={
+              <span className="flex items-center gap-2">
+                {someoneBrowsing && browserState?.control.by === "agent" ? t("chatView.browsing", { name: browserState.control.name }) : t("dock.toggle")}
+                <kbd className="font-sans opacity-60">{keysFor("dockToggle", platformOf())[0]}</kbd>
+              </span>
+            }
           >
-            <PanelRight size={17} />
-            {someoneBrowsing && !dockShows("browser") && (
-              <span aria-hidden className="absolute right-1.5 top-1.5 size-1.5 animate-pulse rounded-full bg-brand" />
-            )}
-          </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => toggleDockRef.current()}
+              className={cn("relative", dockPlace.open && "bg-accent text-foreground")}
+              aria-label={t("dock.toggle")}
+              aria-pressed={dockPlace.open}
+            >
+              <PanelRight size={17} />
+              {someoneBrowsing && !dockShows("browser") && (
+                <span aria-hidden className="absolute right-1.5 top-1.5 size-1.5 animate-pulse rounded-full bg-brand" />
+              )}
+            </Button>
+          </Tip>
         </div>
   );
 
@@ -1489,7 +1499,7 @@ export function ChatView({ bot }: { bot: Bot }) {
           it (terminal/TerminalDock.tsx). */}
       <div ref={terminal.body} className="relative flex min-h-0 min-w-0 flex-1">
       {terminal.slot("left")}
-      <SideDock side="left" placeKey={dockKey} panes={dockPanes} onPick={pickPanel} />
+      <SideDock side="left" key={`${bot.id}:left`} placeKey={dockKey} panes={dockPanes} onPick={pickPanel} />
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {/* The conversation's tabs and the find bar belong to its own
           column: the side dock beside it starts right under the window's
@@ -1550,37 +1560,30 @@ export function ChatView({ bot }: { bot: Bot }) {
                 : t("chatView.matchOf", { at: Math.min(hitAt, hits.length - 1) + 1, total: hits.length })}
           </span>
           <div className="flex shrink-0 items-center gap-0.5">
-            <button
-              onClick={() => setHitAt((at) => stepHit(at, hits.length, -1))}
+            <FindButton
+              label={t("chatView.previousMatch")}
+              keys={keysFor("findStep", platformOf())[1]}
               disabled={hits.length === 0}
-              aria-label={t("chatView.previousMatch")}
-              title={`${t("chatView.previousMatch")}  ${keysFor("findStep", platformOf())[1]}`}
-              className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
+              onClick={() => setHitAt((at) => stepHit(at, hits.length, -1))}
             >
               <ChevronUp size={15} />
-            </button>
-            <button
-              onClick={() => setHitAt((at) => stepHit(at, hits.length, 1))}
+            </FindButton>
+            <FindButton
+              label={t("chatView.nextMatch")}
+              keys={keysFor("findStep", platformOf())[0]}
               disabled={hits.length === 0}
-              aria-label={t("chatView.nextMatch")}
-              title={`${t("chatView.nextMatch")}  ${keysFor("findStep", platformOf())[0]}`}
-              className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
+              onClick={() => setHitAt((at) => stepHit(at, hits.length, 1))}
             >
               <ChevronDown size={15} />
-            </button>
-            <button
-              onClick={closeFind}
-              aria-label={t("chatView.closeFind")}
-              title={`${t("common.close")}  ${keysFor("close", platformOf())[0]}`}
-              className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            >
+            </FindButton>
+            <FindButton label={t("chatView.closeFind")} keys={keysFor("close", platformOf())[0]} onClick={closeFind}>
               <X size={15} />
-            </button>
+            </FindButton>
           </div>
         </div>
       )}
       {terminal.slot("top")}
-      <SideDock side="top" placeKey={dockKey} panes={dockPanes} onPick={pickPanel} />
+      <SideDock side="top" key={`${bot.id}:top`} placeKey={dockKey} panes={dockPanes} onPick={pickPanel} />
       {/* The transcript, and the way back to its end floating over it. */}
       <div className="relative flex min-h-0 flex-1 flex-col">
       <div
@@ -1683,7 +1686,7 @@ export function ChatView({ bot }: { bot: Bot }) {
       <JumpToLatest show={away && !empty} fresh={freshBelow} onJump={toLatest} />
       {/* panels minimized out of the side panel, in the conversation's
           corners above where you type */}
-      <MiniDock placeKey={dockKey} panes={dockPanes} />
+      <MiniDock key={`${bot.id}:mini`} placeKey={dockKey} panes={dockPanes} />
       </div>
 
       <BrowsingOnMac botId={bot.id} name={bot.name} />
@@ -1721,9 +1724,9 @@ export function ChatView({ bot }: { bot: Bot }) {
         onBranch={(draft) => dispatch({ type: "branchTask", botId: bot.id, taskId: bot.threadId, messageId: draft.id, quote: { author: draft.author, excerpt: draft.excerpt, quote: draft.quote } })}
         branchBlocked={branchWhy}
       />
-      <SideDock side="bottom" placeKey={dockKey} panes={dockPanes} onPick={pickPanel} />
+      <SideDock side="bottom" key={`${bot.id}:bottom`} placeKey={dockKey} panes={dockPanes} onPick={pickPanel} />
       </div>
-      <SideDock placeKey={dockKey} panes={dockPanes} onPick={pickPanel} headSlot={titleSlot ? dockHead : null} expandedSlot={titleSlot ? expandedSlot : null} />
+      <SideDock key={`${bot.id}:right`} placeKey={dockKey} panes={dockPanes} onPick={pickPanel} headSlot={titleSlot ? dockHead : null} expandedSlot={titleSlot ? expandedSlot : null} />
       {calling && <CallOverlay bot={bot} onClose={() => setCalling(false)} />}
       </div>
       {terminal.overlay}
@@ -1748,5 +1751,42 @@ export function ChatView({ bot }: { bot: Bot }) {
     </main>
     </ShareRequestContext.Provider>
     </DockHostContext.Provider>
+  );
+}
+
+/** A button of the find bar: its name and its keys in the app's tooltip,
+ * and when there is nothing to step through, plainly unavailable. */
+function FindButton({
+  label,
+  keys,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string;
+  keys?: string;
+  disabled?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Tip
+      label={
+        <span className="flex items-center gap-2">
+          {label}
+          {keys && <kbd className="font-sans opacity-60">{keys}</kbd>}
+        </span>
+      }
+    >
+      <button
+        type="button"
+        onClick={disabled ? undefined : onClick}
+        aria-disabled={disabled || undefined}
+        aria-label={label}
+        className="rounded-md p-1 text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground aria-disabled:opacity-40 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground"
+      >
+        {children}
+      </button>
+    </Tip>
   );
 }

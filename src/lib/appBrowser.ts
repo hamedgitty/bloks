@@ -23,7 +23,7 @@
 // drive it from here.
 import { useEffect, useSyncExternalStore } from "react";
 import { formatNumber, t } from "./i18n.ts";
-import { dock, placeIn, useDockCurrent, useDockState } from "./dock.ts";
+import { dock, placeIn, shownAnywhere, sideOf, useDockCurrent, useDockState } from "./dock.ts";
 
 export type TabBy = { kind: "person" } | { kind: "agent"; botId: string; name: string };
 
@@ -374,7 +374,11 @@ export function setBrowserPanel(next: { open?: boolean; width?: number }) {
   if (next.width !== undefined) dock.setWidth(next.width);
   if (next.open === undefined || !key) return;
   if (next.open) dock.show(key, "browser");
-  else if (placeIn(dock.get(), key).panel === "browser") dock.hide(key);
+  else {
+    // in whichever pane it was moved to, not only the right one
+    const place = placeIn(dock.get(), key);
+    if (shownAnywhere(place, "browser")) dock.hide(key, sideOf(place, "browser"));
+  }
 }
 
 /** An agent started browsing: the browser opens in a chat's dock, never a
@@ -385,10 +389,11 @@ export function revealInDock() {
   dock.reveal("browser");
 }
 
-/** Whether the browser is what the dock shows here, and the dock's width. */
+/** Whether the browser is on screen here, in any pane, and the dock's
+ * width. */
 export function useBrowserPanel(): { open: boolean; width: number } {
   const state = useDockState();
   const key = useDockCurrent();
   const place = key ? placeIn(state, key) : null;
-  return { open: Boolean(place?.open && place.panel === "browser"), width: state.width };
+  return { open: Boolean(place && shownAnywhere(place, "browser")), width: state.width };
 }

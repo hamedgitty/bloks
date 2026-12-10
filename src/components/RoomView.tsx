@@ -81,7 +81,8 @@ import { useStickToBottom } from "@/lib/useStickToBottom";
 import { usePageVisible } from "@/lib/pageVisible";
 import { handoffsIn, namesLine, unsaid, type Handoff, type StreamMark } from "@/lib/roomVoices";
 import { BLOK_COLORS, type BlokColor } from "@/lib/mascot";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tip, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useHoldPlace } from "@/lib/useHoldPlace";
 import { foldHolding, foldRoom, lastFoldKey, rowsFrom } from "@/lib/turnFold";
 import { confirm } from "@/components/ui/confirm";
@@ -1327,13 +1328,13 @@ export function RoomView({ blok }: { blok: Blok }) {
               <RoomRename name={blok.name} onDone={rename} className="-ml-1.5 block w-[min(360px,55vw)] text-ui font-semibold" />
             ) : (
               <span className="flex min-w-0 items-center gap-0.5">
-                <span className={cn("block truncate text-ui font-semibold text-foreground", up && "shrink-0")}>{blok.name}</span>
+                <span className="block min-w-0 truncate text-ui font-semibold text-foreground">{blok.name}</span>
                 {roomMenu}
               </span>
             )}
             {/* the lead first, crowned, so a phone without the faces on
                 the right still says who has the final call */}
-            <span className={cn("flex min-w-0 items-center gap-1 text-small text-muted-foreground", up && "hidden sm:flex")}>
+            <span className={cn("flex min-w-0 items-center gap-1 text-small text-muted-foreground", up && "hidden shrink-[4] sm:flex")}>
               {lead && answering.length > 1 && <Crown size={11} className="shrink-0 text-brand-ink" aria-label={t("roomView.lead")} />}
               <span className="truncate">
                 {formatList(byLead(answering, lead).map((m) => m.name), { type: "unit" })}
@@ -1352,32 +1353,30 @@ export function RoomView({ blok }: { blok: Blok }) {
   const roomActions = (
         <div className="flex shrink-0 items-center gap-1.5">
           <RoomPresence members={answering} lead={lead} working={working} answers={answers} />
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => setLensAnd(lens === "stream" ? "forum" : "stream")}
-            className={cn(lens === "forum" && "bg-accent text-foreground")}
-            title={
-              lens === "stream"
-                ? t("roomView.viewAsTopics")
-                : t("roomView.viewInOrder")
-            }
-            aria-label={lens === "stream" ? t("roomView.viewAsTopics") : t("roomView.viewInOrder")}
-            aria-pressed={lens === "forum"}
-          >
-            {lens === "stream" ? <MessagesSquare size={16} /> : <Rows3 size={16} />}
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => dock.toggle(dockKey, dockPanes.map((p) => p.id))}
-            className={cn(dockPlace.open && "bg-accent text-foreground")}
-            title={t("dock.toggle")}
-            aria-label={t("dock.toggle")}
-            aria-pressed={dockPlace.open}
-          >
-            <PanelRight size={16} />
-          </Button>
+          <Tip label={lens === "stream" ? t("roomView.viewAsTopics") : t("roomView.viewInOrder")}>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setLensAnd(lens === "stream" ? "forum" : "stream")}
+              className={cn(lens === "forum" && "bg-accent text-foreground")}
+              aria-label={lens === "stream" ? t("roomView.viewAsTopics") : t("roomView.viewInOrder")}
+              aria-pressed={lens === "forum"}
+            >
+              {lens === "stream" ? <MessagesSquare size={17} /> : <Rows3 size={17} />}
+            </Button>
+          </Tip>
+          <Tip label={t("dock.toggle")}>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => dock.toggle(dockKey, dockPanes.map((p) => p.id))}
+              className={cn(dockPlace.open && "bg-accent text-foreground")}
+              aria-label={t("dock.toggle")}
+              aria-pressed={dockPlace.open}
+            >
+              <PanelRight size={17} />
+            </Button>
+          </Tip>
         </div>
   );
 
@@ -1404,52 +1403,41 @@ export function RoomView({ blok }: { blok: Blok }) {
 
       <SharePanel blok={blok} open={sharingOpen} onOpenChange={setSharingOpen} />
 
-      {closing && (
-        <div
-          className="absolute inset-0 z-40 flex items-center justify-center bg-black/30 p-4"
-          onClick={() => setClosing(false)}
-        >
-          <div
-            className="w-[400px] max-w-[92vw] animate-pop-in rounded-2xl border bg-popover p-4 shadow-2xl sm:p-5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="text-lead font-semibold text-foreground">
-              {t("roomView.closeRoom", { name: blok.name })}
-            </div>
-            <p className="mt-1 text-body leading-relaxed text-muted-foreground">
-              {t("roomView.archivingKeepsEverythingAndYou")}
-            </p>
-            <div className="mt-4 flex flex-col gap-2">
-              <Button
-                onClick={() => {
-                  dispatch({ type: "patchRoom", blokId: blok.id, patch: { archived: true } });
-                  setClosing(false);
-                }}
-              >
-                {t("roomView.archiveRoom")}
-              </Button>
-              <Button
-                variant="secondary"
-                className="text-destructive"
-                onClick={() => {
-                  // the second decision, in its own words, naming the room
-                  void confirm({
-                    title: t("roomView.deleteConfirm.title", { name: blok.name }),
-                    body: t("roomView.deleteConfirm.body"),
-                    confirmLabel: t("common.delete"),
-                    destructive: true,
-                  }).then((yes) => yes && dispatch({ type: "deleteRoom", blokId: blok.id }));
-                }}
-              >
-                {t("roomView.deletePermanently")}
-              </Button>
-              <Button variant="ghost" onClick={() => setClosing(false)}>
-                {t("common.cancel")}
-              </Button>
-            </div>
+      {/* the app's own dialog: Escape closes it and focus stays in it */}
+      <Dialog open={closing} onOpenChange={setClosing}>
+        <DialogContent showCloseButton={false} className="w-[400px] max-w-[92vw] p-4 sm:p-5">
+          <DialogTitle className="text-lead">{t("roomView.closeRoom", { name: blok.name })}</DialogTitle>
+          <DialogDescription>{t("roomView.archivingKeepsEverythingAndYou")}</DialogDescription>
+          <div className="mt-4 flex flex-col gap-2">
+            <Button
+              onClick={() => {
+                dispatch({ type: "patchRoom", blokId: blok.id, patch: { archived: true } });
+                setClosing(false);
+              }}
+            >
+              {t("roomView.archiveRoom")}
+            </Button>
+            <Button
+              variant="secondary"
+              className="text-destructive"
+              onClick={() => {
+                // the second decision, in its own words, naming the room
+                void confirm({
+                  title: t("roomView.deleteConfirm.title", { name: blok.name }),
+                  body: t("roomView.deleteConfirm.body"),
+                  confirmLabel: t("common.delete"),
+                  destructive: true,
+                }).then((yes) => yes && dispatch({ type: "deleteRoom", blokId: blok.id }));
+              }}
+            >
+              {t("roomView.deletePermanently")}
+            </Button>
+            <Button variant="ghost" onClick={() => setClosing(false)}>
+              {t("common.cancel")}
+            </Button>
           </div>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
 
       <DockHostContext.Provider value={dockHost}>
       <div className="relative flex min-h-0 min-w-0 flex-1">
@@ -1564,7 +1552,7 @@ export function RoomView({ blok }: { blok: Blok }) {
         />
       )}
       <JumpToLatest show={away && lens === "stream" && !fresh} fresh={freshBelow} onJump={toLatest} />
-      <MiniDock placeKey={dockKey} panes={dockPanes} />
+      <MiniDock key={`${blok.id}:mini`} placeKey={dockKey} panes={dockPanes} />
       </div>
 
       <RoomComposer
@@ -1616,7 +1604,7 @@ export function RoomView({ blok }: { blok: Blok }) {
         onQuote={setReplyTo}
       />
       </div>
-      <SideDock canMove={false} placeKey={dockKey} panes={dockPanes} headSlot={titleSlot ? dockHead : null} />
+      <SideDock key={`${blok.id}:right`} canMove={false} placeKey={dockKey} panes={dockPanes} headSlot={titleSlot ? dockHead : null} />
       </div>
       </DockHostContext.Provider>
       {topicDialog && (
@@ -1800,8 +1788,8 @@ function RoomMenu({
   const renameNext = useRef(false);
   return (
     <DropdownMenu>
+      <Tip label={t("roomView.more")}>
       <DropdownMenuTrigger
-        title={t("roomView.more")}
         aria-label={knocking > 0 ? `${t("roomView.moreRoomActions")}, ${shareLabel}` : t("roomView.moreRoomActions")}
         className="relative flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-[background-color,color,scale] duration-150 ease-out hover:bg-accent hover:text-foreground active:scale-[0.96] data-[state=open]:bg-accent data-[state=open]:text-foreground"
       >
@@ -1810,6 +1798,7 @@ function RoomMenu({
           <span aria-hidden className="absolute right-0.5 top-0.5 size-2 rounded-full bg-brand-ink ring-2 ring-background" />
         )}
       </DropdownMenuTrigger>
+      </Tip>
       <DropdownMenuContent
         align="start"
         className="min-w-[210px]"

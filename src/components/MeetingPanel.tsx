@@ -11,7 +11,7 @@
 // decisions and the action items in its Meetings lane, and an item that
 // belongs to one of your agents can be handed to it from here with one
 // press.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Mic, NotebookPen } from "@/components/icons";
 import { CircleStop } from "@/components/icons";
 import { Loader2 } from "@/components/icons";
@@ -127,6 +127,14 @@ export function MeetingPanel({ bot, docked = false }: { bot: Bot; docked?: boole
   const [lines, setLines] = useState<Line[]>([]);
   const [partial, setPartial] = useState<Line | null>(null);
   const [writing, setWriting] = useState(0);
+  // The transcript keeps its newest words in view while you are at its
+  // end; scroll up to read back and it stays where you put it.
+  const transcript = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
+  useLayoutEffect(() => {
+    const el = transcript.current;
+    if (el && atEnd.current) el.scrollTop = el.scrollHeight;
+  }, [lines, partial, writing]);
   const [level, setLevel] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -139,7 +147,9 @@ export function MeetingPanel({ bot, docked = false }: { bot: Bot; docked?: boole
    * microphone or the server when it goes. */
   const here = useRef(true);
   /** The meeting running now and how it listens, for the panel's going. */
-  const live = useRef<{ id: string; onMac: boolean } | null>(null);
+  // the agent the meeting is with, kept from its start: its write-up
+  // lands in that agent's lane whatever this panel is showing by then
+  const live = useRef<{ id: string; onMac: boolean; botId: string } | null>(null);
   const close = () => dispatch({ type: "openMeeting", botId: null });
 
   const load = useCallback(() => {
@@ -273,7 +283,7 @@ export function MeetingPanel({ bot, docked = false }: { bot: Bot; docked?: boole
         if (onMac) void bridge?.meetingStop?.();
         throw new Error("closed");
       }
-      live.current = { id, onMac };
+      live.current = { id, onMac, botId: bot.id };
       setListensOnMac(onMac);
       setMeetingId(id);
       setStartedAt(Date.now());
@@ -306,13 +316,14 @@ export function MeetingPanel({ bot, docked = false }: { bot: Bot; docked?: boole
     try {
       await flush(meetingId);
       const r = await api(`/api/meetings/${meetingId}/end`, { method: "POST" });
+      const withBot = live.current?.botId ?? bot.id;
       live.current = null;
       setListensOnMac(null);
       setMeetingId(null);
       setPartial(null);
       load();
       if (r.laneId) {
-        dispatch({ type: "selectTask", botId: bot.id, taskId: r.laneId });
+        dispatch({ type: "selectTask", botId: withBot, taskId: r.laneId });
       }
     } catch (e) {
       setError((e as Error).message);
@@ -369,13 +380,19 @@ export function MeetingPanel({ bot, docked = false }: { bot: Bot; docked?: boole
                 </span>
                 <span className="font-mono text-body tabular-nums text-foreground">{clock(now - startedAt)}</span>
                 <div className="h-1.5 w-28 overflow-hidden rounded-full bg-muted" aria-hidden>
-                  <div className="h-full rounded-full bg-success transition-[width] duration-100" style={{ width: `${Math.round(level * 100)}%` }} />
+                  <div className="h-full w-full origin-left bg-success transition-transform duration-100 ease-out" style={{ transform: `scaleX(${level})` }} />
                 </div>
                 {who && <span className="ml-auto truncate text-small text-muted-foreground">{who}</span>}
               </div>
               {notice && <div className="rounded-lg bg-warning/10 px-3 py-2 text-body text-warning">{notice}</div>}
               <div
+                ref={transcript}
+                role="log"
                 aria-live="polite"
+                onScroll={(e) => {
+                  const el = e.currentTarget;
+                  atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+                }}
                 className="flex max-h-[320px] min-h-[120px] flex-col gap-1.5 overflow-y-auto rounded-xl border bg-muted/30 p-3 text-body leading-relaxed"
               >
                 {lines.length === 0 && !partial && !writing && (

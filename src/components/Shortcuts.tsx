@@ -15,7 +15,7 @@ import { useEffect, useRef } from "react";
 import { useStore } from "@/state/store";
 import { chordLabel, platformOf, shortcutSheet } from "@/lib/shortcuts";
 import { stepRow, type SidebarRow } from "@/lib/sidebarStep";
-import { useEscape } from "@/lib/useEscape";
+import { openSurfaces, useEscape } from "@/lib/useEscape";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 
@@ -61,8 +61,7 @@ function keepsArrows(target: EventTarget | null): boolean {
 
 /** Something is open over the sidebar (a menu, a panel, this sheet), and
  * the arrows are its business rather than the list's underneath. */
-const somethingOnTop = () =>
-  Boolean(document.querySelector("[role=menu], [role=dialog], [data-radix-popper-content-wrapper]"));
+const somethingOnTop = () => openSurfaces("[role=menu], [role=dialog], [data-radix-popper-content-wrapper]").length > 0;
 
 /** The window-wide keys of this file, and the sheet when it is open. */
 export function ShortcutKeys() {

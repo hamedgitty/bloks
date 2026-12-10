@@ -12,6 +12,17 @@ const stack: Array<{ current: () => void }> = [];
 /** A Radix menu, dialog or popover that is open and hears Escape itself. */
 const RADIX_OPEN = '[role=menu], [role=dialog][data-state="open"], [data-radix-popper-content-wrapper]';
 
+/** The elements matching `selector` that are surfaces someone opened,
+ * leaving out tooltips: Radix draws one in the same popper wrapper as a
+ * menu, and since every icon button has one, a pointer resting on a
+ * button must not count as a menu being open (it hid the browser's page
+ * and swallowed Escape and the sidebar's arrows). */
+export function openSurfaces(selector: string): Element[] {
+  return [...document.querySelectorAll(selector)].filter(
+    (el) => !el.matches('[role="tooltip"]') && !el.querySelector('[data-slot="tooltip-content"], [role="tooltip"]'),
+  );
+}
+
 /**
  * Whether Escape already has something to close: a surface on the stack,
  * or a menu, dialog or popover that hears the key on its own. The
@@ -22,12 +33,12 @@ const RADIX_OPEN = '[role=menu], [role=dialog][data-state="open"], [data-radix-p
  * the key closes it, so both are named here.
  */
 export function escapeTaken(): boolean {
-  return stack.length > 0 || Boolean(document.querySelector(`${RADIX_OPEN}, [role=dialog], [data-bot-menu], [data-lane-menu]`));
+  return stack.length > 0 || openSurfaces(`${RADIX_OPEN}, [role=dialog], [data-bot-menu], [data-lane-menu]`).length > 0;
 }
 
 function onKey(e: KeyboardEvent) {
   if (e.key !== "Escape" || e.defaultPrevented) return;
-  if (document.querySelector(RADIX_OPEN)) {
+  if (openSurfaces(RADIX_OPEN).length > 0) {
     return;
   }
   const top = stack[stack.length - 1];

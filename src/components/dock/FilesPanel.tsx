@@ -25,17 +25,20 @@ import { t } from "@/lib/i18n";
  * agent works, and there is no watcher to say so. */
 const TREE_MS = 8_000;
 
-/** The agent's shared files, asked for while the panel is shown. */
+/** The agent's shared files, asked for while the panel is shown. Kept
+ * with the agent they are of, so moving to another agent shows nothing
+ * until its own arrive, never the last agent's tree for a moment, where a
+ * click would open a file this agent does not have. */
 export function useSharedFiles(botId: string | undefined, shown: boolean): FileLeaf[] | null {
-  const [files, setFiles] = useState<FileLeaf[] | null>(null);
+  const [got, setGot] = useState<{ botId: string; files: FileLeaf[] } | null>(null);
   useEffect(() => {
     if (!botId || !shown) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const ask = () => {
       api(`/api/bots/${botId}/artifacts`)
-        .then((r: { files?: FileLeaf[] }) => live && setFiles(Array.isArray(r.files) ? r.files : []))
-        .catch(() => live && setFiles((was) => was ?? []))
+        .then((r: { files?: FileLeaf[] }) => live && setGot({ botId, files: Array.isArray(r.files) ? r.files : [] }))
+        .catch(() => live && setGot((was) => (was?.botId === botId ? was : { botId, files: [] })))
         .finally(() => {
           if (live) timer = setTimeout(ask, TREE_MS);
         });
@@ -46,7 +49,7 @@ export function useSharedFiles(botId: string | undefined, shown: boolean): FileL
       clearTimeout(timer);
     };
   }, [botId, shown]);
-  return botId ? files : null;
+  return botId && got?.botId === botId ? got.files : null;
 }
 
 export function FilesPanel({ placeKey, place, shown, botId }: { placeKey: string; place: DockPlace; shown: boolean; botId?: string }) {
