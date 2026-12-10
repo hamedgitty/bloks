@@ -1147,16 +1147,36 @@
   left: 100%;
   background: radial-gradient(circle at 100% 100%, transparent calc(var(--shoulder, 8px) - 0.5px), #000 var(--shoulder, 8px));
 }
-/* a working agent's face breathes, in its own colour */
-.notch-pulse {
-  animation: notch-pulse 2.4s ease-in-out infinite;
+/* a working agent's face breathes in its own colour a few times as its
+   turn starts, then keeps a still ring. The island sits over every app
+   for as long as a turn runs, and a glow that never stops made the clear
+   window repaint and composite on every frame (GitHub 583). The ring is
+   a layer of its own, so only its opacity moves, and then nothing does. */
+.notch-pulse::after {
+  content: "";
+  position: absolute;
+  inset: -1.5px;
+  border-radius: inherit;
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--c) 45%, transparent);
+  opacity: 0.4;
+  pointer-events: none;
+  animation: notch-breathe 2.4s ease-in-out 3;
 }
-@keyframes notch-pulse {
-  0%, 100% { box-shadow: 0 0 0 1.5px #000, 0 0 0 1.5px color-mix(in srgb, var(--c) 0%, transparent); }
-  50% { box-shadow: 0 0 0 1.5px #000, 0 0 0 4px color-mix(in srgb, var(--c) 45%, transparent); }
+@keyframes notch-breathe {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+/* the amber dot of one waiting on you: a few beats, then still */
+.notch-attend {
+  animation: notch-attend 2s ease-in-out 4;
+}
+@keyframes notch-attend {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .notch-pulse {
+  .notch-pulse::after,
+  .notch-attend {
     animation: none;
   }
 }

@@ -45,9 +45,12 @@ const OPEN_WIDTH = 600;
  * open it. */
 const OPEN_AFTER_MS = 140;
 const CLOSE_AFTER_MS = 320;
-/** Polls: about once a second while it shows anything, slowly while
- * there is nothing to show. */
-const POLL_BUSY_MS = 1000;
+/** Polls: once a second while it is open and its rows and timeline are
+ * read, every two seconds while closed with agents at work (the ears
+ * only need who and whether one waits; the clock ticks on its own), and
+ * slowly while there is nothing to show. */
+const POLL_OPEN_MS = 1000;
+const POLL_BUSY_MS = 2000;
 const POLL_IDLE_MS = 5000;
 
 /** The agents waiting on you first, then the longest at work. */
@@ -67,11 +70,14 @@ function useGeometry(): NotchGeometry {
   return geometry;
 }
 
-/** The working agents, read about once a second while there are any (or
- * while it is open) and every few seconds while there are none, and not
- * at all while the window cannot be seen. The demo reads made-up ones. */
-function useLive(demo: boolean): { live: LiveTraces | null; offset: number } {
+/** The working agents, read every second or two while there are any
+ * (each second while it is open) and every few seconds while there are
+ * none, and not at all while the window cannot be seen. The demo reads
+ * made-up ones. */
+function useLive(demo: boolean, open: boolean): { live: LiveTraces | null; offset: number } {
   const [state, setState] = useState<{ live: LiveTraces | null; offset: number }>({ live: null, offset: 0 });
+  const opened = useRef(open);
+  opened.current = open;
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -82,7 +88,7 @@ function useLive(demo: boolean): { live: LiveTraces | null; offset: number } {
     const next = () => {
       if (!alive) return;
       if (timer) clearTimeout(timer);
-      timer = setTimeout(read, busy ? POLL_BUSY_MS : POLL_IDLE_MS);
+      timer = setTimeout(read, !busy ? POLL_IDLE_MS : opened.current ? POLL_OPEN_MS : POLL_BUSY_MS);
     };
     const read = async () => {
       if (document.visibilityState === "hidden") return next();
@@ -135,7 +141,7 @@ export function NotchIsland({ demo = false }: { demo?: boolean }) {
   }, []);
 
   const [open, setOpen] = useState(false);
-  const { live, offset } = useLive(demo);
+  const { live, offset } = useLive(demo, open);
   const agents = useMemo(() => inOrder(live?.agents ?? []), [live]);
   const showing = agents.length > 0;
   const waiting = agents.find((a) => a.state === "needs-you");
@@ -248,7 +254,7 @@ export function NotchIsland({ demo = false }: { demo?: boolean }) {
                 <span className="min-w-0" style={{ width: notchWidth }} aria-hidden />
                 {waiting ? (
                   <span className="flex shrink-0 items-center gap-1.5 text-caption font-medium text-warning">
-                    <span className={cn("size-1.5 rounded-full bg-warning", !reduce && "animate-pulse")} />
+                    <span className="notch-attend size-1.5 rounded-full bg-warning" />
                     {t("notchIsland.needsYou")}
                   </span>
                 ) : (
@@ -318,7 +324,7 @@ function Faces({ agents, reduce }: { agents: LiveAgent[]; reduce: boolean }) {
           layout={!reduce}
           initial={reduce ? false : { opacity: 0, scale: 0.6 }}
           animate={{ opacity: 1, scale: 1 }}
-          className={cn("relative rounded-[6px]", i > 0 && "-ml-[7px]", agent.state === "working" && !reduce && "notch-pulse")}
+          className={cn("relative rounded-[6px]", i > 0 && "-ml-[7px]", agent.state === "working" && "notch-pulse")}
           style={{ zIndex: shown.length - i, "--c": colorHex(agent.color), boxShadow: "0 0 0 1.5px #000" } as CSSProperties}
         >
           <Face agent={agent} expression="focused" size={18} />
