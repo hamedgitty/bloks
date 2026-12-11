@@ -8,7 +8,7 @@
 // it. A choice saved while a turn runs is the next turn's, in both
 // directions; a renewal never refills a credential; a retry or the backup
 // that Bloks starts keeps the number its work began with, counts again
-// from nothing, and sends nothing a second time; a pickup after a restart,
+// from nothing, and does not automatically replay a send; a pickup after a restart,
 // and Continue, read the choice as saved.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -328,14 +328,20 @@ for (const [from, to] of [[12, 24], [24, 12]] as const) test(`an uncertain send 
 
 // ── a pickup after a restart ───────────────────────────────────────────
 
-for (const [from, to] of [[12, 24], [24, 12]] as const) test(`a pickup after a restart reads the choice as saved (${from}, then ${to} chosen), counts again from nothing, and sends nothing again`, async (t) => {
+for (const [from, to] of [[12, 24], [24, 12]] as const) for (const usedReserve of [false, true]) test(`a restart pickup after ${usedReserve ? "reserve use" : "one change short"} at ${from} reads the saved ${to}`, async (t) => {
   const f = await controlledChain(t, from === 24 ? { agents: { turnChanges: 24 } } : {});
   const alpha = await f.hire("Alpha"), bravo = await f.hire("Bravo");
   const first = await f.begin(alpha, "Example long work");
-  await spend(f, first, alpha, 5);
+  await spend(f, first, alpha, from - 2);
   let n = f.turns().length;
   assert.equal((await (await f.agent(first, `/api/bots/${bravo.id}/messages`, { text: "Example sent before the restart" })).json()).ok, true);
   await f.finish(await f.turnAfter(n), bravo);
+  if (usedReserve) {
+    await spend(f, first, alpha, 1, from - 1);
+    n = f.turns().length;
+    assert.equal((await (await f.agent(first, `/api/bots/${bravo.id}/messages`, { text: "Example reserve before restart" })).json()).ok, true);
+    await f.finish(await f.turnAfter(n), bravo);
+  }
   await choose(f, to);
   // no chance to tidy up; only Alpha's turn is still running
   await f.h.crash();
@@ -350,6 +356,11 @@ for (const [from, to] of [[12, 24], [24, 12]] as const) test(`a pickup after a r
   await new Promise((r) => setTimeout(r, 500));
   assert.equal(f.turns().length, n + 1, "more than the one pickup started");
   assert.equal((await f.messages(bravo)).filter((m) => m.role === "user" && m.text === "Example sent before the restart").length, 1);
+  assert.equal((await f.messages(bravo)).filter((m) => m.role === "user" && m.text === "Example reserve before restart").length, usedReserve ? 1 : 0);
+  assert.equal((await (await f.agent(pickup, `/api/bots/${bravo.id}/messages`, { text: "Example pickup report" })).json()).ok, true);
+  await refused(await f.agent(pickup, `/api/bots/${bravo.id}/messages`, { text: "Example pickup extra" }), /This different message was not sent/);
+  assert.equal((await f.messages(bravo)).filter((m) => m.text === "Example pickup report").length, 1);
+  assert.equal((await f.messages(bravo)).filter((m) => m.text === "Example pickup extra").length, 0);
 });
 
 test("Continue after too long away is a pickup too, and reads the choice as saved", async (t) => {
