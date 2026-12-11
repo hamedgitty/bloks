@@ -353,6 +353,76 @@ describe("whose words, where and when", () => {
 });
 
 describe("over the wire", () => {
+  test("a parse failure leaves a clear same-engine self-edit available within its existing limits", async (t) => {
+    const f = await controlledChain(t);
+    const ada = await f.hire("Ada");
+    const ben = await f.hire("Ben");
+    const own = async (turn: ChainTurn) => {
+      const response = await f.agent(turn, "/api/bots?messages=0", undefined, "GET");
+      assert.equal(response.status, 200, await response.clone().text());
+      const found = (await response.json()).bots.find((b: any) => b.id === ada.id);
+      assert.ok(found);
+      return { modelSelection: found.modelSelection, effort: found.effort };
+    };
+
+    const turn = await f.begin(ada, "Switch your model to claude-opus-5-5");
+    const before = await own(turn);
+    const failed = await bloks(f.h.url, turn, f.home, ["models", "apply-instruction"]);
+    assert.equal(failed.exit, 0, JSON.stringify(failed.body) + failed.err);
+    assert.equal(failed.body.ok, false);
+    assert.equal(failed.body.ask, true);
+    assert.match(failed.body.note, /not one instruction/);
+    assert.match(failed.body.note, /supported action within the authority already given/);
+    assert.match(failed.body.note, /check uncertain effects before repeating/i);
+    assert.match(failed.body.note, /ask only what is unclear/i);
+    assert.deepEqual(await own(turn), before, "the failed instruction changed nothing");
+
+    const self = await f.agent(turn, `/api/bots/${ada.id}`, {
+      modelSelection: { instanceId: before.modelSelection.instanceId, model: "claude-opus-5-5" },
+    }, "PATCH");
+    assert.equal(self.status, 200, await self.clone().text());
+    const after = await own(turn);
+    assert.equal(after.modelSelection.instanceId, before.modelSelection.instanceId);
+    assert.equal(after.modelSelection.model, "claude-opus-5-5");
+    assert.equal(after.effort, before.effort, "the unrequested effort stays saved");
+
+    const engine = await f.agent(turn, `/api/bots/${ada.id}`, {
+      modelSelection: { instanceId: "codex", model: "gpt-5" },
+    }, "PATCH");
+    assert.equal(engine.status, 403);
+    const other = await f.agent(turn, `/api/bots/${ben.id}`, {
+      modelSelection: { instanceId: "claude", model: "claude-opus-5-5" },
+    }, "PATCH");
+    assert.equal(other.status, 403);
+    assert.deepEqual(await own(turn), after, "refused changes leave both saved fields alone");
+    await f.finish(turn, ada);
+
+    const denied = await f.begin(ada, "Do not switch your model to claude-sonnet-5");
+    const refusal = await bloks(f.h.url, denied, f.home, ["models", "apply-instruction"]);
+    assert.equal(refusal.exit, 0, JSON.stringify(refusal.body) + refusal.err);
+    assert.equal(refusal.body.ok, false);
+    assert.match(refusal.body.note, /says not to/);
+    assert.match(refusal.body.note, /respect negation/i);
+    assert.deepEqual(await own(denied), after, "the negated instruction changed nothing");
+    await f.finish(denied, ada);
+
+    const unclear = await f.begin(ada, "Switch your model to a newer one");
+    const ambiguous = await bloks(f.h.url, unclear, f.home, ["models", "apply-instruction"]);
+    assert.equal(ambiguous.exit, 0, JSON.stringify(ambiguous.body) + ambiguous.err);
+    assert.equal(ambiguous.body.ok, false);
+    assert.match(ambiguous.body.note, /ask only what is unclear/i);
+    assert.deepEqual(await own(unclear), after, "the ambiguous instruction changed nothing");
+    await f.finish(unclear, ada);
+
+    const effortTurn = await f.begin(ada, "Set your effort to high");
+    const effort = await f.agent(effortTurn, `/api/bots/${ada.id}`, { effort: "high" }, "PATCH");
+    assert.equal(effort.status, 200, await effort.clone().text());
+    const saved = await own(effortTurn);
+    assert.deepEqual(saved.modelSelection, after.modelSelection, "the unrequested model stays saved");
+    assert.equal(saved.effort, "high");
+    await f.finish(effortTurn, ada);
+  });
+
   test("the owner's instruction changes the models it names, once, keeps everything else, and says what it saved", async (t) => {
     const f = await controlledChain(t, {}, { BLOKS_SETTINGS_WAIT_MS: "400" });
     const ada = await f.hire("Ada");
