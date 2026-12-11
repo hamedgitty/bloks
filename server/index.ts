@@ -20353,7 +20353,7 @@ function applyModelInstruction(botId: string, laneId: string, rawId: unknown, se
       ok: false,
       ask: true,
       message: message.id,
-      note: `Nothing changed: the owner's message is not one instruction Bloks can carry out (${parsed.reason}). Ask them in your reply which agents to change and to which model, in one plain sentence.`,
+      note: `Nothing changed: the owner's message is not one instruction Bloks can carry out (${parsed.reason}). If the request is clear in context, use a supported action within the authority already given; check uncertain effects before repeating anything. Otherwise ask only what is unclear. Respect negation, permission denials, limits and owner-only actions.`,
     });
   }
   const world = modelWorld();
