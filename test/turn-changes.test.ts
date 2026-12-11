@@ -513,12 +513,13 @@ test("an admin-started CLI messenger still gets twelve when the owner chooses tw
   const plan = await teamPlan();
   t.after(() => plan.close());
   const f = await codexCommands(t, plan.env, {
-    remote: { enabled: true }, agents: { turnChanges: 24 }, ...plan.config,
+    remote: { enabled: true }, profile: { name: "Owner" }, agents: { turnChanges: 24 }, ...plan.config,
   });
   f.spec({ captureCredential: true, hold: true });
   const lan = new URL(f.h.url).host;
   const joinAs = async (name: string, role: "admin" | "member") => {
     const made = await f.h.json("/api/workspace/invites", { method: "POST", body: JSON.stringify({ name, role }) });
+    assert.ok(made.invite, JSON.stringify(made));
     const client = new JoinClient(() => "http://127.0.0.1:9");
     const found = await client.lookup(`${made.invite.link.split("~", 1)[0]}~${lan}`) as any;
     assert.ok(found.ok);
