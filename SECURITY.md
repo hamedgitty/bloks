@@ -183,8 +183,8 @@ keys or approvals.
 
 **A turn's command line is narrower than you.** An agent's turn gets a
 credential of its own that lasts the turn, works only on this computer,
-and reaches only the routes listed in `server/agent-cli.ts`; each change
-it makes counts against twelve a turn (twenty-four if you chose that in
+and reaches only the routes listed in `server/agent-cli.ts`; counted
+workspace changes use twelve a turn (twenty-four if you chose that in
 Settings, Behaviour), and agents writing to agents are
 held at the limit you set in Settings, Behaviour. Opening a new
 conversation is on that list only as saying its first message, to the

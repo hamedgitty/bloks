@@ -69,20 +69,20 @@ export const REPORT_UNCERTAIN: ReportResponse = {
   body: { ok: false, uncertain: true, note: "This direct message may have been accepted. Retry only the same submission to check its receipt; do not send it again elsewhere." },
 };
 
-/** Why a different direct message is refused once the kept-back one is
- * taken. "Occupied by another submission" read as a send still in flight,
- * worth waiting on or retrying, when the first had long been delivered
- * and the turn had nothing left to spend (GitHub 369). So it says which:
- * delivered, maybe delivered, or still on its way, and that nothing from
- * this request went anywhere. */
+/** Admission is not delivery: a queued message can later be withdrawn.
+ * The receipt describes the original submission, not its current state. */
+export function keptBackStatus(report: ReservedReport): string {
+  if (report.accepted && report.response.body.queued === true) {
+    return "The kept-back message was accepted into a queue. Its receipt does not confirm current delivery.";
+  }
+  if (report.accepted) return "The kept-back message was accepted.";
+  if (report.dispatched) return "The kept-back message may have been accepted.";
+  return "The kept-back message is still being submitted.";
+}
+
+/** A different submission cannot replace a claimed report. */
 export function keptBackRefusal(report: ReservedReport, budget: number = TURN_BUDGET): string {
-  if (report.accepted) {
-    return `this turn has made its ${changesInWords(budget)} changes and its one kept-back message was already delivered, so this message was not sent. Put what it says in your reply; a message to another agent can go in a later turn.`;
-  }
-  if (report.dispatched) {
-    return "this turn's one kept-back message may already have been delivered, so this message was not sent. Retry that first message with the same words and destination to check its receipt; do not send a replacement.";
-  }
-  return "this turn's one kept-back message is still being sent, so this message was not sent. Retry that first message with the same words and destination to check on it; do not send a replacement.";
+  return `this turn has made its ${changesInWords(budget)} changes. ${keptBackStatus(report)} This different message was not sent. Retry the original with the same words and destination to check its receipt; do not send a replacement.`;
 }
 
 /** How long a credential lasts without its turn vouching for it. A turn
@@ -120,9 +120,9 @@ export type TurnAlive = (taskId: string) => boolean;
  *
  * The person may choose MORE_TURN_BUDGET instead, for their own agents'
  * turns (agents.turnChanges): a lead handing work to a dozen agents and
- * then reporting has spent its twelve before it is done. Nothing else
- * changes with it. A Telegram reply credential and a member's messenger
- * keep twelve, and the chain still bounds the back and forth.
+ * then reporting has spent its twelve before it is done. A Telegram
+ * reply credential and a member's messenger keep twelve, and the chain
+ * still bounds the back and forth.
  */
 export const TURN_BUDGET = 12;
 /** The one other number the person may choose: twice as many. A choice

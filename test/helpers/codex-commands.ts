@@ -12,7 +12,7 @@ export async function waitFor(check: () => unknown | Promise<unknown>, why = "fi
   throw new Error(why);
 }
 
-export async function codexCommands(t: TestContext, extraEnv: Record<string, string> = {}) {
+export async function codexCommands(t: TestContext, extraEnv: Record<string, string> = {}, config: Record<string, unknown> = {}) {
   const root = mkdtempSync(join(tmpdir(), "bloks-codex-commands-"));
   const cli = join(root, "fake-codex.mjs");
   // Also, when a test asks:
@@ -31,7 +31,7 @@ export async function codexCommands(t: TestContext, extraEnv: Record<string, str
   mkdirSync(join(root, ".bloks"), { recursive: true });
   writeFileSync(join(root, ".bloks/config.json"), JSON.stringify({ delivery: { mode: "interrupt" }, instances: {
     codex: { driver: "codex", config: { cli } }, other: { driver: "codex", config: { cli } },
-  } }));
+  }, ...config }));
   writeFileSync(join(root, "spec.json"), JSON.stringify(spec));
   writeFileSync(cli, `#!${process.execPath}
 import { appendFileSync, existsSync, readFileSync } from "node:fs";

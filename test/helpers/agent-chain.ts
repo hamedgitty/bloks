@@ -1,8 +1,10 @@
 // A controllable local CLI. Each turn stays open until its test finishes it.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { TestContext } from "node:test";
 import { startHarness } from "./server.ts";
 import { waitFor } from "./turns.ts";
@@ -10,7 +12,7 @@ import { waitFor } from "./turns.ts";
 export interface ChainTurn { pid: number; text: string; token: string }
 export interface ChainBot { id: string; threadId: string; name: string }
 
-export async function controlledChain(t: TestContext, config: Record<string, unknown> = {}, extraEnv: Record<string, string> = {}) {
+export async function controlledChain(t: TestContext, config: Record<string, unknown> = {}, extraEnv: Record<string, string> = {}, fault?: { afterMessage: string }) {
   const home = mkdtempSync(join(tmpdir(), "bloks-chain-setting-"));
   const cli = join(home, "claude.mjs");
   mkdirSync(join(home, ".bloks"));
@@ -52,13 +54,32 @@ setInterval(() => {
   setTimeout(() => process.exit(0), 10);
 }, 20);
 `, { mode: 0o755 });
-  let h = await startHarness({ HOME: home, ...extraEnv });
+  // Test-only host: fail once after a recipient write, making its outcome
+  // uncertain to the sender. It lives beside index for the same imports.
+  const server = fileURLToPath(new URL("../../server/index.ts", import.meta.url));
+  const host = fault ? join(fileURLToPath(new URL("../../server/", import.meta.url)), `.chain-fault-${randomUUID()}.ts`) : undefined;
+  if (host && fault) {
+    writeFileSync(host, readFileSync(server, "utf8") + `
+const originalChainAppend = store.appendMessage.bind(store);
+let chainFault = true;
+store.appendMessage = ((thread: string, input: any) => {
+  const result = originalChainAppend(thread, input);
+  if (chainFault && input.role === "user" && input.text === ${JSON.stringify(fault.afterMessage)}) {
+    chainFault = false;
+    throw new Error("synthetic post-write failure");
+  }
+  return result;
+}) as typeof store.appendMessage;
+`);
+  }
+  let h = await startHarness({ HOME: home, ...extraEnv }, host);
   let closed = false;
   const close = async () => {
     if (closed) return;
     closed = true;
     writeFileSync(join(home, "finish-all"), "");
     await h.stop();
+    if (host) rmSync(host, { force: true });
     rmSync(home, { recursive: true, force: true });
   };
   t.after(close);
@@ -107,7 +128,7 @@ setInterval(() => {
   };
   return {
     home, get h() { return h; }, close, turns, turnAfter, hire, begin, agent, finish, fail, depth,
-    async restart(beforeStart?: () => void) { await h.stop(); beforeStart?.(); h = await startHarness({ HOME: home, ...extraEnv }); },
+    async restart(beforeStart?: () => void) { await h.stop(); beforeStart?.(); h = await startHarness({ HOME: home, ...extraEnv }, host); },
     async limit(value: number) {
       const res = await h.fetch("/api/config", { method: "PUT", body: JSON.stringify({ agents: { turnLimit: value } }) });
       assert.equal(res.status, 200);

@@ -19,8 +19,11 @@ import { AgentTokens, keptBackRefusal, MORE_TURN_BUDGET, TOKEN_TTL_MS, TURN_BUDG
 import { memberCan } from "../server/member-access.ts";
 import { inspectWorkspaceSettings } from "../server/settings-inspection.ts";
 import { refusal } from "../server/settings-proposals.ts";
+import { JoinClient } from "../server/join-client.ts";
 import { controlledChain, type ChainBot, type ChainTurn } from "./helpers/agent-chain.ts";
+import { codexCommands } from "./helpers/codex-commands.ts";
 import { reporting, until } from "./helpers/report-reserve.ts";
+import { teamPlan } from "./helpers/team-plan.ts";
 import { LEE, personFixture, SAM, until as eventually } from "./helpers/telegram-person.ts";
 
 type Chain = Awaited<ReturnType<typeof controlledChain>>;
@@ -88,13 +91,12 @@ test("the number is the credential's own: fixed when minted, never refilled, and
 
 test("a refusal says the turn's own number and never where it is set", () => {
   const base = { identity: "x", response: { status: 202, body: {} } };
-  const delivered = { ...base, dispatched: true, accepted: true } as ReservedReport;
-  // at twelve, word for word what it said before
-  assert.equal(keptBackRefusal(delivered), "this turn has made its twelve changes and its one kept-back message was already delivered, so this message was not sent. Put what it says in your reply; a message to another agent can go in a later turn.");
-  assert.equal(keptBackRefusal(delivered, TURN_BUDGET), keptBackRefusal(delivered));
-  const at24 = keptBackRefusal(delivered, MORE_TURN_BUDGET);
-  assert.match(at24, /^this turn has made its twenty-four changes and its one kept-back message was already delivered/);
-  for (const said of [keptBackRefusal(delivered), at24]) assert.doesNotMatch(said, /setting|Behaviour|raise|increase|[\u2013\u2014]/i);
+  const accepted = { ...base, dispatched: true, accepted: true } as ReservedReport;
+  assert.match(keptBackRefusal(accepted), /^this turn has made its twelve changes\. The kept-back message was accepted/);
+  assert.equal(keptBackRefusal(accepted, TURN_BUDGET), keptBackRefusal(accepted));
+  const at24 = keptBackRefusal(accepted, MORE_TURN_BUDGET);
+  assert.match(at24, /^this turn has made its twenty-four changes\. The kept-back message was accepted/);
+  for (const said of [keptBackRefusal(accepted), at24]) assert.doesNotMatch(said, /setting|Behaviour|raise|increase|[\u2013\u2014]/i);
 });
 
 test("only the person sets it: a member's device cannot reach it, an agent cannot propose it, and inspection shows it", () => {
@@ -184,8 +186,8 @@ test("twelve to twenty-four during a turn: the running turn keeps twelve, after 
   // after it, switching either way gives nothing back
   for (const value of [12, 24]) {
     await choose(f, value);
-    await refused(await f.agent(turn, `/api/bots/${bravo.id}/messages`, { text: "Example second report" }), /its twelve changes and its one kept-back message was already delivered/);
-    await refused(await note(f, turn, alpha, 13), /^this turn has made its twelve changes and sent its one kept-back message/);
+    await refused(await f.agent(turn, `/api/bots/${bravo.id}/messages`, { text: "Example second report" }), /its twelve changes\. The kept-back message was accepted/);
+    await refused(await note(f, turn, alpha, 13), /^this turn has made its twelve changes\. The kept-back message was accepted/);
   }
   assert.equal((await f.messages(bravo)).filter((m) => m.text === "Example report").length, 1);
   assert.equal((await f.messages(bravo)).some((m) => m.text === "Example second report"), false);
@@ -207,8 +209,8 @@ test("twenty-four to twelve during a turn: the running turn keeps twenty-four, a
   assert.equal((await report.json()).ok, true);
   for (const value of [24, 12]) {
     await choose(f, value);
-    await refused(await f.agent(turn, `/api/bots/${bravo.id}/messages`, { text: "Example second report" }), /its twenty-four changes and its one kept-back message was already delivered/);
-    await refused(await note(f, turn, alpha, 25), /^this turn has made its twenty-four changes and sent its one kept-back message/);
+    await refused(await f.agent(turn, `/api/bots/${bravo.id}/messages`, { text: "Example second report" }), /its twenty-four changes\. The kept-back message was accepted/);
+    await refused(await note(f, turn, alpha, 25), /^this turn has made its twenty-four changes\. The kept-back message was accepted/);
   }
   await f.finish(turn, alpha);
   const next = await f.begin(alpha, "Example next request");
@@ -235,7 +237,7 @@ test("at twenty-four a lead's fourteen handoffs and ten more changes fit, the tu
   await spend(f, turn, lead, 10);
   await refused(await note(f, turn, lead, 10), /its twenty-four changes\. One direct message/);
   assert.equal((await (await f.agent(turn, `/api/bots/${team[0].id}/messages`, { text: "Example last word" })).json()).ok, true);
-  await refused(await f.agent(turn, `/api/bots/${team[2].id}/messages`, { text: "Example one more" }), /kept-back message was already delivered/);
+  await refused(await f.agent(turn, `/api/bots/${team[2].id}/messages`, { text: "Example one more" }), /kept-back message was accepted/);
   await f.finish(turn, lead);
   // each handoff reached its member once, and nothing is asked again
   await new Promise((r) => setTimeout(r, 800));
@@ -247,15 +249,19 @@ test("at twenty-four a lead's fourteen handoffs and ten more changes fit, the tu
 const inWords = (n: number) => n === 24 ? "twenty-four" : "twelve";
 const spentAll = (n: number) => new RegExp(`^this turn has made its ${inWords(n)} changes\\. One direct message`);
 
-for (const [from, to] of [[12, 24], [24, 12]] as const) test(`a retry and the backup keep the number the failed turn began with (${from}, then ${to} chosen), each counting again from nothing, and send nothing twice`, async (t) => {
+for (const [from, to] of [[12, 24], [24, 12]] as const) for (const usedReserve of [false, true]) test(`retry and backup at ${from} after ${usedReserve ? "reserve use" : "one change short"}, then choosing ${to}`, async (t) => {
   const f = await controlledChain(t, from === 24 ? { agents: { turnChanges: 24 } } : {}, { BLOKS_RETRY_WAIT_MS: "300" });
   const alpha = await f.hire("Alpha"), bravo = await f.hire("Bravo");
   await f.h.json(`/api/bots/${alpha.id}`, { method: "PATCH", body: JSON.stringify({ backupSelection: { instanceId: "claude", model: "claude-opus-5" } }) });
   const first = await f.begin(alpha, "Example request");
-  await spend(f, first, alpha, 3);
+  await spend(f, first, alpha, from - 2);
   let n = f.turns().length;
   assert.equal((await (await f.agent(first, `/api/bots/${bravo.id}/messages`, { text: "Example sent once" })).json()).ok, true);
   await f.turnAfter(n);
+  if (usedReserve) {
+    await spend(f, first, alpha, 1, from - 1);
+    assert.equal((await (await f.agent(first, `/api/bots/${bravo.id}/messages`, { text: "Example first reserve" })).json()).ok, true);
+  }
   // the person changes the choice while it runs; then it fails
   await choose(f, to);
   n = f.turns().length;
@@ -266,22 +272,58 @@ for (const [from, to] of [[12, 24], [24, 12]] as const) test(`a retry and the ba
   assert.equal((await note(f, first, alpha, 50)).status, 401, "the failed attempt's credential outlived it");
   await spend(f, retry, alpha, from);
   await refused(await note(f, retry, alpha, from), spentAll(from));
+  const exhaustedAt = f.turns().length;
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(f.turns().length, exhaustedAt, "budget exhaustion started a retry");
+  assert.equal((await (await f.agent(retry, `/api/bots/${bravo.id}/messages`, { text: "Example retry reserve" })).json()).ok, true);
+  await refused(await f.agent(retry, `/api/bots/${bravo.id}/messages`, { text: "Example retry extra" }), /This different message was not sent/);
   n = f.turns().length;
   f.fail(retry);
   const backup = await f.turnAfter(n);
   assert.match(backup.text, /Example request/);
+  assert.equal((await note(f, retry, alpha, 51)).status, 401, "the retry's credential outlived it");
   await spend(f, backup, alpha, from);
   await refused(await note(f, backup, alpha, from), spentAll(from));
   assert.equal((await (await f.agent(backup, `/api/bots/${bravo.id}/messages`, { text: "Example report from the backup" })).json()).ok, true);
   // nothing an earlier attempt sent was sent again
   const toBravo = (await f.messages(bravo)).filter((m) => m.role === "user");
   assert.equal(toBravo.filter((m) => m.text === "Example sent once").length, 1);
+  assert.equal(toBravo.filter((m) => m.text === "Example first reserve").length, usedReserve ? 1 : 0);
+  assert.equal(toBravo.filter((m) => m.text === "Example retry reserve").length, 1);
+  assert.equal(toBravo.filter((m) => m.text === "Example retry extra").length, 0);
   assert.equal(toBravo.filter((m) => m.text === "Example report from the backup").length, 1);
   await f.finish(backup, alpha);
   // a new request reads the choice as saved
   const next = await f.begin(alpha, "Example next request");
   await spend(f, next, alpha, to);
   await refused(await note(f, next, alpha, to), spentAll(to));
+});
+
+for (const [from, to] of [[12, 24], [24, 12]] as const) test(`an uncertain send at ${from} is not automatically replayed through retry or backup after choosing ${to}`, async (t) => {
+  const f = await controlledChain(t, from === 24 ? { agents: { turnChanges: 24 } } : {}, { BLOKS_RETRY_WAIT_MS: "300" }, { afterMessage: "Example uncertain" });
+  const alpha = await f.hire("Alpha"), bravo = await f.hire("Bravo");
+  await f.h.json(`/api/bots/${alpha.id}`, { method: "PATCH", body: JSON.stringify({ backupSelection: { instanceId: "claude", model: "claude-opus-5" } }) });
+  const first = await f.begin(alpha, "Example uncertain work");
+  await spend(f, first, alpha, from);
+  const response = await f.agent(first, `/api/bots/${bravo.id}/messages`, { text: "Example uncertain" });
+  assert.equal((await response.json()).uncertain, true);
+  assert.equal((await f.messages(bravo)).filter((m) => m.text === "Example uncertain").length, 1);
+  await choose(f, to);
+  let n = f.turns().length;
+  f.fail(first);
+  const retry = await f.turnAfter(n);
+  assert.equal((await note(f, first, alpha, 90)).status, 401);
+  await spend(f, retry, alpha, from);
+  await refused(await note(f, retry, alpha, from), spentAll(from));
+  assert.equal((await f.messages(bravo)).filter((m) => m.text === "Example uncertain").length, 1);
+  n = f.turns().length;
+  f.fail(retry);
+  const backup = await f.turnAfter(n);
+  assert.equal((await note(f, retry, alpha, 91)).status, 401);
+  await spend(f, backup, alpha, from);
+  await refused(await note(f, backup, alpha, from), spentAll(from));
+  assert.equal((await f.messages(bravo)).filter((m) => m.text === "Example uncertain").length, 1);
+  await f.finish(backup, alpha);
 });
 
 // ── a pickup after a restart ───────────────────────────────────────────
@@ -365,7 +407,8 @@ test("at twenty-four, the last general change goes and one direct message is kep
   assert.equal((await f.control("token", { token: f.token })).spent, 25);
   const later = await f.say({ text: "different" });
   assert.equal(later.status, 429);
-  assert.match(later.body.error, /its twenty-four changes and its one kept-back message was already delivered, so this message was not sent/);
+  assert.match(later.body.error, /its twenty-four changes\. The kept-back message was accepted/);
+  assert.match(later.body.error, /This different message was not sent/);
   assert.equal((await f.say({ text: "self" }, f.sender.id)).status, 429);
   assert.equal((await f.messages()).filter((m) => m.text === "FINAL").length, 1);
 });
@@ -429,7 +472,7 @@ test("at twenty-four, an uncertain kept-back message is read back and never sent
   assert.deepEqual(await f.say(), result);
   const other = await f.say({ text: "OTHER" });
   assert.equal(other.status, 429);
-  assert.match(other.body.error, /may already have been delivered/);
+  assert.match(other.body.error, /may have been accepted/);
   assert.doesNotMatch(other.body.error, /setting|Behaviour|raise|increase/i);
   assert.equal((await f.messages()).filter((m) => m.text === "FINAL").length, 1);
   // renewed past its hour, it keeps its claim and its number: no refill
@@ -465,6 +508,54 @@ test("a choice saved after a turn has claimed its lane is the next turn's, which
 // ── Telegram: whose turns qualify ──────────────────────────────────────
 
 const GROUP = -7001;
+
+test("an admin-started CLI messenger still gets twelve when the owner chooses twenty-four", async (t) => {
+  const plan = await teamPlan();
+  t.after(() => plan.close());
+  const f = await codexCommands(t, plan.env, {
+    remote: { enabled: true }, agents: { turnChanges: 24 }, ...plan.config,
+  });
+  f.spec({ captureCredential: true, hold: true });
+  const lan = new URL(f.h.url).host;
+  const joinAs = async (name: string, role: "admin" | "member") => {
+    const made = await f.h.json("/api/workspace/invites", { method: "POST", body: JSON.stringify({ name, role }) });
+    const client = new JoinClient(() => "http://127.0.0.1:9");
+    const found = await client.lookup(`${made.invite.link.split("~", 1)[0]}~${lan}`) as any;
+    assert.ok(found.ok);
+    await client.claim(found.session, { name });
+    assert.equal((await f.h.fetch(`/api/workspace/requests/${made.invite.id}/approve`, { method: "POST" })).status, 200);
+    return (await client.status(found.session) as any).credentials as { deviceToken: string };
+  };
+  const admin = await joinAs("Morgan", "admin");
+  const member = await joinAs("Taylor", "member");
+  const started = await f.h.fetchRemote(`/api/member/agents/${f.bot.id}/team/messages`, {
+    method: "POST", token: admin.deviceToken, body: JSON.stringify({ text: "HOLD synthetic work" }),
+  });
+  assert.equal(started.status, 202);
+  const token = await until(() => {
+    const file = join(f.root, "credentials.jsonl");
+    return existsSync(file) ? JSON.parse(readFileSync(file, "utf8").trim().split("\n")[0]).token as string : null;
+  }, "the admin turn did not issue a credential", 30_000);
+  assert.match(token, /^blm_/);
+  const send = async (i: number) => {
+    const res = await f.h.fetch("/api/agent/message-person", {
+      method: "POST", headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify({ person: "Taylor", text: `Synthetic note ${i}` }),
+    });
+    return await res.json();
+  };
+  for (let i = 0; i < 12; i++) assert.equal((await send(i)).ok, true, `messenger call ${i + 1}`);
+  const over = await send(12);
+  assert.equal(over.ok, false);
+  assert.match(over.said, /as many changes as it may/);
+  assert.equal((await f.h.fetch(`/api/bots/${f.bot.id}/memory`, {
+    method: "PUT", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ text: "not permitted" }),
+  })).status, 403);
+  const received = await f.h.fetchRemote(`/api/member/agents/${f.bot.id}/private/messages`, { token: member.deviceToken });
+  assert.equal(received.status, 200);
+  assert.equal(received.body.messages.filter((m: any) => /^Synthetic note /.test(m.text ?? "")).length, 12);
+  f.gate();
+});
 
 test("with twenty-four chosen, an owner's Telegram group turn and a full-access delegate's get twenty-four, and the reply credential keeps twelve", async (t) => {
   const f = await personFixture(t, "codex");

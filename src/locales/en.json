@@ -953,7 +953,7 @@
   "behaviourPage.theRoomsOwnEngines": "The room's own engines",
   "behaviourPage.tidyMemoryEveryNight": "Tidy memory every night",
   "behaviourPage.turnChanges.couldntSave": "Couldn't save the number of changes.",
-  "behaviourPage.turnChanges.info": "A change is anything an agent does in Bloks besides reading, such as a message to another agent, a routine or a watcher. This applies to your own agents' turns, whoever hands them the work: you, another agent, or someone you gave full access. More lets one turn start more work at once, which uses more of your plan. Telegram replies in a group or to someone without full access, and messages an admin's turn sends, stay at 12.",
+  "behaviourPage.turnChanges.info": "Counted workspace changes include messages to another agent, routines and watchers. Reading, browser steps and bringing up the dock do not count. This applies to your own agents' turns, whoever hands them the work: you, another agent, or someone you gave full access. More lets one turn start more work at once, which uses more of your plan. Telegram replies in a group or to someone without full access, and messages an admin's turn sends, stay at 12.",
   "behaviourPage.turnChanges.label": "Changes in one turn",
   "behaviourPage.turnChanges.option_one": "{count} change",
   "behaviourPage.turnChanges.option_other": "{count} changes",

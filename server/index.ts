@@ -324,7 +324,7 @@ import {
   type SkillFile,
 } from "./catalog.ts";
 import { CatalogInstalls, CatalogSource, checkSourceUrl, StagedReviews, type Staged, type TeamInstall } from "./catalog-source.ts";
-import { REPORT_UNCERTAIN, type ReservedReport, type ReportResponse, AgentTokens, allows, capabilities, keptBackRefusal, CLI_FROM_ENV, cliBriefing, cliMovedNote, messageHint, runsAProcess, secretHint, changesInWords, turnChangesOf, validTurnChanges, type AgentToken } from "./agent-cli.ts";
+import { REPORT_UNCERTAIN, type ReservedReport, type ReportResponse, AgentTokens, allows, capabilities, keptBackRefusal, keptBackStatus, CLI_FROM_ENV, cliBriefing, cliMovedNote, messageHint, runsAProcess, secretHint, changesInWords, turnChangesOf, validTurnChanges, type AgentToken } from "./agent-cli.ts";
 import {
   CACHE_LIFETIME_MS,
   COMPACT_AT,
@@ -27078,7 +27078,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       if (direct && direct[1] !== asAgent.botId) reservedDirect = true;
       else return json(res, 429, {
         error: asAgent.report
-          ? `this turn has made its ${changesInWords(asAgent.budget)} changes and sent its one kept-back message. Finish up and say what you did in your reply.`
+          ? `this turn has made its ${changesInWords(asAgent.budget)} changes. ${keptBackStatus(asAgent.report)} Retry the original with the same words and destination to check its receipt; do not send a replacement. Finish up and say what you did in your reply.`
           : `this turn has made its ${changesInWords(asAgent.budget)} changes. One direct message to another agent remains, kept back so you can say what you did.`,
       });
     }

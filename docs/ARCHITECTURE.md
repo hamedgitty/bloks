@@ -2262,8 +2262,9 @@ same running server keeps the number the failed turn began with
 (`Asked.changes`); a pickup after a restart, a retry from the incident
 desk and any new request read the choice as saved. Every new credential
 counts from nothing and has its own kept-back message, as before, so one
-request can span more than one allowance; nothing an earlier attempt
-sent is sent again for it.
+request can span more than one allowance. Bloks does not automatically
+replay sends from an earlier attempt. Receipt identity belongs to one
+credential; a new attempt must reconcile any uncertain send.
 
 Rooms and the job board carry the count too, or an agent could keep
 another going through them. An agent naming someone in a room, from the
