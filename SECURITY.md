@@ -184,7 +184,8 @@ keys or approvals.
 **A turn's command line is narrower than you.** An agent's turn gets a
 credential of its own that lasts the turn, works only on this computer,
 and reaches only the routes listed in `server/agent-cli.ts`; each change
-it makes counts against twelve a turn, and agents writing to agents are
+it makes counts against twelve a turn (twenty-four if you chose that in
+Settings, Behaviour), and agents writing to agents are
 held at the limit you set in Settings, Behaviour. Opening a new
 conversation is on that list only as saying its first message, to the
 agent itself or one it may already message, and is refused wherever that
@@ -496,7 +497,7 @@ in, which makes it worth guarding.
   take over at any time, from the panel or simply by clicking or typing
   in the page. The agent's next step then waits, up to a minute and a
   half, and is told the browser is yours if it still is. Its steps are not
-  counted against its turn's twelve changes, since none changes the
+  counted against its turn's changes, since none changes the
   workspace; the sites and fields above are what bound them.
 - **What leaves the Mac.** Your other devices hear only each tab's
   address and title, who drives it, the words of a dialog it has open

@@ -185,7 +185,7 @@ describe("what an agent may propose", () => {
       "workspace:online": ["remote access", "Bloks Cloud", "reachable online", "relay"],
       plan: ["plan", "billing", "licence", "subscription", "Bloks AI"],
       usage: ["spending limit", "monthly budget", "allowance"],
-      behaviour: ["agents.turnLimit", "agent to agent limit", "chain limit", "agents.taskBudget"],
+      behaviour: ["agents.turnLimit", "agent to agent limit", "chain limit", "agents.taskBudget", "agents.turnChanges", "Changes in one turn", "turn changes"],
       backups: ["backups", "restore", "backup passphrase", "move workspace", "export workspace", "training export"],
       "workspace:general": ["delete workspace"],
       "plugins:skills": ["remove skill"],

@@ -36,8 +36,17 @@ process.stdin.on("data", (chunk) => {
     appendFileSync(home + "/turns.jsonl", JSON.stringify({ pid: process.pid, text: String(frame.message?.content ?? ""), token: process.env.BLOKS_TOKEN }) + "\\n", { mode: 0o600 });
   }
 });
+let ended = false;
 setInterval(() => {
-  if (!started || !(existsSync(home + "/finish-" + process.pid) || existsSync(home + "/finish-all"))) return;
+  if (!started || ended) return;
+  if (existsSync(home + "/fail-" + process.pid)) {
+    ended = true;
+    out({ type: "result", subtype: "error_during_execution", is_error: true, num_turns: 1, session_id: "chain-session", result: "Synthetic engine failure" });
+    setTimeout(() => process.exit(1), 10);
+    return;
+  }
+  if (!(existsSync(home + "/finish-" + process.pid) || existsSync(home + "/finish-all"))) return;
+  ended = true;
   out({ type: "assistant", message: { content: [{ type: "text", text: "Complete" }] } });
   out({ type: "result", subtype: "success", is_error: false, num_turns: 1, session_id: "chain-session", result: "Complete" });
   setTimeout(() => process.exit(0), 10);
@@ -81,6 +90,9 @@ setInterval(() => {
       return bots.find((b: any) => b.id === bot.id)?.busy ? null : true;
     }), "the controlled turn did not finish");
   };
+  // The turn fails as an engine error would; what Bloks does next is the
+  // test's to read (an automatic retry, the backup, or nothing).
+  const fail = (turn: ChainTurn) => writeFileSync(join(home, `fail-${turn.pid}`), "");
   const depth = async (a: ChainBot, b: ChainBot, n: number) => {
     let bot = a, other = b, turn = await begin(a);
     for (let i = 1; i <= n; i++) {
@@ -94,7 +106,7 @@ setInterval(() => {
     return { bot, other, turn };
   };
   return {
-    home, get h() { return h; }, close, turns, turnAfter, hire, begin, agent, finish, depth,
+    home, get h() { return h; }, close, turns, turnAfter, hire, begin, agent, finish, fail, depth,
     async restart(beforeStart?: () => void) { await h.stop(); beforeStart?.(); h = await startHarness({ HOME: home, ...extraEnv }); },
     async limit(value: number) {
       const res = await h.fetch("/api/config", { method: "PUT", body: JSON.stringify({ agents: { turnLimit: value } }) });

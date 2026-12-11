@@ -240,7 +240,7 @@ export const PROPOSABLE: readonly Proposable[] = [
 export const REFUSED: ReadonlyArray<{ subject: string; words: RegExp; page: string }> = [
   { subject: "the Bloks browser's sites", words: /browser|site|domain|download/, page: "browser" },
   { subject: "Home Assistant", words: /home|hass|assistant|entit/, page: "home" },
-  { subject: "the limit on agents writing to agents and the budget across tasks", words: /chain|turn.?limit|agent.?to.?agent|task.?budget/, page: "behaviour" },
+  { subject: "the limit on agents writing to agents, the budget across tasks and the changes in one turn", words: /chain|turn.?limit|agent.?to.?agent|task.?budget|turn.?changes|changes.{0,12}turn/, page: "behaviour" },
   { subject: "approvals and rules", words: /approv|\brules?\b|permission|full.?access|\bdeny\b|\ballow(ed|list)?\b/, page: "rules" },
   { subject: "spending limits and budgets", words: /spend|budget|limit|allowance|cap\b/, page: "usage" },
   { subject: "the plan and billing", words: /plan\b|billing|licen[cs]e|subscription|invoice|payment|card|bloks.?ai|credit/, page: "plan" },

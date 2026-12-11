@@ -33,6 +33,11 @@ export interface AgentToken {
   expiresAt: number;
   /** Changes made so far on this credential. */
   spent: number;
+  /** The general changes it may make before only the kept-back message
+   * is left: TURN_BUDGET, or the number the person chose for their own
+   * agents' turns (turnChangesOf), fixed when it was minted. A change to
+   * the setting later reaches the next credential, never this one. */
+  budget: number;
   /** Which of its lane's turns it was minted for (laneTurns), so a write
    * made with it belongs to that turn and no later one. */
   seq?: number;
@@ -70,9 +75,9 @@ export const REPORT_UNCERTAIN: ReportResponse = {
  * and the turn had nothing left to spend (GitHub 369). So it says which:
  * delivered, maybe delivered, or still on its way, and that nothing from
  * this request went anywhere. */
-export function keptBackRefusal(report: ReservedReport): string {
+export function keptBackRefusal(report: ReservedReport, budget: number = TURN_BUDGET): string {
   if (report.accepted) {
-    return "this turn has made its twelve changes and its one kept-back message was already delivered, so this message was not sent. Put what it says in your reply; a message to another agent can go in a later turn.";
+    return `this turn has made its ${changesInWords(budget)} changes and its one kept-back message was already delivered, so this message was not sent. Put what it says in your reply; a message to another agent can go in a later turn.`;
   }
   if (report.dispatched) {
     return "this turn's one kept-back message may already have been delivered, so this message was not sent. Retry that first message with the same words and destination to check its receipt; do not send a replacement.";
@@ -107,13 +112,39 @@ export type TurnAlive = (taskId: string) => boolean;
  * unable to say so. The thirteenth cannot feed a loop the twelve could
  * not: it is one message, and the message still counts along the chain.
  *
- * It starts again with every turn, so it bounds one turn and not the
- * back and forth. That is counted across turns as well: a turn another
- * agent's message started is one further along a chain than the
+ * It starts again with every credential, so it bounds one turn and not
+ * the back and forth. That is counted across turns as well: a turn
+ * another agent's message started is one further along a chain than the
  * sender's, and past MAX_AGENT_CHAIN (server/index.ts) the next message
  * waits for the person.
+ *
+ * The person may choose MORE_TURN_BUDGET instead, for their own agents'
+ * turns (agents.turnChanges): a lead handing work to a dozen agents and
+ * then reporting has spent its twelve before it is done. Nothing else
+ * changes with it. A Telegram reply credential and a member's messenger
+ * keep twelve, and the chain still bounds the back and forth.
  */
 export const TURN_BUDGET = 12;
+/** The one other number the person may choose: twice as many. A choice
+ * of two, not a dial, so nothing an agent says can talk it upwards. */
+export const MORE_TURN_BUDGET = 24;
+
+/** Whether a value is one of the two numbers the person may choose. */
+export function validTurnChanges(value: unknown): value is number {
+  return value === TURN_BUDGET || value === MORE_TURN_BUDGET;
+}
+
+/** The changes a turn of the owner's own agents may make, as the person
+ * chose (agents.turnChanges): MORE_TURN_BUDGET only when that is what is
+ * saved, and TURN_BUDGET for anything else, missing or malformed. */
+export function turnChangesOf(saved: unknown): number {
+  return saved === MORE_TURN_BUDGET ? MORE_TURN_BUDGET : TURN_BUDGET;
+}
+
+/** The number as an agent is told it. */
+export function changesInWords(budget: number): string {
+  return budget === MORE_TURN_BUDGET ? "twenty-four" : budget === TURN_BUDGET ? "twelve" : String(budget);
+}
 
 /**
  * What an agent may ask for.
@@ -576,14 +607,17 @@ export function runsAProcess(driverKind: string): boolean {
 export class AgentTokens {
   private byToken = new Map<string, AgentToken>();
 
-  /** One turn, one credential. */
-  mint(botId: string, taskId: string, now: number, seq?: number): AgentToken {
+  /** One turn, one credential. `budget` is the number of changes the
+   * person chose for this turn's work (turnChangesOf), read when the turn
+   * began; anything but one of the two numbers is TURN_BUDGET. */
+  mint(botId: string, taskId: string, now: number, seq?: number, budget: number = TURN_BUDGET): AgentToken {
     const minted: AgentToken = {
       token: `blk_${randomBytes(24).toString("base64url")}`,
       botId,
       taskId,
       expiresAt: now + TOKEN_TTL_MS,
       spent: 0,
+      budget: validTurnChanges(budget) ? budget : TURN_BUDGET,
       ...(seq !== undefined ? { seq } : {}),
     };
     this.byToken.set(minted.token, minted);
@@ -591,7 +625,7 @@ export class AgentTokens {
   }
 
   mintReply(botId: string, taskId: string, now: number, sender: import("./telegram-people.ts").TelegramReplySender, turn: number): AgentToken {
-    const minted: AgentToken = { token: `blr_${randomBytes(24).toString("base64url")}`, botId, taskId, expiresAt: now + TOKEN_TTL_MS, spent: 0, seq: turn, reply: { sender, turn } };
+    const minted: AgentToken = { token: `blr_${randomBytes(24).toString("base64url")}`, botId, taskId, expiresAt: now + TOKEN_TTL_MS, spent: 0, budget: TURN_BUDGET, seq: turn, reply: { sender, turn } };
     this.byToken.set(minted.token, minted);
     return minted;
   }
@@ -600,7 +634,7 @@ export class AgentTokens {
    * behalf. For a turn the owner did not start but an admin did, which
    * must not carry the owner's whole workspace in its environment. */
   mintMessenger(botId: string, taskId: string, now: number, seq?: number): AgentToken {
-    const minted: AgentToken = { token: `blm_${randomBytes(24).toString("base64url")}`, botId, taskId, expiresAt: now + TOKEN_TTL_MS, spent: 0, messenger: true, ...(seq !== undefined ? { seq } : {}) };
+    const minted: AgentToken = { token: `blm_${randomBytes(24).toString("base64url")}`, botId, taskId, expiresAt: now + TOKEN_TTL_MS, spent: 0, budget: TURN_BUDGET, messenger: true, ...(seq !== undefined ? { seq } : {}) };
     this.byToken.set(minted.token, minted);
     return minted;
   }
@@ -642,24 +676,24 @@ export class AgentTokens {
 
   /**
    * Count one change against a credential's budget. Returns false once
-   * the twelve general changes are spent, which the guard turns into a
-   * refusal that says so, or into the kept-back direct message when that
-   * is what was asked for.
+   * its general changes are spent (twelve, or what the person chose),
+   * which the guard turns into a refusal that says so, or into the
+   * kept-back direct message when that is what was asked for.
    */
   spend(token: AgentToken): boolean {
-    if (this.byToken.get(token.token) !== token || token.spent >= TURN_BUDGET) return false;
+    if (this.byToken.get(token.token) !== token || token.spent >= token.budget) return false;
     token.spent++;
     return true;
   }
 
-  /** The thirteenth change, the kept-back direct message: only once the
-   * twelve are spent, and only once. Called synchronously after delivery
-   * guards, before any recipient write. */
+  /** The change past the budget, the kept-back direct message: only once
+   * the general changes are spent, and only once. Called synchronously
+   * after delivery guards, before any recipient write. */
   claimReport(token: AgentToken, identity: string, now: number, alive?: TurnAlive): ReservedReport {
     if (this.identify(token.token, now, alive) !== token) {
       throw Object.assign(new Error("this request's credential expired or was revoked"), { status: 401 });
     }
-    if (token.spent !== TURN_BUDGET || token.report) {
+    if (token.spent !== token.budget || token.report) {
       throw Object.assign(new Error("this turn's direct reporting slot is already occupied"), { status: 429 });
     }
     return token.report = { identity, dispatched: false, accepted: false, response: REPORT_PENDING };
