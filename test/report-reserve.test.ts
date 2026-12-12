@@ -7,6 +7,57 @@ import { reporting, until } from './helpers/report-reserve.ts';
 import { initialState, reducer } from '../src/state/reducer.ts';
 import { foldTurns } from '../src/lib/turnFold.ts';
 
+for (const budget of [12, 24]) {
+ const words=budget===12?'twelve':'twenty-four';
+ const refusedBoth=async(f:Awaited<ReturnType<typeof reporting>>,state:RegExp)=>{
+  const general=await f.request('PUT',`/api/bots/${f.sender.id}/memory`,{text:'refused'},f.token);
+  const direct=await f.say({text:'OTHER'});
+  for(const result of [general,direct]){
+   assert.equal(result.status,429);
+   assert.match(result.body.error,new RegExp(`this turn has made its ${words} changes`));
+   assert.match(result.body.error,state);
+   assert.doesNotMatch(result.body.error,/already delivered|sent its one kept-back/);
+  }
+  assert.match(direct.body.error,/This different message was not sent/);
+ };
+
+ test(`pending report refusals at ${budget} preserve its claim and receipt`,async t=>{
+  const f=await reporting(t,{budget});await f.use();await f.control('hold');
+  const pending=await f.say();assert.equal(pending.body.pending,true);
+  await refusedBoth(f,/still being submitted/);
+  assert.deepEqual(await f.say(),pending);
+  assert.equal((await f.control('token',{token:f.token})).spent,budget);
+  assert.equal((await f.messages()).filter(m=>m.text==='FINAL'||m.text==='OTHER').length,0);
+  await f.control('release');const receipt=await f.accepted();
+  assert.equal(receipt.body.ok,true);
+  assert.equal((await f.messages()).filter(m=>m.text==='FINAL').length,1);
+ });
+
+ test(`uncertain report refusals at ${budget} do not replay or add credit`,async t=>{
+  const f=await reporting(t,{budget});await f.use();await f.control('fault',{mode:'after-persist'});
+  const uncertain=await f.say();assert.equal(uncertain.body.uncertain,true);
+  await refusedBoth(f,/may have been accepted/);
+  assert.deepEqual(await f.say(),uncertain);
+  assert.equal((await f.control('token',{token:f.token})).spent,budget);
+  assert.equal((await f.messages()).filter(m=>m.text==='FINAL').length,1);
+  assert.equal((await f.messages()).filter(m=>m.text==='OTHER').length,0);
+ });
+
+ test(`queued report refusals at ${budget} do not imply delivery after take-back`,async t=>{
+  const f=await reporting(t,{budget});
+  await f.request('POST',`/api/bots/${f.target.id}/messages`,{text:'BUSY'});
+  await f.use();const receipt=await f.accepted();assert.equal(receipt.body.queued,true);
+  await refusedBoth(f,/accepted into a queue.*does not confirm current delivery/);
+  const next=await f.control('mint',{bot:f.sender.id,task:f.sender.threadId});
+  const taken=await f.request('POST',`/api/bots/${f.target.id}/take-back`,{},next.token);
+  assert.equal(taken.status,200);assert.ok(taken.body.takenBack.some((m:any)=>m.text==='FINAL'));
+  await refusedBoth(f,/accepted into a queue.*does not confirm current delivery/);
+  assert.deepEqual(await f.say(),receipt);
+  assert.equal((await f.control('token',{token:f.token})).spent,budget+1);
+  assert.equal((await f.messages()).filter(m=>m.text==='FINAL'||m.text==='OTHER').length,0);
+ });
+}
+
 test('twelve general mutations leave one ordinary CLI report and bound every subsequent write',async t=>{
  const f=await reporting(t);await f.use();
  const refused=await f.request('PUT',`/api/bots/${f.sender.id}/memory`,{text:'too far'},f.token);assert.equal(refused.status,429);assert.match(refused.body.error,/One direct message/);
@@ -16,8 +67,8 @@ test('twelve general mutations leave one ordinary CLI report and bound every sub
  assert.equal((await f.messages(f.sender)).filter(m=>m.agent?.dir==='out'&&m.text==='FINAL').length,1);
  assert.equal((await f.control('token',{token:f.token})).spent,13);
  const later=await f.say({text:'different'});assert.equal(later.status,429);
- // delivered already, so it says so: not a send still in flight (GitHub 369)
- assert.match(later.body.error,/kept-back message was already delivered, so this message was not sent/);assert.doesNotMatch(later.body.error,/occupied/);
+ // Acceptance is known; current delivery is not inferred from a queue receipt.
+ assert.match(later.body.error,/kept-back message was accepted/);assert.match(later.body.error,/This different message was not sent/);assert.doesNotMatch(later.body.error,/occupied/);
  assert.equal((await f.say({text:'self'},f.sender.id)).status,429);
 });
 
@@ -91,7 +142,7 @@ for(const phase of ['before-persist','before-persist-status','after-persist','af
   assert.equal(result.status,phase==='before-persist'?500:409);assert.equal((await f.control('token',{token:f.token})).report,undefined);
   await f.control('fault',{mode:''});assert.equal((await f.accepted()).body.ok,true);
  }else if(phase==='after-persist'){
-  assert.equal(result.body.uncertain,true);assert.deepEqual(await f.say(),result);const other=await f.say({text:'OTHER'});assert.equal(other.status,429);assert.match(other.body.error,/may already have been delivered/);
+  assert.equal(result.body.uncertain,true);assert.deepEqual(await f.say(),result);const other=await f.say({text:'OTHER'});assert.equal(other.status,429);assert.match(other.body.error,/may have been accepted/);
   assert.equal((await f.messages()).filter(m=>m.text==='FINAL').length,1);
   assert.equal((await f.messages(f.sender)).find(m=>m.agent?.dir==='out')?.agent.status,'uncertain');
  }else {assert.equal(result.body.ok,true);assert.deepEqual(await f.say(),result);if(phase==='after-queue')assert.equal(result.body.queued,true)}

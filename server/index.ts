@@ -324,7 +324,7 @@ import {
   type SkillFile,
 } from "./catalog.ts";
 import { CatalogInstalls, CatalogSource, checkSourceUrl, StagedReviews, type Staged, type TeamInstall } from "./catalog-source.ts";
-import { REPORT_UNCERTAIN, type ReservedReport, type ReportResponse, AgentTokens, allows, capabilities, keptBackRefusal, CLI_FROM_ENV, cliBriefing, cliMovedNote, messageHint, runsAProcess, secretHint, type AgentToken } from "./agent-cli.ts";
+import { REPORT_UNCERTAIN, type ReservedReport, type ReportResponse, AgentTokens, allows, capabilities, keptBackRefusal, keptBackStatus, CLI_FROM_ENV, cliBriefing, cliMovedNote, messageHint, runsAProcess, secretHint, changesInWords, turnChangesOf, validTurnChanges, type AgentToken } from "./agent-cli.ts";
 import {
   CACHE_LIFETIME_MS,
   COMPACT_AT,
@@ -2212,6 +2212,9 @@ interface Asked {
   replyTo?: ReplyRef;
   mentionContext?: string;
   answering?: { peerId: string; peerName: string; laneId?: string };
+  /** The changes its credential could make (agents.turnChanges), as the
+   * turn that was asked it began, which a retry or the backup keeps. */
+  changes?: number;
 }
 interface Recovery {
   asked: Asked;
@@ -4417,6 +4420,7 @@ function askAgain(bot: BotRecord, laneId: string, recovery: Recovery, delay: num
       ...(asked.mentionContext ? { mentioned: { notes: [], context: asked.mentionContext } } : {}),
       ...(asked.answering ? { answering: asked.answering } : {}),
       ...(requester ? { requester } : {}),
+      ...(asked.changes !== undefined ? { turnChanges: asked.changes } : {}),
     }).catch((e) => {
       if (recoveries.get(laneId) === recovery) recoveries.delete(laneId);
       const why = redactSecrets(e instanceof Error ? e.message : String(e));
@@ -6451,6 +6455,8 @@ async function onRuntimeEvent(event: RuntimeEvent) {
         // lend its trust to someone else's words asked again
         const requester = laneRequester.get(event.threadId) ?? askedLast.get(event.threadId);
         const serviceMessages = turnAsked.get(event.threadId)?.serviceMessages;
+        // the number this work began with, read now for the same reason
+        const changes = turnAsked.get(event.threadId)?.changes;
         void (async () => {
           const folded = await foldContext(bot.id, event.threadId, true).catch(() => false);
           if (folded && said?.text) {
@@ -6458,7 +6464,7 @@ async function onRuntimeEvent(event: RuntimeEvent) {
             // when the retry cannot start. Another agent's words and a
             // service's wake are asked again framed as they were first.
             const words = said.agent?.dir === "in" || said.via === "service" ? storedPrompt(said) : said.text;
-            await startTurn(bot.id, words, { taskId: event.threadId, presetMessage: true, retry: true, byYou: turnsForYou.has(event.threadId), ...(serviceMessages ? { serviceMessages } : {}), routine: said.via === "routine" ? said.routine : undefined, ...(requester ? { requester } : {}) }).catch(
+            await startTurn(bot.id, words, { taskId: event.threadId, presetMessage: true, retry: true, byYou: turnsForYou.has(event.threadId), ...(serviceMessages ? { serviceMessages } : {}), routine: said.via === "routine" ? said.routine : undefined, ...(requester ? { requester } : {}), ...(changes !== undefined ? { turnChanges: changes } : {}) }).catch(
               (e) => endTelegramWaits(event.threadId, `Could not answer: ${redactSecrets(e instanceof Error ? e.message : String(e))}`),
             );
           } else {
@@ -8237,6 +8243,11 @@ async function startClaimedTurn(
      * (recoverTurn), which keeps the message's place in what has been
      * tried for it. */
     recovery?: Recovery["stage"];
+    /** The changes the failed turn's credential could make (Asked.changes),
+     * for a retry or backup Bloks starts in this running server. Read
+     * only with `retry` or `fallback`; any other turn reads the choice
+     * as saved now. */
+    turnChanges?: number;
     /** Server-created accepting instance for a queued native command. */
     commandInstance?: string;
     /** How many turns in a row agents have started, this one included,
@@ -8354,6 +8365,16 @@ async function startClaimedTurn(
   // (or startTurn lets go of it, if this start gives up first).
   claim.lane = task.id;
   claimedLanes.set(task.id, claim);
+  // The changes this turn's own credential may make (agents.turnChanges),
+  // read now as it begins: the credential is minted further on, once the
+  // engine's place is ready, and a choice saved meanwhile is the next
+  // turn's. A retry or backup Bloks starts in this running server keeps
+  // the number the failed turn began with; a pickup after a restart, and
+  // anything new, reads the choice as saved. Each credential still starts
+  // its count at nothing (AgentTokens.mint).
+  const turnChanges = !opts.carriedOn && (opts.retry || opts.fallback) && validTurnChanges(opts.turnChanges)
+    ? opts.turnChanges
+    : turnChangesNow();
   // Do not attach personal additions to a room, command, automation or
   // another agent's turn. A retry or backup is a different attempt too.
   const native = acceptingNative(bot, task.id);
@@ -8763,6 +8784,7 @@ async function startClaimedTurn(
       ...(opts.routine ? { routine: opts.routine } : {}),
       ...(opts.replyTo ? { replyTo: opts.replyTo } : {}),
       ...(opts.mentioned?.context ? { mentionContext: opts.mentioned.context } : {}),
+      changes: turnChanges,
     });
   } else if (blok || command) turnAsked.delete(task.id);
   // A named skill injects instructions. Take names from the person's
@@ -9796,7 +9818,7 @@ async function startClaimedTurn(
       const credential = personSource
         ? agentTokens.mintReply(bot.id, task.id, Date.now(), personSource, laneTurns.get(task.id) ?? 0)
         : !sharing && owners && runsAProcess(instance.driverKind)
-          ? agentTokens.mint(bot.id, task.id, Date.now(), laneTurns.get(task.id) ?? 0)
+          ? agentTokens.mint(bot.id, task.id, Date.now(), laneTurns.get(task.id) ?? 0, turnChanges)
           : messageRoute === "cli"
             ? agentTokens.mintMessenger(bot.id, task.id, Date.now(), laneTurns.get(task.id) ?? 0)
             : null;
@@ -13656,8 +13678,9 @@ function unaskedTurn(laneId: string): boolean {
 /** How many turns in a row agents may start in one another, or in
  * themselves, with `bloks say` before the person has a say. Each one is
  * a paid turn, and a turn's own budget (TURN_BUDGET in
- * server/agent-cli.ts) starts again in every one of them, so nothing
- * else stops two agents keeping each other going all afternoon. The
+ * server/agent-cli.ts, or the twenty-four the person may choose) starts
+ * again in every one of them, so nothing else stops two agents keeping
+ * each other going all afternoon. The
  * workspace limit defaults to twelve, and the person may set it from 1
  * to 50 (server/agent-chain.ts). Rooms have their own bound as well
  * (MAX_AGENT_HOPS in server/room-hops.ts). */
@@ -13668,6 +13691,10 @@ function chainPastLimit(depth: number): boolean { return pastAgentLimit(depth, a
  * (server/agent-chain.ts, GitHub 326). Only the person sets it: an agent
  * is refused the config route, and naming a task gives it nothing more. */
 function agentBudget(): number | null { return agentTaskBudget(cfg.agents?.taskBudget); }
+/** The changes a turn of the owner's own agents may make, twelve unless
+ * the person chose twenty-four (server/agent-cli.ts, turnChangesOf). Only
+ * the person sets it, the same way as the two above. */
+function turnChangesNow(): number { return turnChangesOf(cfg.agents?.turnChanges); }
 /** The place a message, job, routine or watcher from the turn in
  * `laneId` takes: one past that turn's own. */
 function nextAgentChain(laneId: string): number {
@@ -24292,7 +24319,7 @@ function configStatus() {
     // on unless turned off: each agent's memory tidied once a night
     memory: { tidy: cfg.memory?.tidy !== false },
     // the budget across separate tasks is null until the person allows one
-    agents: { turnLimit: agentLimit(), taskBudget: agentBudget() },
+    agents: { turnLimit: agentLimit(), taskBudget: agentBudget(), turnChanges: turnChangesNow() },
     // on unless turned off, and who leads incidents (server/incidents.ts)
     incidents: deskStatus(),
     // what happens to words sent mid-turn, for agents that have not chosen
@@ -27051,8 +27078,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       if (direct && direct[1] !== asAgent.botId) reservedDirect = true;
       else return json(res, 429, {
         error: asAgent.report
-          ? "this turn has made its twelve changes and sent its one kept-back message. Finish up and say what you did in your reply."
-          : "this turn has made its twelve changes. One direct message to another agent remains, kept back so you can say what you did.",
+          ? `this turn has made its ${changesInWords(asAgent.budget)} changes. ${keptBackStatus(asAgent.report)} Retry the original with the same words and destination to check its receipt; do not send a replacement. Finish up and say what you did in your reply.`
+          : `this turn has made its ${changesInWords(asAgent.budget)} changes. One direct message to another agent remains, kept back so you can say what you did.`,
       });
     }
   }
@@ -28377,7 +28404,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         // The omitted selector is stable, even if General or lane state changes.
         const identity = JSON.stringify([m[1], text, requestedTask ?? null, replyTo ?? null, now, ...(named.name ? [named.name] : [])]);
         if (asAgent.report) {
-          if (asAgent.report.identity !== identity) return json(res, 429, { error: keptBackRefusal(asAgent.report) });
+          if (asAgent.report.identity !== identity) return json(res, 429, { error: keptBackRefusal(asAgent.report, asAgent.budget) });
           const receipt = asAgent.report.response;
           return json(res, receipt.status, receipt.body);
         }
@@ -37493,13 +37520,18 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       // each checked before anything is written.
       if (body.agents !== undefined && (
         !isRecord(body.agents) ||
-        (body.agents.turnLimit === undefined && body.agents.taskBudget === undefined) ||
+        (body.agents.turnLimit === undefined && body.agents.taskBudget === undefined && body.agents.turnChanges === undefined) ||
         (body.agents.turnLimit !== undefined && !validTurnLimit(body.agents.turnLimit))
       )) {
         return json(res, 400, { error: `agents.turnLimit must be a whole number from ${MIN_AGENT_CHAIN_LIMIT} to ${MAX_AGENT_CHAIN_LIMIT}` });
       }
       if (isRecord(body.agents) && body.agents.taskBudget !== undefined && !validTaskBudget(body.agents.taskBudget)) {
         return json(res, 400, { error: `agents.taskBudget must be a whole number from ${MIN_TASK_BUDGET} to ${MAX_TASK_BUDGET}, or null for none` });
+      }
+      // The changes a turn of the owner's own agents may make: one of two
+      // numbers, never anything in between or past them.
+      if (isRecord(body.agents) && body.agents.turnChanges !== undefined && !validTurnChanges(body.agents.turnChanges)) {
+        return json(res, 400, { error: "agents.turnChanges must be 12 or 24" });
       }
       // The incident desk: a switch, and who leads, which has to be
       // someone who is here or one of the two words.
@@ -37627,10 +37659,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         }
       }
       if (isRecord(body.agents)) {
-        const { turnLimit, taskBudget } = body.agents;
+        const { turnLimit, taskBudget, turnChanges } = body.agents;
         Object.assign(cfg, saveConfig({ agents: {
           ...(turnLimit !== undefined ? { turnLimit: turnLimit as number } : {}),
           ...(taskBudget !== undefined ? { taskBudget: taskBudget as number | null } : {}),
+          ...(turnChanges !== undefined ? { turnChanges: turnChanges as number } : {}),
         } }));
         wroteSomething = true;
       }

@@ -185,7 +185,7 @@ export const SETTINGS_PAGE_INDEX = [] = [
     label: "settingsPages.behaviour.label",
     description: "settingsPages.behaviour.description",
     keywords:
-      "behavior working with agents skills suggest suggestions learn learning improve revise recall remember memory other conversations tidy nightly archive turn limit consecutive chain replies stuck silent tool call background subagents tasks finish stop incident incidents desk failure lead retry interrupt queue messages while working steer correction files changes rooms room auto route router who answers pick small model compaction compact summarise summarize idle cache long tokens",
+      "behavior working with agents skills suggest suggestions learn learning improve revise recall remember memory other conversations tidy nightly archive turn limit consecutive chain replies changes in one turn twelve 12 twenty-four 24 handoffs stuck silent tool call background subagents tasks finish stop incident incidents desk failure lead retry interrupt queue messages while working steer correction files changes rooms room auto route router who answers pick small model compaction compact summarise summarize idle cache long tokens",
     keywordsKey: "settingsPages.behaviour.keywords",
     rows: [
       "settingsPages.behaviour.row.suggestSkills",
@@ -193,6 +193,7 @@ export const SETTINGS_PAGE_INDEX = [] = [
       "settingsPages.behaviour.row.tidyMemoryEveryNight",
       "settingsPages.behaviour.row.messagesWhileAnAgentWorks",
       "settingsPages.behaviour.row.agentToAgentLimit",
+      "settingsPages.behaviour.row.changesInOneTurn",
       "settingsPages.behaviour.row.stopStuckToolCalls",
       "settingsPages.behaviour.row.showOtherChangedFiles",
       "settingsPages.behaviour.row.backgroundWorkAnAgentStarts",

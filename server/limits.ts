@@ -30,9 +30,9 @@ export const MAX_TELEGRAM_GROUP_REQUESTS_PER_HOUR = 30;
 
 /** Files and texts one agent sends to its own Telegram chat in an hour
  * with `bloks telegram send`, whatever started its turns, counted
- * together. A turn's twelve changes already bound one turn; this bounds a
- * routine or a watcher that runs every few minutes, so the person's chat
- * does not fill with them. */
+ * together. A turn's changes (twelve, or the person's twenty-four)
+ * already bound one turn; this bounds a routine or a watcher that runs
+ * every few minutes, so the person's chat does not fill with them. */
 export const MAX_TELEGRAM_SENDS_PER_HOUR = 20;
 
 /** One text an agent sends there itself. It goes the way an answer does,
