@@ -93,8 +93,9 @@ const COMMANDS = {
       "It waits a minute for their answer; proposal <id> waits again. withdraw <id> takes back a card of yours they have not answered, and nothing changes. " +
       "apply-instruction carries out the owner's own instruction in this conversation to change agents' models (\"switch everyone on Opus 5 to Opus 5.5\", \"upgrade all to the latest version\"), with no card: " +
       "--message names their message (default: their newest here). The server reads their words itself and changes only the primary model of the agents they named, on the engines those agents are on; " +
-      "it answers what changed, read back as saved, what was skipped and why, or that you should ask them which model they mean. Each message is carried out once. " +
-      "An engine switch, someone else's agents or anything unclear stays a proposal. Another agent's settings are never changed directly",
+      "it answers what changed, read back as saved, what was skipped and why, or that a fleet request needs clarification. Each message is carried out once. " +
+      "For a clear, authorized change to your own model or effort on your current engine, PATCH /api/bots/<your own id> with only the requested fields, using the current instanceId and exact model for modelSelection, and read back both saved fields for your id from GET /api/bots?messages=0. " +
+      "After a parse or technical failure, use a supported action within existing authority and check uncertain effects before repeating it. Clarify real ambiguity; respect negation, denials, limits and owner-only actions. An engine switch stays a proposal; another agent's settings are not changed directly except by an authorized fleet instruction",
     run: (args) => {
       if (args[0] === "propose") {
         const flags = parseFlags(args.slice(1));
