@@ -74,6 +74,7 @@ import {
 import { strongest, type DockStatus } from "@/lib/dockActivity";
 import { t, type MessageKey } from "@/lib/i18n";
 import { keysFor, platformOf } from "@/lib/shortcuts";
+import { middleClickCloses } from "@/lib/middleClick";
 
 const STATUS: Record<DockStatus, { dot: string; words: MessageKey; pulse: boolean }> = {
   working: { dot: "bg-working", words: "dock.status.working", pulse: true },
@@ -329,6 +330,8 @@ export function SideDock({
           title={title ?? (p.detail ? `${label}, ${p.detail}` : label)}
           data-dock-tab={key}
           onClick={onSelect}
+          // the middle button closes it, as its × does
+          {...middleClickCloses(onClose)}
           // the tab in front a bordered pill, the rest plain words until
           // the pointer is on them
           className={cn(

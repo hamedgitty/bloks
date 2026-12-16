@@ -30,6 +30,7 @@ import { cn } from "@/lib/cn";
 import { contextTitle, measuredContext, type LaneContext } from "@/lib/contextCard";
 import { rovingTo } from "@/lib/conversationKeys";
 import { t } from "@/lib/i18n";
+import { middleClickCloses } from "@/lib/middleClick";
 
 export type TaskState = "working" | "needs-you" | "idle";
 
@@ -271,6 +272,8 @@ export function TaskStrip({
             // the way.
             tabIndex={active || (activeIndex < 0 && index === 0) ? 0 : -1}
             onClick={() => onSelect(task.id)}
+            // the middle button does what its × does, where it has one
+            {...middleClickCloses(task.team || task.state === "working" ? undefined : () => (isGeneral ? onClear : onClose)(task.id))}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") return (e.preventDefault(), onSelect(task.id));
               const tabs = [...(e.currentTarget.parentElement?.querySelectorAll<HTMLElement>("[role=tab]") ?? [])];
