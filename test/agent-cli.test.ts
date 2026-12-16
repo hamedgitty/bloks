@@ -378,12 +378,12 @@ describe("the credential itself", () => {
 
   test("a message refused after the kept-back one says which state that one is in, and that nothing went (GitHub 369)", () => {
     const base = { identity: "x", response: { status: 202, body: {} } };
-    const delivered = keptBackRefusal({ ...base, dispatched: true, accepted: true });
-    assert.match(delivered, /already delivered, so this message was not sent/);
-    assert.match(delivered, /later turn/);
-    assert.match(keptBackRefusal({ ...base, dispatched: true, accepted: false }), /may already have been delivered, so this message was not sent/);
-    assert.match(keptBackRefusal({ ...base, dispatched: false, accepted: false }), /still being sent, so this message was not sent/);
-    for (const said of [delivered, keptBackRefusal({ ...base, dispatched: false, accepted: false })]) assert.doesNotMatch(said, /occupied|[\u2013\u2014]/);
+    const accepted = keptBackRefusal({ ...base, dispatched: true, accepted: true });
+    assert.match(accepted, /message was accepted\. This different message was not sent/);
+    assert.match(accepted, /same words and destination/);
+    assert.match(keptBackRefusal({ ...base, dispatched: true, accepted: false }), /may have been accepted\. This different message was not sent/);
+    assert.match(keptBackRefusal({ ...base, dispatched: false, accepted: false }), /still being submitted\. This different message was not sent/);
+    for (const said of [accepted, keptBackRefusal({ ...base, dispatched: false, accepted: false })]) assert.doesNotMatch(said, /occupied|[\u2013\u2014]/);
   });
 
   test("expired credentials do not pile up", () => {

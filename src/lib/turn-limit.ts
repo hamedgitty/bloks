@@ -16,3 +16,8 @@ export const CHAIN_LIMIT_TITLE = "Agents stopped at the limit";
  * a row the person may allow across separate tasks. */
 export const MIN_TASK_BUDGET = 2;
 export const MAX_TASK_BUDGET = 100;
+/** The same two numbers as TURN_BUDGET and MORE_TURN_BUDGET in
+ * server/agent-cli.ts: the changes one turn of the owner's own agents
+ * may make, as the person chooses. */
+export const TURN_CHANGES = 12;
+export const MORE_TURN_CHANGES = 24;

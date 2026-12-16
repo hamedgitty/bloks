@@ -2,6 +2,7 @@
 import { resolveMode } from "./delivery.ts";
 import { resolveBackgroundWork } from "./background-work.ts";
 import { agentTaskBudget, agentTurnLimit } from "./agent-chain.ts";
+import { turnChangesOf } from "./agent-cli.ts";
 
 export type InspectionScalar = string | number | boolean | null;
 export type InspectionValue =
@@ -93,6 +94,8 @@ export function inspectWorkspaceSettings(input: WorkspaceInspectionInput): Inspe
   add("agents", "turnLimit", general, agentTurnLimit(value("agents", "turnLimit")));
   // none unless the person allowed one (GitHub 326)
   add("agents", "taskBudget", general, agentTaskBudget(value("agents", "taskBudget")));
+  // 12 unless the person chose 24 for their own agents' turns
+  add("agents", "turnChanges", general, turnChangesOf(value("agents", "turnChanges")));
   // the incident desk (server/incidents.ts): on unless turned off, and
   // who leads, which is "auto" unless the person chose
   add("incidents", "enabled", general, value("incidents", "enabled") !== false);

@@ -270,8 +270,11 @@ export interface AppConfig {
   /** Agent-started turns in a row, 1 to 50, default 12. There is no Off;
    * anything else stored here is read as 12 (agentTurnLimit). taskBudget
    * is the turns in a row the person allows across separate tasks, 2 to
-   * 100, or null or absent for none (agentTaskBudget, GitHub 326). */
-  agents?: { turnLimit?: number; taskBudget?: number | null };
+   * 100, or null or absent for none (agentTaskBudget, GitHub 326).
+   * turnChanges is the changes one turn of the owner's own agents may
+   * make, 12 or 24; anything else stored here is read as 12
+   * (turnChangesOf in server/agent-cli.ts). */
+  agents?: { turnLimit?: number; taskBudget?: number | null; turnChanges?: number };
   /** The incident desk (server/incidents.ts): on unless turned off, and
    * who leads incidents: "auto" (a room's lead, else the workspace's most
    * senior agent), "person" (always the person), or an agent's id. */

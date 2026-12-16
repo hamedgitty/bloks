@@ -47,7 +47,7 @@ export interface Harness {
 
 /** `extraEnv` lets one test point the harness somewhere of its own, e.g.
  * at a catalog it is serving, so nothing here depends on the internet. */
-export async function startHarness(extraEnv: Record<string, string> = {}): Promise<Harness> {
+export async function startHarness(extraEnv: Record<string, string> = {}, entry: string = ENTRY): Promise<Harness> {
   const home = mkdtempSync(join(tmpdir(), "bloks-test-"));
   // 0 would be ideal, but the harness picks its port from the
   // environment, so take a high one and retry if something owns it.
@@ -76,7 +76,7 @@ export async function startHarness(extraEnv: Record<string, string> = {}): Promi
     port = 20_000 + Math.floor(Math.random() * 20_000);
     url = `http://127.0.0.1:${port}`;
     const mine = (io = { out: "", err: "" });
-    child = spawn(process.execPath, [ENTRY], {
+    child = spawn(process.execPath, [entry], {
       env: {
         ...process.env,
         HOME: home,

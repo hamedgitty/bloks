@@ -19,7 +19,7 @@ export async function until<T>(read:()=>T|Promise<T>,why='fixture did not settle
 // in a newline, so the unfinished last one waits for the next read; a
 // malformed complete record still fails.
 const recorded=(file:string)=>existsSync(file)?readFileSync(file,'utf8').split('\n').slice(0,-1).filter(Boolean).map(x=>JSON.parse(x)):[];
-export async function reporting(t:TestContext){
+export async function reporting(t:TestContext,options:{budget?:number}={}){
  const home=mkdtempSync(join(tmpdir(),'rr-')),host=join(dirname(server),'.report-test-'+randomUUID()+'.ts');
  mkdirSync(join(home,'.bloks'));
  const fake=join(home,'explicit-fake.cjs');
@@ -52,6 +52,7 @@ rl.createInterface({input:process.stdin}).on('line',line=>{
  writeFileSync(join(home,'.bloks/config.json'),JSON.stringify({instances:{codex:{driver:'codex',config:{cli:fake}}},agentDefaults:{modelSelection:{instanceId:'codex',model:'gpt-6.1-sol'}},recall:{beforeTurn:false},secrets:{RR_PLANTED_SECRET:'SYNTHETIC_SECRET_DO_NOT_PRINT'}}));
  const controls=String.raw`
 let reportFault='',reportGate:undefined|(()=>void),reportWait:Promise<void>|undefined;
+let mintGate:undefined|(()=>void),mintWait:Promise<void>|undefined,mintReached=false;
 const originalAppend=store.appendMessage.bind(store);
 store.appendMessage=((thread:string,input:any)=>{
  const target=input.text==='FINAL'&&input.role==='user';
@@ -67,8 +68,12 @@ json=((res:any,status:number,body:any)=>{if((reportFault==='output'&&body?.ok&&b
 process.on('message',(m:any)=>{
  let value:any;
  try{
-  if(m.op==='mint')value=agentTokens.mint(m.bot,m.task,Date.now());
-  if(m.op==='token'){const token=agentTokens.identify(m.token,Date.now());value=token?{spent:token.spent,report:token.report}:null}
+  if(m.op==='mint')value=agentTokens.mint(m.bot,m.task,Date.now(),undefined,m.budget);
+  if(m.op==='token'){const token=agentTokens.identify(m.token,Date.now());value=token?{spent:token.spent,budget:token.budget,report:token.report}:null}
+  if(m.op==='credential'){value=null;for(const held of (agentTokens as any).byToken.values())if(held.taskId===m.task&&!held.reply&&!held.messenger)value={budget:held.budget,spent:held.spent}}
+  if(m.op==='holdMint'){mintReached=false;mintWait=new Promise(done=>mintGate=done)}
+  if(m.op==='mintReached')value=mintReached;
+  if(m.op==='releaseMint'){mintGate?.();mintWait=undefined}
   if(m.op==='steering')value=steerAttempts.has(m.task);
   if(m.op==='messages')value=store.messagesFor(m.task);
   if(m.op==='revoke')agentTokens.revokeTask(m.task);
@@ -90,6 +95,9 @@ process.on('message',(m:any)=>{
  assert.ok(source.includes(marker));
  source=source.replace(marker,marker+"\n    if (opts.admission && reportWait) await reportWait;\n    if (opts.admission && reportFault === 'before-persist') throw new Error('SYNTHETIC_SECRET_DO_NOT_PRINT');\n    if (opts.admission && reportFault === 'before-persist-status') throw Object.assign(new Error('SYNTHETIC_SECRET_DO_NOT_PRINT'), {status:409});");
  source=source.replace('  if (drain.on && !opts.carriedOn', "  if (opts.admission && reportFault === 'drain-transition') drain.start(30000);\n  if (drain.on && !opts.carriedOn");
+ const mint='      const credential = personSource\n';
+ assert.equal(source.split(mint).length,2);
+ source=source.replace(mint,"      if (mintWait) { mintReached = true; await mintWait; }\n"+mint);
  writeFileSync(host,source+'\n'+controls);
  // A random high port, taken again if another test's server already holds
  // it (as startHarness does); the restart below keeps the one that worked.
@@ -138,10 +146,10 @@ process.on('message',(m:any)=>{
  const sender=(await request('POST','/api/bots',{name:'Synthetic sender'})).body.bot;
  const target=(await request('POST','/api/bots',{name:'Synthetic recipient'})).body.bot;
  await control('patch',{bot:target.id,patch:{hiredBy:sender.id}});
- const minted=await control('mint',{bot:sender.id,task:sender.threadId});
+ const minted=await control('mint',{bot:sender.id,task:sender.threadId,budget:options.budget});
  const token=minted.token as string;
  const say=(body:Record<string,unknown>={text:'FINAL'},to=target.id)=>request('POST',`/api/bots/${to}/messages`,body,token);
- const use=async(n=12)=>{for(let i=0;i<n;i++)assert.equal((await request('PUT',`/api/bots/${sender.id}/memory`,{text:'Synthetic '+i},token)).status,200)};
+ const use=async(n=options.budget??12)=>{for(let i=0;i<n;i++)assert.equal((await request('PUT',`/api/bots/${sender.id}/memory`,{text:'Synthetic '+i},token)).status,200)};
  const messages=async(bot=target)=> (await request('GET',`/api/bots/${bot.id}/messages?thread=${bot.threadId}&limit=200`)).body.messages as any[];
  const calls=()=>recorded(join(home,'calls.jsonl'));
  const accepted=async(body:Record<string,unknown>={text:'FINAL'})=>until(async()=>{const x=await say(body);return x.body.ok?x:null},'same submission never reached an accepted receipt');

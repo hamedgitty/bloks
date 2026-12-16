@@ -9,7 +9,7 @@
 // failure, and what happens to a conversation that grows long.
 import { useEffect, useState } from "react";
 import { api, useStore } from "@/state/store";
-import { DEFAULT_TURN_LIMIT, MAX_TASK_BUDGET, MAX_TURN_LIMIT, MIN_TURN_LIMIT } from "@/lib/turn-limit";
+import { DEFAULT_TURN_LIMIT, MAX_TASK_BUDGET, MAX_TURN_LIMIT, MIN_TURN_LIMIT, MORE_TURN_CHANGES, TURN_CHANGES } from "@/lib/turn-limit";
 import { DELIVERY_MODES, modeWords, type DeliveryMode } from "@/lib/deliveryModes";
 import { BACKGROUND_WORK, type BackgroundWork as BackgroundChoice } from "@/lib/backgroundWork";
 import { cn } from "@/lib/cn";
@@ -343,6 +343,49 @@ function TaskBudget() {
         </SettingsSelect>
       }
     />
+  );
+}
+
+/**
+ * The changes one turn of the owner's own agents may make before only its
+ * kept-back message to another agent is left (server/agent-cli.ts): 12,
+ * or 24 for a turn that hands work to many agents and still has to say
+ * what it did. Two numbers, not a dial. Only the person sets it: an agent
+ * is refused the settings route, and a turn already running keeps the
+ * number it began with.
+ */
+function TurnChanges() {
+  const { state, dispatch } = useStore();
+  const stored = state.config?.agents?.turnChanges === MORE_TURN_CHANGES ? MORE_TURN_CHANGES : TURN_CHANGES;
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const save = (turnChanges: number) => {
+    setSaving(true);
+    setError("");
+    api("/api/config", { method: "PUT", body: JSON.stringify({ agents: { turnChanges } }) })
+      .then((status) => dispatch({ type: "configStatus", config: status }))
+      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : t("behaviourPage.turnChanges.couldntSave")))
+      .finally(() => setSaving(false));
+  };
+  return (
+    <SettingRow
+      label={t("behaviourPage.turnChanges.label")}
+      rowId={rowKey(inEnglish("behaviourPage.turnChanges.label"))}
+      info={t("behaviourPage.turnChanges.info")}
+      description={t("behaviourPage.turnChanges.says")}
+      error={error}
+    >
+      <div className="mt-3 max-w-[460px]">
+        <Segmented<string>
+          aria-label={t("behaviourPage.turnChanges.label")}
+          size="sm"
+          value={String(stored)}
+          onChange={(next) => !saving && Number(next) !== stored && save(Number(next))}
+          options={[TURN_CHANGES, MORE_TURN_CHANGES].map((n) => ({ value: String(n), label: t("behaviourPage.turnChanges.option", { count: n }) }))}
+        />
+      </div>
+    </SettingRow>
   );
 }
 
@@ -683,6 +726,7 @@ export function BehaviourPage() {
         <MidTurnMessages />
         <AgentTurnLimit />
         <TaskBudget />
+        <TurnChanges />
         <SilentCallLimit />
         <SharedChanges />
       </SettingsGroup>
