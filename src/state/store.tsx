@@ -9,6 +9,7 @@
 // The app also owns no provider connections of its own. It sends typed
 // commands and folds one event stream; anything that talks to a model
 // happens in the harness.
+import { noteCanvasFrame } from "@/lib/canvasEvents";
 import { sayMcpServersChanged } from "@/lib/mcpServersEvent";
 import { takeReadFrame } from "@/lib/readReceipts";
 import { consumeSettingsRequest } from "@/lib/settings-client";
@@ -992,6 +993,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           break;
         case "message": {
           applyFrame({ type: "messageAdded", threadId: frame.threadId, message: frame.message });
+          // a file carded in a conversation is new in the Library too
+          if (frame.message?.kind === "artifact") rawDispatch({ type: "tick", key: "library" });
           const msg = frame.message;
           const news = typeof frame._seq !== "number" || frame._seq > replayUntil.current;
           // a check-in's replies are spoken when its turn ends, if it was
@@ -1135,6 +1138,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         case "browser.reveal":
           // an agent started browsing in the server's own browser
           revealBrowser();
+          break;
+        // the Library's list changed, or one canvas did (server/library-routes.ts):
+        // the Library reads its list again, and an open canvas its scene
+        case "library":
+          rawDispatch({ type: "tick", key: "library" });
+          break;
+        case "canvas":
+          if (noteCanvasFrame(frame)) rawDispatch({ type: "tick", key: "library" });
           break;
         case "dock.show":
           // an agent's `bloks dock show`, for the conversation it answers;

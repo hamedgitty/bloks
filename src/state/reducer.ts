@@ -19,7 +19,7 @@ import { resolveSettingsPage } from "../lib/settingsPages.ts";
 export type { BlokColor, BlokShape } from "@/lib/mascot";
 
 /** The full pages the main rail opens besides Chat, Automations and Settings. */
-export type RailPage = "overview" | "memory" | "plugins" | "usage" | "agents";
+export type RailPage = "overview" | "library" | "memory" | "plugins" | "usage" | "agents";
 
 /** Who speaks a voice (server/speech.ts VOICE_PROVIDERS). */
 export type VoiceProvider = "elevenlabs" | "openai" | "fish" | "xai" | "chatterbox" | "system";
@@ -1006,6 +1006,9 @@ export interface AppState {
    * overview, memory, plugins or usage. Settings and Automations keep their
    * own flags; null with both of those closed is the chat. */
   page: RailPage | null;
+  /** The canvas open in the Library (src/components/library), by id, or
+   * null for the Library's own list. */
+  libraryCanvas: string | null;
   /** Which Customize page shows when Plugins is the place. */
   customize: CustomizeTab;
   /** The app whose details page is open in Customize, by slug. */
@@ -1210,6 +1213,8 @@ export type Action =
   /** The Memory place, on `target` when given (an agent's id, "you" or
    * "shared"), else on whatever it had open; null lets the place choose. */
   | { type: "openMemory"; target?: MemoryTarget | null }
+  /** The Library, on one canvas of it or on its list (null). */
+  | { type: "openLibrary"; canvas?: string | null }
   /** Usage, narrowed to one agent and scrolled to its limits when asked. */
   | { type: "openUsage"; botId?: string | null; section?: "limits" | null }
   | { type: "toggleComputer"; open?: boolean }
@@ -1760,6 +1765,15 @@ export function reducer(state: AppState, action: Action): AppState {
       return action.page
         ? { ...state, page: action.page, usageFocus: null, routinesOpen: false, appSettingsOpen: false, settingsOpen: false }
         : { ...state, page: null };
+    case "openLibrary":
+      return {
+        ...state,
+        page: "library",
+        libraryCanvas: action.canvas === undefined ? state.libraryCanvas : action.canvas,
+        routinesOpen: false,
+        appSettingsOpen: false,
+        settingsOpen: false,
+      };
     case "openBrief":
       return action.id
         ? { ...state, page: "overview", briefFocus: action.id, usageFocus: null, routinesOpen: false, appSettingsOpen: false, settingsOpen: false }
@@ -1902,6 +1916,7 @@ export const initialState: AppState = {
   selectedId: readSelected(),
   settingsOpen: false,
   page: null,
+  libraryCanvas: null,
   customize: "plugins",
   customizeApp: null,
   pluginFocus: null,

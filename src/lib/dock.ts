@@ -40,14 +40,16 @@ import { useSyncExternalStore } from "react";
 // "docs" is the Files panel: the agent's shared files as a tree, and the
 // ones opened beside it. Its id is older than its name, and stays so
 // what a conversation remembered still opens.
-export type DockPanel = "docs" | "changes" | "browser" | "terminal" | "tasks" | "meeting" | "computer" | "trace" | "topic" | "extensions";
+export type DockPanel = "docs" | "changes" | "browser" | "terminal" | "tasks" | "meeting" | "computer" | "trace" | "topic" | "canvas" | "extensions";
 
 /** The order the + menu lists panels in, whichever are offered. */
 // "extensions" holds every running workspace extension's panels, as tabs
 // of its own (src/components/extensions/ExtensionDock.tsx, GitHub 507).
 // "tasks" is Background tasks: the agent's own terminal tabs and the jobs
 // it took (src/components/dock/TasksPanel.tsx).
-export const DOCK_PANELS: readonly DockPanel[] = ["topic", "docs", "changes", "browser", "terminal", "tasks", "meeting", "computer", "trace", "extensions"];
+// "canvas" is one of the workspace's canvases, drawn on beside the chat
+// (src/components/canvas/CanvasPanel.tsx).
+export const DOCK_PANELS: readonly DockPanel[] = ["topic", "docs", "changes", "browser", "terminal", "tasks", "meeting", "computer", "trace", "canvas", "extensions"];
 
 /** A file open in the dock: an agent's shared file, by its name. */
 export interface DockDoc {
@@ -102,6 +104,9 @@ export interface DockPlace {
   docs: DockDoc[];
   /** The document in front, among `docs`. */
   doc: string | null;
+  /** The canvas the Canvas panel shows here, by id; none until one is
+   * picked, when the panel lists them. */
+  canvas?: string;
   /** When it was last touched, so the oldest are forgotten first. */
   at: number;
 }
@@ -155,6 +160,18 @@ export function sideForNew(place: DockPlace, panel: DockPanel, asking: DockSide)
 export function shownAnywhere(place: DockPlace, panel: DockPanel): boolean {
   const pane = paneOf(place, sideOf(place, panel));
   return pane.open && pane.panel === panel;
+}
+
+/** A conversation's Canvas panel on one canvas, shown in front. */
+export function openCanvas(state: DockState, key: string, id: string, now = Date.now()): DockState {
+  return withPlace(state, key, (p) => withPane({ ...unminimized(p, "canvas"), canvas: id, tabs: withTab(p.tabs, "canvas") }, sideOf(p, "canvas"), { open: true, panel: "canvas" }), now);
+}
+
+/** The Canvas panel back on its list, the canvas it showed put away (or
+ * gone: deleted from the Library). */
+export function closeCanvas(state: DockState, key: string, now = Date.now()): DockState {
+  if (!placeIn(state, key).canvas) return state;
+  return withPlace(state, key, ({ canvas: _gone, ...p }) => p, now);
 }
 
 /** Most documents one conversation keeps open; the oldest behind the one
@@ -559,6 +576,7 @@ export function parseDock(raw: string | null, width: string | null, legacyWidth:
     // the right pane shows a panel only while it is on the right
     const right = panel && !placed.sides?.[panel] ? panel : null;
     const minimized = cleanMinimized(v.minimized, tabs);
+    const canvas = typeof v.canvas === "string" && /^cv-[a-z0-9]{8,32}$/.test(v.canvas) ? v.canvas : null;
     places[key] = {
       open: v.open === true && right !== null,
       panel: right,
@@ -568,6 +586,7 @@ export function parseDock(raw: string | null, width: string | null, legacyWidth:
       at: typeof v.at === "number" ? v.at : 0,
       ...placed,
       ...(minimized.length ? { minimized } : {}),
+      ...(canvas ? { canvas } : {}),
     };
   }
   const n = Number(width ?? legacyWidth);
@@ -672,7 +691,8 @@ export type DockTarget =
   | { kind: "doc"; botId: string; name: string; mime: string; size: number; line?: number }
   | { kind: "page"; url: string }
   | { kind: "terminal"; id: string }
-  | { kind: "change"; path: string; line?: number };
+  | { kind: "change"; path: string; line?: number }
+  | { kind: "canvas"; id: string };
 
 /** `bloks dock show`, as the server sends it to every window. */
 export interface DockAsk {
@@ -732,7 +752,9 @@ export const dock = {
     focus.set(key, { panel: ask.panel, ...(ask.target ? { target: ask.target } : {}), n: ++focusCount });
     const next = ask.target?.kind === "doc"
       ? openDoc(read(), key, { botId: ask.target.botId, name: ask.target.name, mime: ask.target.mime, size: ask.target.size })
-      : showPanel(read(), key, ask.panel);
+      : ask.target?.kind === "canvas"
+        ? openCanvas(read(), key, ask.target.id)
+        : showPanel(read(), key, ask.panel);
     commit(next);
     revealed.set(key, ask.panel);
     return true;
@@ -770,6 +792,8 @@ export const dock = {
   drop: (key: string, panel: DockPanel) => byPerson(key, dropPanel(read(), key, panel)),
   openDoc: (key: string, doc: Omit<DockDoc, "id">) => byPerson(key, openDoc(read(), key, doc), "docs"),
   selectDoc: (key: string, id: string) => commit(selectDoc(read(), key, id)),
+  openCanvas: (key: string, id: string) => byPerson(key, openCanvas(read(), key, id), "canvas"),
+  closeCanvas: (key: string) => commit(closeCanvas(read(), key)),
   closeDoc: (key: string, id: string) => commit(closeDoc(read(), key, id)),
   setWidth: (width: number) => commit({ ...read(), width }),
 };

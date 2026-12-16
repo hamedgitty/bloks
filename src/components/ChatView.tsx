@@ -29,6 +29,8 @@ import { MiniDock } from "./dock/MiniDock";
 import { useDockExpanded } from "@/lib/dockActions";
 import { useExtensionsPane } from "./extensions/ExtensionDock";
 import { FilesPanel } from "./dock/FilesPanel";
+import { CanvasPanel } from "./canvas/CanvasPanel";
+import { Shapes } from "@/components/icons";
 import { ChangesPanel, useLaneChanges } from "./dock/ChangesPanel";
 import { TasksPanel, useBackgroundTasks } from "./dock/TasksPanel";
 import { runningCount } from "@/lib/backgroundTasks";
@@ -1086,6 +1088,12 @@ export function ChatView({ bot }: { bot: Bot }) {
           onClose={() => dock.drop(dockKey, "trace")}
         />
       ),
+    },
+    {
+      id: "canvas",
+      label: t("dock.canvas.label"),
+      icon: <Shapes size={15} />,
+      render: (shown: boolean) => <CanvasPanel placeKey={dockKey} place={dockPlace} shown={shown} />,
     },
     ...(extensionsPane ? [extensionsPane] : []),
   ];

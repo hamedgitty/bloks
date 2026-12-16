@@ -10,6 +10,7 @@ export type Place =
   | { kind: "chat"; id: string; lane?: string }
   | { kind: "agent"; id: string }
   | { kind: "overview" }
+  | { kind: "library"; canvas: string | null }
   | { kind: "usage" }
   | { kind: "agents" }
   | { kind: "memory"; target: MemoryTarget | null }
@@ -31,6 +32,9 @@ export function placeOf(state: AppState): Place | null {
   // Plugins is a step, the same as Back from one chat to another, and
   // from one agent's memory to another's
   if (state.page === "overview") return { kind: "overview" };
+  // a canvas open in the Library is a place of its own, so Back from it
+  // is the Library's list
+  if (state.page === "library") return { kind: "library", canvas: state.libraryCanvas };
   if (state.page === "usage") return { kind: "usage" };
   if (state.page === "agents") return { kind: "agents" };
   if (state.page === "memory") return { kind: "memory", target: state.memoryTarget };
@@ -58,6 +62,8 @@ export function goTo(place: Place): Action[] {
       return [{ type: "select", id: place.id }, { type: "toggleSettings", open: true }];
     case "overview":
       return [{ type: "openPage", page: "overview" }];
+    case "library":
+      return [{ type: "openLibrary", canvas: place.canvas }];
     case "usage":
       return [{ type: "openPage", page: "usage" }];
     case "agents":

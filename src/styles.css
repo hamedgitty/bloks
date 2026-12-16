@@ -1183,3 +1183,10 @@
     animation: none;
   }
 }
+
+/* A canvas (src/components/canvas/CanvasBoard.tsx). Excalidraw's own
+   library of shapes is not offered there, so its button does not sit
+   beside the Bloks Library and mean something else by the same word. */
+.bloks-canvas .default-sidebar-trigger {
+  display: none;
+}

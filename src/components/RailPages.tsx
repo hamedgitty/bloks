@@ -1,5 +1,5 @@
 // The main rail's full pages that are not Chat, Automations or Settings:
-// Overview, Agents (AgentsPage.tsx), Memory (MemoryPlace.tsx), Plugins
+// Overview, the Library (library/LibraryPage.tsx), Agents (AgentsPage.tsx), Memory (MemoryPlace.tsx), Plugins
 // (Customize.tsx, with skills) and Usage (UsagePage.tsx). Each shows what it holds in place, laid out as a page, rather
 // than opening windows over the chat.
 import { motion } from "motion/react";
@@ -12,6 +12,7 @@ import { ActivityPanel } from "./Activity";
 import { ProjectsPanel } from "./ProjectsPanel";
 import { UsagePage } from "./UsagePage";
 import { AgentsPage } from "./AgentsPage";
+import { LibraryPage } from "./library/LibraryPage";
 import { useActivityCount } from "@/lib/activityCount";
 import { formatDate, formatList, t } from "@/lib/i18n";
 
@@ -91,5 +92,6 @@ export function RailPageView({ page }: { page: RailPage }) {
   if (page === "memory") return <MemoryPlace />;
   if (page === "usage") return <UsagePage />;
   if (page === "agents") return <AgentsPage />;
+  if (page === "library") return <LibraryPage />;
   return <CustomizeView />;
 }

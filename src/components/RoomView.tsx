@@ -15,6 +15,8 @@ import { ChevronDown } from "@/components/icons";
 import { Crown } from "@/components/icons";
 import { Sparkles } from "@/components/icons";
 import { Rows3 } from "@/components/icons";
+import { Shapes } from "@/components/icons";
+import { CanvasPanel } from "./canvas/CanvasPanel";
 import { MessagesSquare } from "@/components/icons";
 import { Loader2 } from "@/components/icons";
 import { Download } from "@/components/icons";
@@ -1153,6 +1155,12 @@ export function RoomView({ blok }: { blok: Blok }) {
           },
         ]
       : []),
+    {
+      id: "canvas",
+      label: t("dock.canvas.label"),
+      icon: <Shapes size={15} />,
+      render: (shown: boolean) => <CanvasPanel placeKey={dockKey} place={dockPlace} shown={shown} />,
+    },
     ...(extensionsPane ? [extensionsPane] : []),
   ];
   // A topic picked opens its context in the dock, where there is room for

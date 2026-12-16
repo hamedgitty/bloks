@@ -21,6 +21,7 @@ import { Brain } from "@/components/icons";
 import { CircleStop } from "@/components/icons";
 import { Keyboard } from "@/components/icons";
 import { LayoutGrid } from "@/components/icons";
+import { Files } from "@/components/icons";
 import { MessageSquare } from "@/components/icons";
 import { Plus } from "@/components/icons";
 import { Puzzle } from "@/components/icons";
@@ -289,6 +290,7 @@ export function CommandPalette() {
   const places = useMemo<Command[]>(
     () => [
       { id: "overview", label: t("commandPalette.overview"), keywords: "home today brief activity", icon: LayoutGrid, run: () => dispatch({ type: "openPage", page: "overview" }) },
+      { id: "library", label: t("appRail.library"), keywords: "files documents artifacts reports decks downloads starred collections canvas canvases board whiteboard", icon: Files, run: () => dispatch({ type: "openPage", page: "library" }) },
       { id: "automations", label: t("commandPalette.automations"), keywords: "routines schedules watchers workflows webhooks jobs", icon: Zap, run: () => dispatch({ type: "toggleRoutines", open: true }) },
       { id: "agents", label: t("commandPalette.agents"), keywords: "registry org chart hierarchy reports lead teams who contact", icon: Users, run: () => dispatch({ type: "openPage", page: "agents" }) },
       { id: "memory", label: t("common.memory"), keywords: "notes remember about you", icon: Brain, run: () => dispatch({ type: "openPage", page: "memory" }) },

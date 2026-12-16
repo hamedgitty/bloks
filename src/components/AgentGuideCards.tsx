@@ -51,6 +51,8 @@ function goActions(plan: OpenPlacePlan): Array<Parameters<ReturnType<typeof useS
       return [{ type: "openPage", page: plan.page }];
     case "memory":
       return [{ type: "openMemory" }];
+    case "library":
+      return [{ type: "openLibrary", canvas: null }];
     case "plugins:apps":
       return [{ type: "openCustomize", tab: "plugins" }];
     case "plugins:skills":

@@ -6,6 +6,7 @@
 // visit rarely out of the way of the things you visit all day.
 import { MessageCircle } from "@/components/icons";
 import { LayoutGrid } from "@/components/icons";
+import { Files } from "@/components/icons";
 import { Zap } from "@/components/icons";
 import { Brain } from "@/components/icons";
 import { Puzzle } from "@/components/icons";
@@ -136,6 +137,9 @@ export function AppRail() {
             onClick={() => go("overview")}
           >
             <LayoutGrid size={18} strokeWidth={1.75} />
+          </RailButton>
+          <RailButton label={t("appRail.library")} active={place === "library"} onClick={() => go("library")}>
+            <Files size={18} strokeWidth={1.75} />
           </RailButton>
           <RailButton label={t("appRail.automations")} active={place === "automations"} onClick={() => go("automations")}>
             <Zap size={18} strokeWidth={1.75} />

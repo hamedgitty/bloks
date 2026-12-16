@@ -120,6 +120,8 @@ import SparklesHero from "@heroicons/react/24/outline/SparklesIcon.js";
 import SpeakerWaveHero from "@heroicons/react/24/outline/SpeakerWaveIcon.js";
 import Squares2X2Hero from "@heroicons/react/24/outline/Squares2X2Icon.js";
 import StarHero from "@heroicons/react/24/outline/StarIcon.js";
+import StarSolidHero from "@heroicons/react/24/solid/StarIcon.js";
+import FolderPlusHero from "@heroicons/react/24/outline/FolderPlusIcon.js";
 import StopHero from "@heroicons/react/24/outline/StopIcon.js";
 import StopCircleHero from "@heroicons/react/24/outline/StopCircleIcon.js";
 import SunHero from "@heroicons/react/24/outline/SunIcon.js";
@@ -343,6 +345,28 @@ const KeyboardShape = drawn(
   </>,
 );
 
+// A canvas, where the person and agents draw: a square, a circle and a
+// triangle, as Heroicons would draw them.
+const ShapesShape = drawn(
+  "Shapes",
+  <>
+    <rect x="3.75" y="12.75" width="7.5" height="7.5" rx="1.5" />
+    <circle cx="7.5" cy="7.125" r="3.375" />
+    <path d="M16.5 4.5 20.625 11.25h-8.25z" />
+  </>,
+);
+// The Library: books on a shelf, one leaning, where every agent's files
+// are kept together.
+const LibraryShelfShape = drawn(
+  "Files",
+  <>
+    <path d="M3.75 20.25h16.5" />
+    <rect x="5.25" y="5.25" width="3" height="15" rx="0.75" />
+    <rect x="9.75" y="8.25" width="3" height="12" rx="0.75" />
+    <path d="m14.4 9.03 2.9-.78 3.1 11.59-2.9.78z" />
+  </>,
+);
+
 export const Activity = icon(ChartBarHero, "Activity");
 export const Usage = icon(ChartBarSquareHero, "Usage");
 export const AlertTriangle = icon(ExclamationTriangleHero, "AlertTriangle");
@@ -416,6 +440,13 @@ export const Keyboard = KeyboardShape;
 export const LayoutGrid = icon(Squares2X2Hero, "LayoutGrid");
 export const Library = icon(BuildingLibraryHero, "Library");
 export const LibraryBig = icon(BuildingLibraryHero, "LibraryBig");
+export const Files = LibraryShelfShape;
+// A canvas: the three shapes anybody draws first.
+export const Shapes = ShapesShape;
+export const FolderPlus = icon(FolderPlusHero, "FolderPlus");
+export const Star = icon(StarHero, "Star");
+// A star that is on: filled, the way every app draws a kept one.
+export const StarFilled = icon(StarSolidHero, "StarFilled");
 export const ListTree = icon(ListBulletHero, "ListTree");
 export const Loader2 = icon(ArrowPathHero, "Loader2");
 export const Lock = icon(LockClosedHero, "Lock");
