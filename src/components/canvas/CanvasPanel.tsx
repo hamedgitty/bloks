@@ -55,7 +55,7 @@ function CanvasPicker({ placeKey }: { placeKey: string }) {
               <button
                 type="button"
                 onClick={() => dock.openCanvas(placeKey, canvas.id)}
-                className="flex w-full items-center gap-3 rounded-lg p-2 text-left outline-none transition-colors duration-150 hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring/50"
+                className="flex w-full items-center gap-3 rounded-lg p-2 text-left outline-none transition-colors duration-150 hover:bg-accent/60"
               >
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand-ink">
                   <Shapes size={17} />

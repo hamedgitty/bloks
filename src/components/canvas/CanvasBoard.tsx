@@ -46,6 +46,11 @@ const SAVE_MS = 700;
 /** The biggest picture a canvas keeps (MAX_FILE_BYTES in server/canvases.ts). */
 const MAX_PICTURE = 10 * 1024 * 1024;
 const PICTURE = /^image\/(png|jpeg|gif|webp|svg\+xml)$/;
+/** A file card's fill: the grey the server gives an agent's file card
+ * (NOTE_COLORS in server/canvases.ts), so a card looks the same whoever
+ * put it there. It is ink on the drawing, which Excalidraw turns for its
+ * dark mode itself, not one of the app's own colours. */
+const CARD_FILL = "#e9ecef";
 
 /** Excalidraw's own words, in the language the app speaks. */
 const EXCALIDRAW_LANG: Record<string, string> = { en: "en", de: "de-DE", es: "es-ES", fr: "fr-FR", ja: "ja-JP", "pt-BR": "pt-BR", "zh-CN": "zh-CN" };
@@ -312,7 +317,7 @@ export default function CanvasBoard({
             y: point.y - 45,
             width: 280,
             height: 90,
-            backgroundColor: "#e9ecef",
+            backgroundColor: CARD_FILL,
             fillStyle: "solid",
             strokeWidth: 1,
             roundness: { type: 3 },

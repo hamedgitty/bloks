@@ -87,7 +87,7 @@ const LAYOUT_KEY = "bloks-library-layout";
 type Layout = "grid" | "list";
 
 const iconButton =
-  "flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none transition-[background-color,color,scale] duration-150 ease-out hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.96]";
+  "flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none transition-[background-color,color,scale] duration-150 ease-out hover:bg-accent hover:text-foreground active:scale-[0.96]";
 
 function readStored(key: string): string | null {
   try {
@@ -309,7 +309,7 @@ function Shelves({
         onClick={onClick}
         aria-current={here ? "page" : undefined}
         className={cn(
-          "flex h-8 w-full items-center gap-2 rounded-lg pl-2 pr-8 text-left text-body outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring/50",
+          "flex h-8 w-full items-center gap-2 rounded-lg pl-2 pr-8 text-left text-body outline-none transition-colors duration-150",
           here ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
         )}
       >
@@ -647,7 +647,7 @@ function GridItem({ item, data, picked, onPick, actions }: { item: LibraryItem; 
         }}
         aria-pressed={picked}
         aria-label={`${titleOf(item)}, ${typeLabel(typeOf(item))}, ${meta(item)}`}
-        className="block w-full rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        className="block w-full rounded-xl text-left outline-none"
       >
         <span
           className={cn(
@@ -708,7 +708,7 @@ function ListItems({ items, data, picked, onPick, actions }: { items: LibraryIte
                 }
               }}
               aria-pressed={picked === item.key}
-              className="flex w-full min-w-0 items-center gap-2.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              className="flex w-full min-w-0 items-center gap-2.5 rounded-md text-left outline-none"
             >
               <span className="size-8 shrink-0 overflow-hidden rounded-md border">
                 <ItemThumb item={item} small />

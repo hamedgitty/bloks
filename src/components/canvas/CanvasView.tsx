@@ -27,7 +27,7 @@ const CanvasBoard = lazy(() => {
   return import("./CanvasBoard");
 });
 
-const iconButton = "flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none transition-[background-color,color,scale] duration-150 ease-out hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.96]";
+const iconButton = "flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none transition-[background-color,color,scale] duration-150 ease-out hover:bg-accent hover:text-foreground active:scale-[0.96]";
 
 export function CanvasView({
   canvasId,
@@ -99,7 +99,7 @@ export function CanvasView({
             type="button"
             onClick={() => canvas && setNaming(canvas.name)}
             title={t("canvas.rename")}
-            className="min-w-0 flex-1 truncate rounded-md px-2 py-1 text-left text-ui font-medium text-foreground outline-none transition-colors duration-150 hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring/50"
+            className="min-w-0 flex-1 truncate rounded-md px-2 py-1 text-left text-ui font-medium text-foreground outline-none transition-colors duration-150 hover:bg-accent/60"
           >
             {canvas?.name ?? ""}
           </button>
