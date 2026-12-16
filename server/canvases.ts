@@ -533,8 +533,9 @@ export function summarize(doc: CanvasDoc): string {
       lines.push(`- ${e.type} ${e.id}${said}${joins}`);
       continue;
     }
-    const kind = e.type === "rectangle" && typeof e.backgroundColor === "string" && Object.values(NOTE_COLORS).includes(e.backgroundColor) && labels.has(e.id) ? "note" : e.type;
     const artifact = isRecord(e.customData) && isRecord(e.customData.artifact) ? (e.customData.artifact as { botId?: string; name?: string }) : null;
+    // a card that opens a file is a file here, whatever shape it is drawn as
+    const kind = artifact && e.type !== "image" ? "file" : e.type === "rectangle" && typeof e.backgroundColor === "string" && Object.values(NOTE_COLORS).includes(e.backgroundColor) && labels.has(e.id) ? "note" : e.type;
     const file = artifact?.name ? ` file ${quote(artifact.name)}` : "";
     lines.push(`- ${kind} ${e.id}${said}${file} ${where}, ${Math.round(b.width)}x${Math.round(b.height)}`);
   }

@@ -40,7 +40,7 @@ export function sizeLabel(bytes: number): string {
 }
 
 /** The grid's picture of an item, filling the box it is given. */
-export function ItemThumb({ item, className }: { item: LibraryItem; className?: string }) {
+export function ItemThumb({ item, className, small = false }: { item: LibraryItem; className?: string; small?: boolean }) {
   const type = typeOf(item);
   const [broken, setBroken] = useState(false);
   if (item.kind === "file" && type === "image" && !broken) {
@@ -56,7 +56,8 @@ export function ItemThumb({ item, className }: { item: LibraryItem; className?: 
       />
     );
   }
-  if (item.kind === "file" && item.preview) {
+  // a row's small square has no room for words: the icon says it better
+  if (item.kind === "file" && item.preview && !small) {
     return (
       <div className={cn("size-full overflow-hidden bg-card px-3 py-2.5", className)}>
         <p className="line-clamp-6 whitespace-pre-wrap break-words font-mono text-[11px] leading-[1.45] text-muted-foreground">{item.preview}</p>
@@ -65,8 +66,8 @@ export function ItemThumb({ item, className }: { item: LibraryItem; className?: 
   }
   return (
     <div className={cn("flex size-full flex-col items-center justify-center gap-1.5 text-muted-foreground", item.kind === "canvas" ? "bg-brand-soft text-brand-ink" : "bg-muted/60", className)}>
-      <TypeIcon type={type} size={26} />
-      {item.kind === "canvas" && <span className="text-small">{t("library.things", { count: item.elements })}</span>}
+      <TypeIcon type={type} size={small ? 15 : 26} />
+      {item.kind === "canvas" && !small && <span className="text-small">{t("library.things", { count: item.elements })}</span>}
     </div>
   );
 }

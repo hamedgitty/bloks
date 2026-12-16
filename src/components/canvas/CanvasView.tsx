@@ -223,7 +223,7 @@ function FilesStrip({
                 className="group flex cursor-grab items-center gap-2 rounded-lg p-1.5 hover:bg-accent/60 active:cursor-grabbing"
               >
                 <span className="size-9 shrink-0 overflow-hidden rounded-md border">
-                  <ItemThumb item={file} />
+                  <ItemThumb item={file} small />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-body text-foreground" title={file.name}>

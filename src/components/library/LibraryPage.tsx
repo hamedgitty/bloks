@@ -711,7 +711,7 @@ function ListItems({ items, data, picked, onPick, actions }: { items: LibraryIte
               className="flex w-full min-w-0 items-center gap-2.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
             >
               <span className="size-8 shrink-0 overflow-hidden rounded-md border">
-                <ItemThumb item={item} />
+                <ItemThumb item={item} small />
               </span>
               <span className="truncate font-medium text-foreground" title={item.name}>
                 {titleOf(item)}
