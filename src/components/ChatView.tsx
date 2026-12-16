@@ -6,6 +6,7 @@ import { seedReads, useReadPosition, useReads } from "@/lib/readReceipts";
 import { useLastRead } from "@/lib/lastRead";
 import { useViewingReport } from "@/lib/viewing";
 import { useEffect, useLayoutEffect, useRef, useState, useMemo, type ReactNode } from "react";
+import { Users } from "@/components/icons";
 import { Search } from "@/components/icons";
 import { ChevronUp } from "@/components/icons";
 import { ChevronDown } from "@/components/icons";
@@ -1410,6 +1411,21 @@ export function ChatView({ bot }: { bot: Bot }) {
               <Plus size={15} />
               {t("chatView.newConversation")}
             </DropdownMenuItem>
+            {/* A team agent whose shared conversation is gone (closed before
+                3.2.16, when closing it deleted it) gets the way back to it
+                here (GitHub 567). */}
+            {roster.members.length > 0 && !bot.solo && !(bot.tasks ?? []).some((task) => task.team) && (
+              <DropdownMenuItem
+                onSelect={() =>
+                  void api(`/api/bots/${bot.id}/team`, { method: "POST" })
+                    .then((r: { taskId?: string }) => r.taskId && dispatch({ type: "selectTask", botId: bot.id, taskId: r.taskId }))
+                    .catch(() => {})
+                }
+              >
+                <Users size={15} />
+                {t("chatView.openTeamConversation")}
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem
               onSelect={() => {
                 const taskId = bot.activeTaskId ?? bot.threadId;

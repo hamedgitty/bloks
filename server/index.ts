@@ -31152,6 +31152,23 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       broadcast({ kind: "bot", bot: clientBot(fresh) });
       return json(res, 201, { bot: { ...clientBot(fresh), ...laneFor(task.id) }, seq: frameSeq });
     }
+    // A team agent's shared conversation, brought back. Before 3.2.16 its
+    // tab could be closed, which deleted it, and it is only ever made when
+    // someone opens it, so an owner who had closed it had no way to open
+    // it again (GitHub 567). The person's to ask for, never an agent's.
+    m = path.match(/^\/api\/bots\/([\w-]+)\/team$/);
+    if (m && method === "POST") {
+      if (asAgent) return json(res, 403, { error: "the team conversation is the person's to open" });
+      const bot = store.bot(m[1]);
+      if (!bot) return json(res, 404, { error: "no such agent" });
+      if (bot.archivedAt) return json(res, 409, { error: `${bot.name} is archived. Restore it first.` });
+      if (bot.solo) return json(res, 409, { error: `${bot.name} is kept to one person, so it has no team conversation.` });
+      const lane = store.teamLane(bot.id);
+      if (!lane) return json(res, 404, { error: "no such agent" });
+      const fresh = store.bot(bot.id)!;
+      broadcast({ kind: "bot", bot: clientBot(fresh) });
+      return json(res, 200, { bot: { ...clientBot(fresh), ...laneFor(lane.id) }, taskId: lane.id, seq: frameSeq });
+    }
     m = path.match(/^\/api\/bots\/([\w-]+)\/tasks\/([\w-]+)\/activate$/);
     if (m && method === "POST") {
       const body = await readBody(req).catch(() => ({}));

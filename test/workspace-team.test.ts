@@ -175,3 +175,27 @@ test("the owner cannot close the team conversation, and clearing it leaves it th
   assert.deepEqual(after.tasks.filter((t: any) => t.team).map((t: any) => t.id), [threadId]);
   assert.equal(after.tasks.filter((t: any) => t.title === "Team").length, 1, "no second Team beside it");
 });
+
+test("an owner who lost the team conversation can open it again, and it is the members' too (GitHub 567)", async (t) => {
+  const { h, joinAs, as } = await workspace(t);
+  const provider = await fakeProvider(t);
+  provider.state.answerAtOnce = true;
+  const chief = await agentOn(h, provider.port, "Chief");
+  const sam = await joinAs("Sam");
+  // a workspace whose Team tab was closed before 3.2.16 has none at all
+  const before = (await h.json("/api/bots")).bots.find((b: any) => b.id === chief.id);
+  assert.equal(before.tasks.some((task: any) => task.team), false);
+
+  const opened = await h.fetch(`/api/bots/${chief.id}/team`, { method: "POST" });
+  assert.equal(opened.status, 200);
+  const { taskId } = await opened.json();
+  const after = (await h.json("/api/bots")).bots.find((b: any) => b.id === chief.id);
+  assert.deepEqual(after.tasks.filter((task: any) => task.team).map((task: any) => task.id), [taskId]);
+  // asked again, it is the same one, not a second
+  assert.equal((await (await h.fetch(`/api/bots/${chief.id}/team`, { method: "POST" })).json()).taskId, taskId);
+  // and it is the conversation the members write in
+  const said = await as(sam, `/api/member/agents/${chief.id}/team/messages`, { method: "POST", body: { text: "back again" } });
+  assert.equal(said.status, 202, JSON.stringify(said.body));
+  assert.equal((await as(sam, `/api/member/agents/${chief.id}/team/messages`)).body.threadId, taskId);
+  await idle(h, chief);
+});

@@ -1644,6 +1644,7 @@
   "chatView.messagesDeleted": "Its messages are deleted.",
   "chatView.new": "New",
   "chatView.newConversation": "New conversation",
+  "chatView.openTeamConversation": "Open the team conversation",
   "chatView.newSince": "New since you last read",
   "chatView.nextMatch": "Next match",
   "chatView.noMatches": "No matches",
