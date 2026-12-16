@@ -22,7 +22,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import * as attachments from "./attachments.ts";
 import { sendBody } from "./compress.ts";
 import { dismissedPreparation } from "./preparation-state.ts";
-import { agentTurnLimit, validTurnLimit, pastAgentLimit, chainName, chainExcerpt, chainLimitText, chainAgentRefusal, MIN_AGENT_CHAIN_LIMIT, MAX_AGENT_CHAIN_LIMIT, agentTaskBudget, validTaskBudget, chainPast, taskFor, taskName, chainHoldText, heldSay, heldSaysText, withHeldSay, MIN_TASK_BUDGET, MAX_TASK_BUDGET, type ChainBound, type ChainTask, type HeldSay } from "./agent-chain.ts";
+import { agentTurnLimit, validTurnLimit, chainName, chainExcerpt, chainLimitText, chainAgentRefusal, MIN_AGENT_CHAIN_LIMIT, MAX_AGENT_CHAIN_LIMIT, agentTaskBudget, validTaskBudget, chainPast, taskFor, taskName, chainHoldText, heldSay, heldSaysText, withHeldSay, MIN_TASK_BUDGET, MAX_TASK_BUDGET, MAX_TASK_NAME_CHARS, type ChainBound, type ChainTask, type HeldSay } from "./agent-chain.ts";
 import { takeBackWaiting } from "./take-back.ts";
 import { DeviceSettings, type ReportSource } from "./settings-devices.ts";
 import { CONTEXT_MS, EMPTY_STATE, FRESH_WAIT_MS, Whereabouts, cleanState, crossingWords, hearsWhere, parsePlace, placePending, placeStep, placeWords, precisionWords, readSeen, agoWords, sideOf, DEFAULT_RADIUS, type LocationState, type SharedLocation } from "./location.ts";
@@ -10965,7 +10965,7 @@ async function fireWatcher(w: Watcher, bot: BotRecord, what: string) {
     // Busy, or Bloks finishing up to restart, it waits in the same queue
     // as a person's message would.
     const lane = watcherLane(w, bot);
-    const chain = w.chain ? { chain: w.chain } : {};
+    const chain = w.chain ? { chain: w.chain, ...(w.chainTask ? { chainTask: w.chainTask } : {}) } : {};
     // what the turn does to a watched folder is its own (ownTurns), noted
     // before it starts, since a quick one can end before startTurn returns
     const own = (message: Message) => {
@@ -11057,8 +11057,8 @@ async function checkWatcher(id: string, manual = false): Promise<{ fired: boolea
     }
     // An agent's watcher past the limit is held without looking, so
     // whatever changed is still there for the look after the person's say.
-    if (chainPastLimit(w.chain ?? 0)) {
-      const why = chainHeld(`The watcher ${chainName(w.name)} did not look for ${chainName(bot.name)}.`);
+    if (filedPast(w.chain ?? 0, w.chainTask)) {
+      const why = chainHeld(`The watcher ${chainName(w.name)} did not look for ${chainName(bot.name)}.`, w.chain ?? 0, w.chainTask);
       // the person is told once a hold starts, not at every look it holds
       const toldAlready = w.lastError === why;
       w.lastCheck = Date.now();
@@ -13685,7 +13685,6 @@ function unaskedTurn(laneId: string): boolean {
  * to 50 (server/agent-chain.ts). Rooms have their own bound as well
  * (MAX_AGENT_HOPS in server/room-hops.ts). */
 function agentLimit(): number { return agentTurnLimit(cfg.agents?.turnLimit); }
-function chainPastLimit(depth: number): boolean { return pastAgentLimit(depth, agentLimit()); }
 /** The turns in a row the person allowed across separate tasks, or null
  * when they have not, which leaves the whole chain on the limit
  * (server/agent-chain.ts, GitHub 326). Only the person sets it: an agent
@@ -13783,8 +13782,13 @@ function burstChain(laneId: string, items: ReadonlyArray<{ messageId?: string; c
 
 /** The task a turn that takes these waiting items is on: the one every
  * agent's message among them, and the turn it goes on from, carries,
- * when they agree. When they do not, none, and the whole chain counts:
- * the stricter reading, which a message naming its task moves on from. */
+ * when they agree. When each carries a task but not the same one (a
+ * coordinator hearing back from two parallel tasks at once), the one
+ * started latest: the turn is that task's next step, and the person's
+ * budget still bounds the whole chain whatever any task is called
+ * (GitHub 596). When any of them carries none, none, and the whole chain
+ * counts: the stricter reading, which a message naming its task moves on
+ * from. */
 function burstTask(laneId: string, items: ReadonlyArray<{ messageId?: string; chain?: number; chainTask?: ChainTask }>, current?: ChainTask, from = 0): ChainTask | undefined {
   if (!burstChain(laneId, items, from)) return undefined;
   const carried = [
@@ -13792,12 +13796,31 @@ function burstTask(laneId: string, items: ReadonlyArray<{ messageId?: string; ch
     ...items.flatMap((item) => (item.chain ? [item.chainTask] : !item.messageId ? [chainTasks.get(laneId)] : [])),
   ];
   const [first] = carried;
-  return first && carried.every((task) => task?.name === first.name && task.from === first.from) ? first : undefined;
+  if (!first || carried.some((task) => !task)) return undefined;
+  if (carried.every((task) => task!.name === first.name && task!.from === first.from)) return first;
+  return carried.reduce((latest, task) => (task!.from > latest!.from ? task : latest), first);
+}
+
+/** The task something an agent sets going (a watcher, a routine, a
+ * job) counts under: the filing turn's own, else one of its own named for
+ * it and starting where that turn stands, so the person's budget across
+ * tasks reaches it as it reaches a handoff (GitHub 596). */
+function filedTask(laneId: string, kind: string, name: string): ChainTask {
+  return chainTasks.get(laneId) ?? { name: `${kind}: ${chainName(name)}`.slice(0, MAX_TASK_NAME_CHARS), from: agentChain.get(laneId) ?? 0 };
+}
+
+/** Whether something an agent set going, at this place in the chain and
+ * on this task, is past a bound: the chain limit, the task's run, or the
+ * person's budget, as a handoff is judged (chainPast). */
+function filedPast(depth: number, task: ChainTask | undefined): boolean {
+  return chainPast(depth, task, agentLimit(), agentBudget()) !== null;
 }
 
 /** Why a routine or a watcher an agent filed skipped this run. */
-function chainHeld(subject: string): string {
-  return chainLimitText(subject, agentLimit());
+function chainHeld(subject: string, depth = 0, task?: ChainTask): string {
+  const bound = chainPast(depth, task, agentLimit(), agentBudget());
+  if (!bound || bound === "limit") return chainLimitText(subject, agentLimit());
+  return chainHoldText(subject, { bound, limit: agentLimit(), budget: agentBudget(), ...(bound === "task" && task ? { task: task.name } : {}) });
 }
 
 /** A chain held at MAX_AGENT_CHAIN, recorded once in the conversation
@@ -15152,7 +15175,7 @@ async function offerJob(jobId: string): Promise<Job | null> {
   const free = enginePauses.any() ? everyone.filter((c) => !pauseHolding(store.bot(c.id)!)) : everyone;
   const agent = nextFor(job, free);
   if (!agent && free.length < everyone.length && nextFor(job, everyone)) jobsPaused.add(job.id);
-  if (chainPastLimit(job.chain ?? 0)) {
+  if (filedPast(job.chain ?? 0, job.chainTask)) {
     const held = jobs.finish(job.id, {
       ok: false,
       result: chainLimitText(`A job offer from the job board to ${chainName(agent?.name ?? "an available agent")} was not delivered.`, agentLimit(), chainExcerpt(job.title, redactSecrets)),
@@ -15175,7 +15198,7 @@ async function offerJob(jobId: string): Promise<Job | null> {
   openJobs.set(laneId, job.id);
   broadcast({ kind: "jobs" });
   broadcast({ kind: "bot", bot: clientBot(store.bot(agent.id)) });
-  await startTurn(agent.id, offerText(job), { taskId: laneId, ...(job.chain ? { chain: job.chain } : {}) }).catch((e) => {
+  await startTurn(agent.id, offerText(job), { taskId: laneId, ...(job.chain ? { chain: job.chain, ...(job.chainTask ? { chainTask: job.chainTask } : {}) } : {}) }).catch((e) => {
     openJobs.delete(laneId);
     jobs.finish(job.id, {
       ok: false,
@@ -16199,7 +16222,7 @@ function closeRun(threadId: string, outcome: { ok: boolean; summary?: string; er
 async function runRoutineNow(routine: Routine, manual: boolean): Promise<void> {
   if (drain.on) throw Object.assign(new Error("Bloks is finishing what is running before it restarts. Run this again once it is back."), { status: 503 });
   // the person running it by hand starts it over (MAX_AGENT_CHAIN)
-  if (routine.chain) routines.patch(routine.id, { chain: undefined });
+  if (routine.chain) routines.patch(routine.id, { chain: undefined, chainTask: undefined });
   // A hand-run is still a run. It is how anybody checks that a
   // routine does what they meant, so it belongs in the history at
   // least as much as the scheduled ones do.
@@ -17434,10 +17457,10 @@ async function runDueRoutines() {
       const laneId = workLaneId(bot.id, routine.thread);
       if (!laneId) continue;
       // A blocked attempt is a record, not a consumed scheduled slot.
-      if (chainPastLimit(routine.chain ?? 0)) {
+      if (filedPast(routine.chain ?? 0, routine.chainTask)) {
         // A one-time routine has no next time to wait for, so the person
         // is told the one way it still runs.
-        const why = chainHeld(`The routine ${chainName(routine.name ?? "without a name")} did not start a scheduled turn for ${chainName(bot.name)}.`)
+        const why = chainHeld(`The routine ${chainName(routine.name ?? "without a name")} did not start a scheduled turn for ${chainName(bot.name)}.`, routine.chain ?? 0, routine.chainTask)
           + (routine.repeat === "once" ? " A one-time routine past its missed-run grace runs only by hand." : "");
         const slot = lastScheduledBefore(routine, now)!;
         if (routines.holdRun(routine.id, slot.getTime(), laneId, why)) {
@@ -17470,7 +17493,7 @@ async function runDueRoutines() {
         taskId: laneId,
         computerOverride: routine.runsOn,
         routine: routineMark(routine, false),
-        ...(routine.chain ? { chain: routine.chain } : {}),
+        ...(routine.chain ? { chain: routine.chain, ...(routine.chainTask ? { chainTask: routine.chainTask } : {}) } : {}),
       }).catch((e) => {
         // it never even started; that is a finished run, not a hung one
         closeRun(laneId, {
@@ -33780,8 +33803,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         ...made,
         createdAt: Date.now(),
         fires: [],
-        // filed from an agent's turn, its turns go on from that one's place
-        ...(asAgent ? { chain: nextAgentChain(asAgent.taskId) } : {}),
+        // filed from an agent's turn, its turns go on from that one's place,
+        // on that turn's task or one of the watcher's own (GitHub 596)
+        ...(asAgent ? { chain: nextAgentChain(asAgent.taskId), chainTask: filedTask(asAgent.taskId, "watcher", made.name ?? "") } : {}),
       };
       // A check runs a command with nobody watching. The person filing one
       // has approved it by writing it; an agent's waits for the person,
@@ -33912,10 +33936,15 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       if (canRun && !couldRun) w.lastError = undefined;
       // the person changing it has had their say; an agent changing it
       // carries its own turn's place (MAX_AGENT_CHAIN)
-      const wasHeld = chainPastLimit(w.chain ?? 0);
-      if (asAgent) w.chain = nextAgentChain(asAgent.taskId);
-      else delete w.chain;
-      if (wasHeld && !(chainPastLimit(w.chain ?? 0))) w.lastError = undefined;
+      const wasHeld = filedPast(w.chain ?? 0, w.chainTask);
+      if (asAgent) {
+        w.chain = nextAgentChain(asAgent.taskId);
+        w.chainTask = filedTask(asAgent.taskId, "watcher", w.name);
+      } else {
+        delete w.chain;
+        delete w.chainTask;
+      }
+      if (wasHeld && !filedPast(w.chain ?? 0, w.chainTask)) w.lastError = undefined;
       // Changed is had a say: one stopped for failing looks again on its
       // schedule, its count started over (countLook).
       if (w.failing || w.failures) {
@@ -33944,6 +33973,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       // the person looking by hand starts it over (MAX_AGENT_CHAIN)
       if (!asAgent && w.chain) {
         delete w.chain;
+        delete w.chainTask;
         saveWatchers();
       }
       return json(res, 200, await checkWatcher(w.id, true));
@@ -33993,6 +34023,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       }
       // the person's yes is a say of their own (MAX_AGENT_CHAIN)
       delete w.chain;
+      delete w.chainTask;
       settleAppCard(proposal, "Start watching");
       saveWatchers();
       syncAppDelivery();
@@ -35179,7 +35210,13 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       // wherever `say` to that agent would be held by the registry
       const across = hierarchyRefusal(sender, recipient, asAgent.taskId);
       if (across) return json(res, 403, { error: across });
-      const chain = chainFrom(sender, asAgent.taskId);
+      // A tab is a separate piece of work, so it is a task of its own
+      // (GitHub 596): the one it names, else its title. Its count starts
+      // here, and the person's budget across tasks still bounds the chain.
+      const namedTask = taskName(body.task);
+      if (namedTask.error) return json(res, 400, { error: namedTask.error });
+      const asTitle = typeof body.title === "string" ? taskName(body.title.replace(/\s+/g, " ").slice(0, MAX_TASK_NAME_CHARS)) : {};
+      const chain = chainFrom(sender, asAgent.taskId, namedTask.name ?? asTitle.name);
       // Refused before anything is made, and as `say` refuses, so a
       // refusal never leaves an empty tab behind. Held at the chain limit,
       // the words wait where `say`'s would have: the agent's first
@@ -35654,7 +35691,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       if (!title && !brief) return json(res, 400, { error: "a job needs something to do" });
       // posted from an agent's turn, its taker's turn is one more in that chain
       const chain = asAgent ? nextAgentChain(asAgent.taskId) : undefined;
-      const job = jobs.post({ title: title || brief.slice(0, 80), brief: brief || title, now: Date.now(), chain });
+      const chainTask = asAgent ? filedTask(asAgent.taskId, "job", title || brief) : undefined;
+      const job = jobs.post({ title: title || brief.slice(0, 80), brief: brief || title, now: Date.now(), chain, chainTask });
       record({
         at: Date.now(),
         kind: "job.posted",
@@ -37189,7 +37227,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       const untopic = clean.topicId ? scheduledTopic(bloks.get(clean.targetId)?.topics, clean.topicId) : null;
       if (untopic && !untopic.ok) return json(res, 400, { error: `this routine cannot post there: ${untopic.error}` });
       // filed from an agent's turn, its turns go on from that one's place
-      const routine = routines.create({ ...clean, ...(asAgent ? { chain: nextAgentChain(asAgent.taskId) } : {}) });
+      const routine = routines.create({ ...clean, ...(asAgent ? { chain: nextAgentChain(asAgent.taskId), chainTask: filedTask(asAgent.taskId, "routine", String(clean.name ?? clean.prompt ?? "")) } : {}) });
       if (!routine) return json(res, 507, { error: `you can have at most ${MAX_ROUTINES} routines` });
       broadcast({ kind: "routines" });
       return json(res, 201, { routine: { ...routine, summary: describeRoutine(routine) } });

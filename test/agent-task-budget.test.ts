@@ -85,7 +85,7 @@ test("a runaway loop on one task is still held at the limit", () => {
 });
 
 test("a loop that renames its work every time is held at the budget", () => {
-  const renamed = Array.from({ length: 200 }, (_, i) => `Round ${i}`);
+  const renamed = Array.from({ length: MAX_TASK_BUDGET + 100 }, (_, i) => `Round ${i}`);
   assert.deepEqual(walk(renamed, 4, 10), { at: 10, held: "budget" });
   assert.deepEqual(walk(renamed, 1, MAX_TASK_BUDGET), { at: MAX_TASK_BUDGET, held: "budget" });
   // two names in turn do no better than many

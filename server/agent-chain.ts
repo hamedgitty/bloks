@@ -10,7 +10,9 @@ export const MAX_AGENT_CHAIN = 12;
 /** The bounds a person may set it within. There is no Off: without a
  * bound, two agents can keep each other going until the usage runs out. */
 export const MIN_AGENT_CHAIN_LIMIT = 1;
-export const MAX_AGENT_CHAIN_LIMIT = 50;
+/** Up to 100: a team that reviews, tests and checks its own work in turn
+ * needs room, and it is the person's own bound to set (GitHub 596). */
+export const MAX_AGENT_CHAIN_LIMIT = 100;
 export const CHAIN_LIMIT_TITLE = "Agents stopped at the limit";
 
 /** The most turns in a row the person may allow across separate tasks
@@ -18,7 +20,7 @@ export const CHAIN_LIMIT_TITLE = "Agents stopped at the limit";
  * whole chain counts against the limit, as it always has. Mirrored for
  * the desktop in src/lib/turn-limit.ts. */
 export const MIN_TASK_BUDGET = 2;
-export const MAX_TASK_BUDGET = 100;
+export const MAX_TASK_BUDGET = 300;
 /** The longest name an agent may give the task a message hands off. */
 export const MAX_TASK_NAME_CHARS = 60;
 

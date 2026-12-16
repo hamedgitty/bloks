@@ -9,13 +9,13 @@
 export const DEFAULT_TURN_LIMIT = 12;
 /** The same bounds as MIN_AGENT_CHAIN_LIMIT and MAX_AGENT_CHAIN_LIMIT. */
 export const MIN_TURN_LIMIT = 1;
-export const MAX_TURN_LIMIT = 50;
+export const MAX_TURN_LIMIT = 100;
 /** The same title as CHAIN_LIMIT_TITLE, for the desktop's own alert. */
 export const CHAIN_LIMIT_TITLE = "Agents stopped at the limit";
 /** The same bounds as MIN_TASK_BUDGET and MAX_TASK_BUDGET: the turns in
  * a row the person may allow across separate tasks. */
 export const MIN_TASK_BUDGET = 2;
-export const MAX_TASK_BUDGET = 100;
+export const MAX_TASK_BUDGET = 300;
 /** The same two numbers as TURN_BUDGET and MORE_TURN_BUDGET in
  * server/agent-cli.ts: the changes one turn of the owner's own agents
  * may make, as the person chooses. */

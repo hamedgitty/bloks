@@ -59,6 +59,7 @@ import { readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { cleanAppFields, type AppWatch } from "./app-watch.ts";
 import { DEFAULT_RADIUS, MAX_RADIUS, MIN_RADIUS, parsePlace } from "./location.ts";
+import type { ChainTask } from "./agent-chain.ts";
 
 export type WatchKind = "folder" | "page" | "feed" | "check" | "place" | "app";
 
@@ -123,6 +124,10 @@ export interface Watcher {
    * messages its turns take (MAX_AGENT_CHAIN in server/index.ts). Absent
    * once the person has changed it or looked by hand. */
   chain?: number;
+  /** The task it counts under (GitHub 596): the turn's own that filed it,
+   * else one of its own, so the person's budget across tasks reaches it
+   * rather than the chain limit alone. */
+  chainTask?: ChainTask;
   /** Looks that failed in a row: the page would not load, the feed was
    * not one, the check broke. A look that worked puts it back to none. */
   failures?: number;

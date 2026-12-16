@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { readSaved, writeFileAtomic } from "./atomic-write.ts";
 import { DATA_DIR } from "./config.ts";
 import { newId } from "./contracts.ts";
+import type { ChainTask } from "./agent-chain.ts";
 
 export type JobState = "open" | "claimed" | "done" | "failed" | "cancelled";
 
@@ -53,6 +54,10 @@ export interface Job {
    * messages its taker's turn would take (MAX_AGENT_CHAIN in
    * server/index.ts). Absent when the person posted or offered it. */
   chain?: number;
+  /** The task it counts under (GitHub 596): the turn's own that filed it,
+   * else one of its own, so the person's budget across tasks reaches it
+   * rather than the chain limit alone. */
+  chainTask?: ChainTask;
 }
 
 export const MAX_JOBS = 200;
@@ -244,7 +249,7 @@ export class JobStore {
     return this.jobs.find((job) => job.id === id) ?? null;
   }
 
-  post(input: { title: string; brief: string; now: number; chain?: number }): Job {
+  post(input: { title: string; brief: string; now: number; chain?: number; chainTask?: ChainTask }): Job {
     const job: Job = {
       id: newId(),
       title: input.title.trim().slice(0, MAX_TITLE),
@@ -253,6 +258,7 @@ export class JobStore {
       state: "open",
       offers: [],
       ...(input.chain ? { chain: input.chain } : {}),
+      ...(input.chain && input.chainTask ? { chainTask: input.chainTask } : {}),
     };
     this.jobs.unshift(job);
     if (this.jobs.length > MAX_JOBS) this.jobs.length = MAX_JOBS;

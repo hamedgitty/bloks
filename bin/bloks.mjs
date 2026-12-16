@@ -462,11 +462,12 @@ const COMMANDS = {
     },
   },
   tab: {
-    use: "tab <agent-id|me> [--title <title>] <first message…>",
+    use: "tab <agent-id|me> [--title <title>] [--task <name>] <first message…>",
     about:
       "open a new conversation, a tab of its own, for yourself (me) or another agent, with its first message in it, which starts a turn there. " +
       "Use it for a separate piece of work the person wants kept apart; `say` answers the conversation it is replying to, or goes on in an agent's first conversation when it is a new request, and `fresh` keeps this one with a new session. " +
       "--title names the tab, in up to 40 characters; without it the tab is named from the message. " +
+      "--task names the separate task the tab is for, as `say --task` does, so its turns count as that task's own run under the person's budget across tasks; without it a titled tab is a task named by its title. " +
       "It is refused, and nothing is opened, wherever `say` to that agent would be. The answer names the tab and its id",
     run: async (args) => {
       // --title anywhere before a `--`, as a pair; everything else after
@@ -482,12 +483,21 @@ const COMMANDS = {
         if (!title || title === "--") throw new Error('--title needs the name of the tab, quoted when it has spaces: --title "Setup"');
         rest.splice(at, joined ? 1 : 2);
       }
+      let task;
+      const taskEnd = rest.indexOf("--");
+      const taskAt = rest.findIndex((arg, i) => (taskEnd < 0 || i < taskEnd) && (arg === "--task" || arg.startsWith("--task=")));
+      if (taskAt >= 0) {
+        const joined = rest[taskAt].startsWith("--task=");
+        task = joined ? rest[taskAt].slice("--task=".length) : rest[taskAt + 1];
+        if (!task || task === "--") throw new Error('--task needs the name of the task, quoted when it has spaces: --task "QA pass"');
+        rest.splice(taskAt, joined ? 1 : 2);
+      }
       const ended = rest.indexOf("--");
       if (ended >= 0) rest.splice(ended, 1);
       const [target, ...words] = rest;
       const text = words.join(" ").trim();
       if (!target || !text) throw new Error("tab needs who it is for (an agent id, or me for yourself) and its first message");
-      const opened = await request("POST", "/api/agent/conversations", { to: target, text, ...(title ? { title } : {}) });
+      const opened = await request("POST", "/api/agent/conversations", { to: target, text, ...(title ? { title } : {}), ...(task ? { task } : {}) });
       return { ...opened, said: `Opened "${opened.title}" for ${opened.agent?.name ?? target} (conversation ${opened.taskId}).` };
     },
   },

@@ -34,6 +34,7 @@ import { join } from "node:path";
 import { readSaved, writeFileAtomic } from "./atomic-write.ts";
 import { DATA_DIR } from "./config.ts";
 import { newId } from "./contracts.ts";
+import type { ChainTask } from "./agent-chain.ts";
 
 export interface Routine {
   id: string;
@@ -109,6 +110,10 @@ export interface Routine {
    * routines it files. Absent once the person has filed, changed or run
    * it. Set by the server, never from a request body. */
   chain?: number;
+  /** The task it counts under (GitHub 596): the turn's own that filed it,
+   * else one of its own, so the person's budget across tasks reaches it
+   * rather than the chain limit alone. */
+  chainTask?: ChainTask;
   /** The last few runs, newest first. A routine you cannot inspect is a
    * routine you cannot trust: "did my 9am brief run, and what did it
    * say" is the first question anybody asks, and until now the honest
@@ -629,6 +634,7 @@ export class RoutineStore {
     if ("quiet" in patch) routine.quiet = patch.quiet || undefined;
     if ("briefOnly" in patch) routine.briefOnly = patch.briefOnly || undefined;
     if ("chain" in patch) routine.chain = patch.chain || undefined;
+    if ("chainTask" in patch) routine.chainTask = patch.chainTask || undefined;
     if ("failures" in patch) routine.failures = patch.failures || undefined;
     if ("failing" in patch) routine.failing = patch.failing;
     this.save();

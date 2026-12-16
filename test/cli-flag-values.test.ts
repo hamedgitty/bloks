@@ -106,4 +106,9 @@ test("say and tab take a dashed task or title, and -- ends their flags", async (
   assert.deepEqual(tab.sent, [{ method: "POST", path: "/api/agent/conversations", body: { to: "me", text: "hello", title: "--- notes" } }]);
   const literal = await bloks("tab", "me", "--", "--title", "is", "the", "message");
   assert.deepEqual(literal.sent[0]!.body, { to: "me", text: "--title is the message" });
+  // a tab can name the separate task it is for (GitHub 596)
+  const tasked = await bloks("tab", "me", "--title", "QA", "--task", "QA pass", "check the build");
+  assert.deepEqual(tasked.sent[0]!.body, { to: "me", text: "check the build", title: "QA", task: "QA pass" });
+  const joinedTask = await bloks("tab", "me", "--task=-review", "go");
+  assert.deepEqual(joinedTask.sent[0]!.body, { to: "me", text: "go", task: "-review" });
 });
