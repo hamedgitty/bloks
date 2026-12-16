@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { agentTurnLimit, chainAgentRefusal, chainName, chainExcerpt, chainLimitText, pastAgentLimit, validTurnLimit } from "../server/agent-chain.ts";
+import { agentTurnLimit, chainAgentRefusal, chainName, chainExcerpt, chainLimitText, MAX_AGENT_CHAIN_LIMIT, pastAgentLimit, validTurnLimit } from "../server/agent-chain.ts";
 import { heldMention, hopsNotice } from "../server/room-hops.ts";
 import { noticeFor } from "../src/lib/notify.ts";
 import { controlledChain } from "./helpers/agent-chain.ts";
@@ -13,7 +13,7 @@ import { startHarness } from "./helpers/server.ts";
 
 const garbage = ["abc", 0, -1, 1.5, true, [], {}, null, Number.MAX_SAFE_INTEGER + 1];
 /** Refused by the API; stored by hand, each reads as the bound. */
-const tooHigh = [51, 1000, Number.MAX_SAFE_INTEGER];
+const tooHigh = [MAX_AGENT_CHAIN_LIMIT + 1, 1000, Number.MAX_SAFE_INTEGER];
 const explanation = (text: string) => {
   assert.match(text, /: agents reached the limit of \d+ consecutive turns?\./);
   assert.match(text, /This limit helps prevent repeated messages from using up your plan\./);
@@ -58,18 +58,18 @@ for (const completed of [true, false]) test(completed
   assert.equal(noticeFor(notice, { focused: false, selectedId: "elsewhere", threadId: at.other.threadId, bot: at.other }), null, "the stop alone raised a desktop banner");
 });
 
-test("stored values never switch the limit off: malformed is twelve, past fifty is fifty", async () => {
+test("stored values never switch the limit off: malformed is twelve, past a hundred is a hundred", async () => {
   for (const value of [undefined, ...garbage]) {
     assert.equal(agentTurnLimit(value), 12, JSON.stringify(value));
     assert.equal(pastAgentLimit(13, agentTurnLimit(value)), true);
     assert.equal(validTurnLimit(value), false);
   }
   for (const value of tooHigh) {
-    assert.equal(agentTurnLimit(value), 50);
+    assert.equal(agentTurnLimit(value), MAX_AGENT_CHAIN_LIMIT);
     assert.equal(validTurnLimit(value), false);
   }
-  for (const value of [1, 12, 50]) { assert.equal(agentTurnLimit(value), value); assert.equal(validTurnLimit(value), true); }
-  for (const [value, read] of [...garbage.map((v) => [v, 12] as const), ...tooHigh.map((v) => [v, 50] as const)]) {
+  for (const value of [1, 12, 50, MAX_AGENT_CHAIN_LIMIT]) { assert.equal(agentTurnLimit(value), value); assert.equal(validTurnLimit(value), true); }
+  for (const [value, read] of [...garbage.map((v) => [v, 12] as const), ...tooHigh.map((v) => [v, MAX_AGENT_CHAIN_LIMIT] as const)]) {
     const home = mkdtempSync(join(tmpdir(), "bloks-stored-limit-"));
     mkdirSync(join(home, ".bloks"));
     writeFileSync(join(home, ".bloks/config.json"), JSON.stringify({ agents: { turnLimit: value } }));
@@ -79,7 +79,7 @@ test("stored values never switch the limit off: malformed is twelve, past fifty 
   }
 });
 
-test("config is validated before any section writes, refuses null and past fifty, and denies agents", async (t) => {
+test("config is validated before any section writes, refuses null and past the ceiling, and denies agents", async (t) => {
   const f = await controlledChain(t);
   assert.equal((await f.h.json("/api/config")).agents.turnLimit, 12);
   await f.limit(24);

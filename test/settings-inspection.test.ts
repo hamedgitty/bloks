@@ -25,7 +25,7 @@ test("the budget across separate tasks is none until the person allows one", () 
   assert.deepEqual(field(read(), "agents.taskBudget").saved, { status: "absent" });
   assert.equal(field(read(), "agents.taskBudget").control, "Settings > Behaviour");
   assert.deepEqual(field(read({ agents: { taskBudget: 40 } }), "agents.taskBudget").effective, { status: "value", value: 40 });
-  assert.deepEqual(field(read({ agents: { taskBudget: 400 } }), "agents.taskBudget").effective, { status: "value", value: 100 });
+  assert.deepEqual(field(read({ agents: { taskBudget: 400 } }), "agents.taskBudget").effective, { status: "value", value: 300 });
   for (const value of [null, 1, "40", true]) {
     assert.deepEqual(field(read({ agents: { taskBudget: value } }), "agents.taskBudget").effective, { status: "value", value: null });
   }
@@ -37,7 +37,7 @@ test("saved absent, null, false, zero and empty string stay distinguishable", ()
     assert.deepEqual(field(rows, "agents.turnLimit").saved, { status: "value", value });
     assert.deepEqual(field(rows, "agents.turnLimit").effective, { status: "value", value: 12 });
   }
-  assert.deepEqual(field(read({ agents: { turnLimit: 60 } }), "agents.turnLimit").effective, { status: "value", value: 50 });
+  assert.deepEqual(field(read({ agents: { turnLimit: 160 } }), "agents.turnLimit").effective, { status: "value", value: 100 });
   const rows = inspectWorkspaceSettings({ saved: { compaction: { beforeTurn: 0 } }, runtime: {},
     resolved: { beforeTurn: 0, beforeTurnAt: 0.4, stallMinutes: 0 }, redact: (s) => s });
   assert.deepEqual(field(rows, "compaction.beforeTurn").effective, { status: "value", value: 0 });
