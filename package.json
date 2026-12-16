@@ -50,6 +50,7 @@
     "screenshots": "node scripts/shoot-screenshots.mjs"
   },
   "dependencies": {
+    "@excalidraw/excalidraw": "0.18.1",
     "@fontsource-variable/inter": "^5.3.1",
     "@heroicons/react": "2.2.0",
     "@openuidev/lang-core": "1.3.0",

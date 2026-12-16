@@ -346,6 +346,20 @@ export const RULES: Rule[] = [
   // app on any device. The command reads the file, as the agent, and
   // sends its bytes; the route never reads a path it is given.
   { method: "POST", path: "/api/bots/:me/artifacts", why: "share one file into the conversation as a card the person can open, and get a link to it" },
+  // The Library (server/library-routes.ts): reading only, and only its
+  // own files and those of other agents the person kept, starred or put
+  // in a collection. Starring, collections and deleting are the person's;
+  // those routes are not on this list, and refuse an agent as well.
+  { method: "GET", path: "/api/library", why: "list the Library: its own files, the files of other agents the person kept (starred or in a collection), and the canvases" },
+  { method: "GET", path: "/api/library/read", why: "read one file in the Library: one of its own, or one the person kept" },
+  // Canvases, the workspace's shared boards (server/canvases.ts): reading
+  // one, starting one and adding to one. Renaming, deleting and moving
+  // what is on one by hand are the person's, and those routes refuse an
+  // agent too.
+  { method: "GET", path: "/api/canvases", why: "list the canvases" },
+  { method: "POST", path: "/api/canvases", why: "start a new canvas, by its name" },
+  { method: "GET", path: "/api/canvases/:id", why: "read a canvas: a few lines saying what is on it, and its elements" },
+  { method: "POST", path: "/api/canvases/:id/elements", why: "add notes, text, shapes, arrows between things, or a picture or file of its own to a canvas; whoever has it open sees them appear" },
   // One file or one text to the person's Telegram chat with this agent's
   // own bot, whatever started the turn. Its own bot and its own paired
   // chat only, and a file from its own folders only: the route judges the

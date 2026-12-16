@@ -25,13 +25,16 @@ import {
   closeSync,
   existsSync,
   fsyncSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
+  readSync,
   realpathSync,
   renameSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeSync,
   type ReadStream,
 } from "node:fs";
@@ -223,6 +226,13 @@ export function openArtifact(botId: string, name: string): OpenedArtifact | null
  * Capped, because a folder somebody cloned a repository into is still
  * somebody's folder and not a list for a phone. */
 export function listArtifacts(botId: string, cap = 500): ArtifactInfo[] {
+  return listArtifactsDated(botId, cap).map(({ at: _at, ...info }) => info);
+}
+
+/** The same list, each file with when it was last written, for the
+ * Library (server/library.ts), which sorts every agent's files together
+ * and has to say when each one changed. */
+export function listArtifactsDated(botId: string, cap = 500): Array<ArtifactInfo & { at: number }> {
   const root = realRoot(botId);
   const found: Array<ArtifactInfo & { at: number }> = [];
   const walk = (dir: string, prefix: string, depth: number) => {
@@ -249,7 +259,58 @@ export function listArtifacts(botId: string, cap = 500): ArtifactInfo[] {
     }
   };
   walk(root, "", 1);
-  return found.sort((a, b) => b.at - a.at).map(({ at: _at, ...info }) => info);
+  return found.sort((a, b) => b.at - a.at);
+}
+
+/**
+ * The first bytes of a shared file, for a preview of a text the Library
+ * draws without opening the file. Read from the file the name was judged
+ * as, like everything else here, and never more than `bytes` of it.
+ */
+export function artifactHead(botId: string, name: string, bytes = 2048): Buffer | null {
+  const found = holdArtifact(botId, name);
+  if (!found) return null;
+  try {
+    const head = Buffer.alloc(Math.max(0, Math.min(bytes, found.held.stat.size)));
+    const n = head.length ? readSync(found.held.fd, head, 0, head.length, 0) : 0;
+    return head.subarray(0, n);
+  } catch {
+    return null;
+  } finally {
+    closeHeld(found.held);
+  }
+}
+
+/**
+ * Takes one file out of an agent's directory, for the person deleting it
+ * from the Library. The name is judged as words, then what it names is
+ * looked at without following it: a link is removed as itself and never
+ * followed to whatever it points at, and the folder it sits in has to be
+ * the directory or inside it, as the folder really is. Only a file or a
+ * link goes; a folder is not a file anybody shared. Says whether it went.
+ */
+export function removeArtifact(botId: string, name: string): boolean {
+  if (!/^[\w-]+$/.test(botId)) return false;
+  const clean = safeName(name);
+  if (!clean) return false;
+  const root = realRoot(botId);
+  const parts = clean.split("/");
+  let folder: string;
+  try {
+    folder = realpathSync(join(root, ...parts.slice(0, -1)));
+  } catch {
+    return false;
+  }
+  if (folder !== root && !within(root, folder)) return false;
+  const target = join(folder, parts[parts.length - 1]);
+  try {
+    const stat = lstatSync(target);
+    if (!stat.isFile() && !stat.isSymbolicLink()) return false;
+    unlinkSync(target);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

@@ -508,6 +508,12 @@ export const PLACE_INDEX = [
     keywords: "memory memories remember forget notes journal undo shared memory topic files",
   },
   {
+    id: "library",
+    label: "appRail.library",
+    description: "places.library.about",
+    keywords: "library files documents artifacts deliverables reports decks sheets downloads starred star collections collection folders canvas canvases board whiteboard drawing",
+  },
+  {
     // not "plugins", which is Settings' own page of that name
     id: "plugins:apps",
     label: "common.plugins",

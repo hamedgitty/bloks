@@ -455,7 +455,7 @@ Approval: none needed.`,
   {
     id: "using-bloks",
     name: "Using Bloks",
-    description: "Read before acting on Bloks itself for the person: hiring, a new conversation tab or a handoff, rooms, routines, watchers, their list of things to do, sharing files, and what only the person can do",
+    description: "Read before acting on Bloks itself for the person: hiring, a new conversation tab or a handoff, rooms, routines, watchers, their list of things to do, sharing files, the Library and canvases, and what only the person can do",
     // Every command `bloks help` lists is named here, which
     // test/agent-tab.test.ts holds it to, so a command added to the CLI
     // without a line here fails the build rather than going unmentioned.
@@ -488,8 +488,9 @@ Not for: the work itself. Do what was asked; reach for these only when Bloks has
 
 ## Files, answers and the person
 - \`quiet\` accepts a quiet finish for the current eligible turn when nothing needs the person. Run it before writing text, then let the turn finish. A refused or uncertain call requires a substantive reply; use the legacy QUIET word only if the command is unavailable.
+- \`library\` lists the Library: your own files, the files of other agents the person kept (starred or in a collection), and the canvases; \`library read <name>\` reads one. \`canvas\` works on a canvas, a board the person draws on with you: \`canvas read <id>\` says what is on it with each thing's id, and \`canvas add <id> note "<words>"\` (or text, box, \`arrow <from> <to>\`, \`image <file>\`) puts something on it that appears where it is open. Stars, collections, renaming and deleting are the person's.
 - \`share <file>\` puts a file in the chat as a card and gives a link; \`telegram\` sends one to their Telegram chat with your bot; \`show\` answers with a chart or a table. When the person asks you to share a file by its path (a link they could not open from another device), share that exact file with \`share\`; if you cannot read it or it cannot be shared, say why instead.
-- \`terminal run <command>\` starts something that keeps running (a dev server, a watcher, tests the person wants to watch) in a terminal tab of your own beside the chat, where they can see it; your ordinary commands still run in your own shell. \`terminal read\`, \`list\` and \`stop\` act on your own tabs only, never the person's. \`dock show\` brings a panel in front of the person in this conversation (one of your shared files, the changes, the browser on a page, one of your tabs) when showing helps more than describing; say in your reply what you showed.
+- \`terminal run <command>\` starts something that keeps running (a dev server, a watcher, tests the person wants to watch) in a terminal tab of your own beside the chat, where they can see it; your ordinary commands still run in your own shell. \`terminal read\`, \`list\` and \`stop\` act on your own tabs only, never the person's. \`dock show\` brings a panel in front of the person in this conversation (one of your shared files, the changes, the browser on a page, one of your tabs, a canvas) when showing helps more than describing; say in your reply what you showed.
 - \`secret\` asks for a key through a secure field; never ask for one in the chat. \`note\` suggests a fact about the person for them to keep or not.
 - \`questions\` lists the questions you asked without waiting that nobody has answered. Once the person settles one some other way, \`unask <id>\` withdraws it, so it stops asking for them; nothing is answered for them.
 - \`memory\` and \`recall\` are your own notes and past conversations. \`skills\` and \`skill\` read the library; \`skill revise\` only proposes a change.
@@ -538,6 +539,9 @@ Claude Code compacts its own session when it fills. Settings, Behaviour can comp
 
 ## Memory and the nightly tidy
 Each agent's memory is plain Markdown (MEMORY.md and topic files) in its own folder. The Memory page holds every agent's files, the shared memory every agent reads, notes about the person and a journal of every change with undo. Each night between 01:00 and 05:00 memory is tidied: lines ending "(until YYYY-MM-DD)" go after that day, and the agent's engine merges and trims; a whole night undoes at once. Where: Memory (\`memory\`); Settings, Behaviour, Tidy memory every night (\`behaviour\`); notes they kept in Settings, About you (\`about-you\`). You: \`memory\` for your own; \`note\` suggests a fact for them to keep or not; \`settings propose memory.tidy\`. Only the person: the shared memory, keeping notes.
+
+## The Library and canvases
+The Library, on the rail, holds every agent's files in one place, newest first, as a grid or a list, sorted and filtered by agent, type and name. The person stars files, keeps them in collections of their own (the files stay where their agents saved them), opens, downloads and deletes them, and goes back to the conversation a file was carded in. Canvases are boards in the Library that the person and agents draw on together; one opens in the side panel too, and files drop onto it. Where: Library (\`library\`). You: \`library\` lists your files, the ones the person kept and the canvases; \`canvas\` reads one and adds to it; \`dock show canvas <id>\` shows one. Only the person: stars, collections, renaming and deleting.
 
 ## Recall
 Before a turn, an agent brings up what is relevant from its other conversations and says exactly what it was given. Its own search reaches its conversations, the rooms it is in and its memory. Where: Settings, Behaviour, Bring up other conversations (\`behaviour\`). You: \`recall <words>\`; \`settings propose recall.beforeTurn\`.

@@ -572,6 +572,9 @@ import {
 } from "./connections.ts";
 import { checkGitHubCli, execRunner, ghHint, GH_SETUP_GIT, GH_SIGN_IN, type GitHubCliStatus } from "./cli-plugins.ts";
 import { ExtensionStore, extensionsRoute } from "./extension-routes.ts";
+import { CanvasStore } from "./canvases.ts";
+import { LibraryIndex } from "./library.ts";
+import { libraryRoute, type LibraryDeps } from "./library-routes.ts";
 import { claimDataFolder, inUseMessage } from "./data-lock.ts";
 import { BRIEF_ASK, describe as describeRoutine, FAILS_TO_PAUSE, isQuiet as quietRoutine, isQuietReply, lastReportNote, MAX_ROUTINES, normalize as normalizeRoutine, nextScheduledAfter, lastScheduledBefore, promptTooLong, QUIET_ASK, QUIET_COMMAND_ASK, type Routine, RoutineStore, scheduleProblem, todoAsk } from "./routines.ts";
 import { catchUpText, engineIsFresh, freshTurnText } from "./turn-context.ts";
@@ -1211,9 +1214,9 @@ function dockAsk(
   body: Record<string, unknown>,
 ): { ask: { botId: string; threadId: string; panel: string; target?: Record<string, unknown> } } | { status: number; error: string } {
   const panel = typeof body.panel === "string" ? body.panel.trim().toLowerCase() : "";
-  const names: Record<string, string> = { files: "docs", file: "docs", docs: "docs", doc: "docs", changes: "changes", browser: "browser", terminal: "terminal", timeline: "trace", trace: "trace", computer: "computer" };
+  const names: Record<string, string> = { files: "docs", file: "docs", docs: "docs", doc: "docs", changes: "changes", browser: "browser", terminal: "terminal", timeline: "trace", trace: "trace", computer: "computer", canvas: "canvas" };
   const id = names[panel];
-  if (!id) return { status: 400, error: "dock show takes files, changes, browser, terminal, timeline or computer" };
+  if (!id) return { status: 400, error: "dock show takes files, changes, browser, terminal, timeline, computer or canvas" };
   const target = typeof body.target === "string" ? body.target.trim() : "";
   const line = Number(body.line);
   const at = Number.isInteger(line) && line > 0 && line < 10_000_000 ? line : undefined;
@@ -1234,6 +1237,11 @@ function dockAsk(
   if (id === "browser") {
     if (!/^https?:\/\//i.test(target) || target.length > 2000) return { status: 400, error: "dock show browser takes an http or https address" };
     return { ask: { ...ask, target: { kind: "page", url: target } } };
+  }
+  if (id === "canvas") {
+    // a canvas is the workspace's, so any agent may show one it can read
+    if (!canvasStore.exists(target)) return { status: 404, error: `there is no canvas ${target}: \`bloks canvas list\` lists them` };
+    return { ask: { ...ask, target: { kind: "canvas", id: target } } };
   }
   if (id === "terminal") {
     const session = /^[\w-]+$/.test(target) ? terminals.get(bot.id, target) : null;
@@ -3898,10 +3906,31 @@ async function checkEngineUpdates() {
 setTimeout(() => void checkEngineUpdates(), 20_000).unref?.();
 setInterval(() => void checkEngineUpdates(), 6 * 60 * 60_000).unref?.();
 
+/** The Library's own index (server/library.ts), made on first use: a file
+ * carded before the rest of the server has started is still noted. */
+let libraryIndexHeld: LibraryIndex | null = null;
+const libraryIndex = () => (libraryIndexHeld ??= new LibraryIndex(join(DATA_DIR, "library.json")));
+
+/** A file put in a conversation as a card: the Library keeps which
+ * conversation, so it can take the person back there. Not for a member's
+ * private conversation, which the owner's Library does not see. */
+function noteLibraryOrigin(threadId: string, message: SeenMessage) {
+  if (message.kind !== "artifact" || !message.artifact?.name || !message.id) return;
+  const botId = message.from ?? store.botByThread(threadId)?.id;
+  if (!botId || privateTo(threadId, botId)) return;
+  libraryIndex().noteOrigin(botId, message.artifact.name, { threadId, messageId: message.id, at: Date.now() });
+}
+
 function broadcast(payload: unknown) {
   // a routine or a watcher changed: a sleeping machine's next wake may too
   const kind = (payload as { kind?: unknown } | null)?.kind;
   if (kind === "routines" || kind === "watchers") nextDueChanged();
+  if (kind === "message") {
+    try {
+      const { threadId, message } = payload as { threadId: string; message: SeenMessage };
+      noteLibraryOrigin(threadId, message);
+    } catch {}
+  }
   // a run from a script reads what its conversations say off the same
   // frames the app does (server/runs.ts)
   if (kind === "message" && runs.active) {
@@ -11647,6 +11676,22 @@ async function fireAppTurn(w: Watcher, bot: BotRecord, text: string): Promise<{ 
 
 /** The installed workspace extensions (server/extension-routes.ts). */
 const extensionStore = new ExtensionStore(DATA_DIR);
+
+/** The workspace's canvases (server/canvases.ts). */
+const canvasStore = new CanvasStore(join(DATA_DIR, "canvases"));
+
+/** What the Library's routes need (server/library-routes.ts): the agents
+ * whose files it shows, which are every agent but a member's own, and a
+ * way to tell the windows when something in it changed. */
+function libraryDeps(agent: { botId: string } | null): LibraryDeps {
+  return {
+    index: libraryIndex(),
+    canvases: canvasStore,
+    agents: () => store.bots.filter((b) => !(b.solo && b.solo.by !== "owner")).map((b) => ({ id: b.id, name: b.name })),
+    agent,
+    changed: (what) => broadcast(what),
+  };
+}
 
 /**
  * An extension's words to one of the owner's agents, from a command the
@@ -30545,6 +30590,20 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       }
       broadcast({ kind: "memory.changed", botId: m[1], changes: 1 });
       return json(res, 200, { ok: true, topics: workspace.listMemoryTopics(m[1]) });
+    }
+
+    // ── the Library and its canvases (server/library-routes.ts) ──
+    // The owner's, from this computer or a device of their own, and an
+    // agent's on the few routes its rule list names (reading the Library,
+    // reading and adding to a canvas); never a member's.
+    if (path === "/api/library" || path.startsWith("/api/library/") || path === "/api/canvases" || path.startsWith("/api/canvases/")) {
+      if (!asAgent && (local ? namesMember() : !ownerDevice)) return json(res, 403, { error: "the Library is the owner's" });
+      const answered = await libraryRoute(method, path, url, (max) => readBody(req, max), (max) => readBytes(req, max), libraryDeps(asAgent ? { botId: asAgent.botId } : null));
+      if (answered && "bytes" in answered) {
+        res.writeHead(answered.status, { ...answered.headers, "content-length": String(answered.bytes.length) });
+        return void res.end(answered.bytes);
+      }
+      if (answered) return json(res, answered.status, answered.body);
     }
 
     // ── notes pinned to a place in a deliverable ──
