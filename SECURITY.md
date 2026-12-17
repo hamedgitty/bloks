@@ -251,8 +251,10 @@ turns an hour (`perHour`, `server/watchers.ts`). You set 1 to 30 on the
 watcher's page. Through an agent's credential the limit is at most the
 usual six (`agentPerHourCeiling`), so it can put back a limit it lowered
 but never pass six; a higher limit you set stays until it lowers it, and
-anything more is kept to that and the agent is told so. A finding
-past the limit waits for the next turn allowed rather than being dropped.
+anything more is kept to that and the agent is told so. Past the
+limit, the watcher acts only on what a look finds once the limit
+allows, so a brief finding can clear or be replaced before a turn
+starts.
 
 **The renderer is pinned to its own origin.** The packaged app serves its
 UI with a strict `Content-Security-Policy`: no remote script, no remote

@@ -513,9 +513,49 @@ function nextTurnAt(w: WatcherRow, now = Date.now()): number {
   return over < 0 ? now : recent[over] + HOUR;
 }
 
-/** A finding held back by the hourly limit: why, and when it gets its
- * turn, in the reader's own clock rather than the server's words. */
-function HeldBack({ w }: { w: WatcherRow }) {
+/** A failure this page has shown under a hold, per watcher: when the
+ * hold began and the latest failure under it. A change to the watcher
+ * clears its count of failures, and its looks can be late, fail to load
+ * or end in busy skips, so what the page showed stands until a newer
+ * look works or the hold ends. A page that never showed the failure
+ * (opened or reloaded since) and cannot load the looks has nothing to
+ * go on, and says nothing of it. */
+const failedUnderHold = new Map<string, { held: number; at: number }>();
+
+/** Whether the latest look under its hold that this page knows of
+ * failed, so what is there now is unknown. The last error cannot tell
+ * (it holds the hold's own words as often), and lastCheck moving on is
+ * no look that worked: a paused engine, a command waiting for approval
+ * and the chain limit move it without looking. Only a look that worked,
+ * in its looks (a busy skip is none), takes the failure back. */
+function useHeldLookFailed(w: WatcherRow, looks: Look[] | null): boolean {
+  const held = w.held;
+  let failedAt = -Infinity;
+  let workedAt = -Infinity;
+  if (held !== undefined) {
+    const latest = looks?.find((look) => look.outcome !== "busy" && look.at >= held);
+    if (latest?.outcome === "failed") failedAt = latest.at;
+    else if (latest) workedAt = latest.at;
+    // under a hold, failures counts looks since it began (the look that
+    // began it worked), the latest at lastCheck or before it
+    if ((w.failures ?? 0) > 0) failedAt = Math.max(failedAt, w.lastCheck ?? held);
+    const shown = failedUnderHold.get(w.id);
+    if (shown?.held === held) failedAt = Math.max(failedAt, shown.at);
+  }
+  const failed = failedAt > workedAt;
+  useEffect(() => {
+    if (failed && held !== undefined) failedUnderHold.set(w.id, { held, at: failedAt });
+    else failedUnderHold.delete(w.id);
+  }, [w.id, held, failed, failedAt]);
+  return failed;
+}
+
+/** A finding held back by the hourly limit: that it started no turn, and
+ * the earliest another can start, in the reader's own clock rather than
+ * the server's words. After a look that failed, what is there now is not
+ * known (useHeldLookFailed): it says so, and leaves the error to the looks
+ * below. */
+function HeldBack({ w, unknown }: { w: WatcherRow; unknown: boolean }) {
   const now = Date.now();
   const at = nextTurnAt(w, now);
   const started = w.fires.filter((f) => now - f.at < HOUR).length;
@@ -527,26 +567,34 @@ function HeldBack({ w }: { w: WatcherRow }) {
         <span className="text-muted-foreground">
           {at > now ? t("watchersTab.heldBackUntil", { count: started, time: clock(at) }) : t("watchersTab.heldBackSoon")}
         </span>
+        {unknown && <span className="text-warning">{t("watchersTab.heldBackLastLookFailed")}</span>}
       </div>
     </div>
   );
 }
 
-/** What its last looks found, newest first: a mark and a word for each
- * outcome, how long ago, and the line saying what or why. */
-function Looks({ w }: { w: WatcherRow }) {
+/** Its last looks, newest first, as the server last answered for this
+ * watcher, or null until it has. A slower answer to an earlier request is
+ * dropped, and one for another watcher is never taken for this one's. */
+function useLooks(id: string): Look[] | null {
   const { state } = useStore();
-  const [looks, setLooks] = useState<Look[] | null>(null);
-  const [all, setAll] = useState(false);
+  const [got, setGot] = useState<{ id: string; looks: Look[] } | null>(null);
   useEffect(() => {
     let live = true;
-    api(`/api/watchers/${w.id}/looks`)
-      .then((r) => live && setLooks(r.looks ?? []))
-      .catch(() => live && setLooks((was) => was ?? []));
+    api(`/api/watchers/${id}/looks`)
+      .then((r) => live && setGot({ id, looks: r.looks ?? [] }))
+      .catch(() => live && setGot((was) => (was?.id === id ? was : { id, looks: [] })));
     return () => {
       live = false;
     };
-  }, [w.id, state.ticks.watchers]);
+  }, [id, state.ticks.watchers]);
+  return got?.id === id ? got.looks : null;
+}
+
+/** What its last looks found, newest first: a mark and a word for each
+ * outcome, how long ago, and the line saying what or why. */
+function Looks({ w, looks }: { w: WatcherRow; looks: Look[] | null }) {
+  const [all, setAll] = useState(false);
   useEffect(() => setAll(false), [w.id]);
   const shown = looks && !all ? looks.slice(0, LOOKS_SHOWN) : (looks ?? []);
   const now = Date.now();
@@ -562,10 +610,9 @@ function Looks({ w }: { w: WatcherRow }) {
               const mark = LOOK[look.outcome] ?? LOOK.quiet;
               const Mark = mark.icon;
               const label = t(mark.label);
-              const more = [
-                look.count && look.count > 1 ? t("watchersTab.look.inARow", { count: look.count }) : null,
-                look.outcome === "held" && look.nextAt && look.nextAt > now ? t("watchersTab.look.nextTurnAt", { time: clock(look.nextAt) }) : null,
-              ].filter(Boolean);
+              const earliest =
+                look.outcome === "held" && look.nextAt && look.nextAt > now ? t("watchersTab.look.nextTurnAt", { time: clock(look.nextAt) }) : null;
+              const more = [look.count && look.count > 1 ? t("watchersTab.look.inARow", { count: look.count }) : null, earliest].filter(Boolean);
               return (
                 <li
                   key={`${look.at}-${look.outcome}`}
@@ -579,13 +626,15 @@ function Looks({ w }: { w: WatcherRow }) {
                         the line below says it where there is no other */}
                     <span className="sr-only sm:not-sr-only">{label}</span>
                   </span>
-                  <span className="min-w-0 flex-1 truncate">
+                  {/* what it saw is what gets cut short, never when another turn
+                      can start, which on a phone has a line of its own */}
+                  <span className={cn("flex min-w-0 flex-1 items-baseline gap-x-2", earliest && "max-sm:flex-col max-sm:items-start")}>
                     {look.detail ? (
-                      <span className="text-foreground">{look.detail}</span>
+                      <span className="min-w-0 max-w-full truncate text-foreground">{look.detail}</span>
                     ) : (
                       <span className="text-muted-foreground sm:hidden">{label}</span>
                     )}
-                    {more.length > 0 && <span className={cn("ml-2 text-muted-foreground", !look.detail && "sm:ml-0")}>{formatList(more as string[], { type: "unit" })}</span>}
+                    {more.length > 0 && <span className="max-w-full shrink-0 text-muted-foreground">{formatList(more as string[], { type: "unit" })}</span>}
                   </span>
                 </li>
               );
@@ -610,6 +659,11 @@ function Detail({ w, onChanged }: { w: WatcherRow; onChanged: () => void }) {
   const { state, dispatch } = useStore();
   const reduce = useReducedMotion();
   const bot = state.bots.find((b) => b.id === w.botId);
+  // one history for the looks below and the hold above
+  const looks = useLooks(w.id);
+  // here, not in the banner, so a failure shown while the banner is
+  // hidden (stopped for failing) is kept too
+  const lookFailed = useHeldLookFailed(w, looks);
   const [instruction, setInstruction] = useState(w.instruction);
   const [thread, setThread] = useState(w.thread ?? "");
   useEffect(() => setThread(w.thread ?? ""), [w.id, w.thread]);
@@ -788,11 +842,11 @@ function Detail({ w, onChanged }: { w: WatcherRow; onChanged: () => void }) {
       {/* a finding waiting for the hourly limit is said in the reader's
           words and clock, in place of the server's last error about it */}
       {w.held !== undefined && w.enabled && !w.failing ? (
-        <HeldBack w={w} />
+        <HeldBack w={w} unknown={lookFailed} />
       ) : (
         w.lastError && !w.failing && <div className="rounded-lg bg-warning/10 px-3 py-2 text-body text-warning">{w.lastError}</div>
       )}
-      <Looks w={w} />
+      <Looks w={w} looks={looks} />
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="secondary" size="sm" disabled={checking} onClick={check}>
           {checking ? <Loader2 size={13} className="animate-spin" /> : <Eye size={13} />} {t("watchersTab.checkNow")}

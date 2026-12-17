@@ -61,8 +61,8 @@ test("mayFire counts against the watcher's own limit, and a watcher from before 
   // for enough of them to age out
   const many = { fires: fires(8), perHour: 3 };
   assert.equal(nextAllowedAt(many, now), now - 15 * MIN + 60 * MIN);
-  assert.equal(heldBackWords(many, now), "Held back: it already started 8 turns in the last hour, and its limit is now 3. What it found waits for the next turn allowed, in 45 minutes.");
-  assert.match(heldBackWords({ fires: fires(1), perHour: 1 }, now), /^Held back: it already started 1 turn in the last hour\. .* in 55 minutes\.$/);
+  assert.equal(heldBackWords(many, now), "Held back: it already started 8 turns in the last hour, and its limit is now 3, so this finding started no turn. The earliest another can start is 45 minutes after its last check, and only if a look then still finds a change.");
+  assert.match(heldBackWords({ fires: fires(1), perHour: 1 }, now), /^Held back: it already started 1 turn in the last hour, so this finding started no turn\. .* is 55 minutes after its last check, /);
 });
 
 const cli = fileURLToPath(new URL("../bin/bloks.mjs", import.meta.url));
@@ -206,11 +206,11 @@ test("through the server: set, changed and shown, and a raised limit gives a hel
   writeFileSync(flag, "Acme replied.");
   const held = await h.json(`/api/watchers/${check.watcher.id}/check`, { method: "POST" });
   assert.equal(held.fired, false);
-  assert.match(held.note, /^Held back: it already started 6 turns in the last hour\. .* in 1\d minutes\.$/);
+  assert.match(held.note, /^Held back: it already started 6 turns in the last hour, so this finding started no turn\. The earliest another can start is 1\d minutes after its last check, and only if a look then still finds a change\.$/);
 
-  // lowered, it says how long the finding waits now
+  // lowered, it says how long after its last check another turn can start now
   const lowered = await h.json(`/api/watchers/${check.watcher.id}`, { method: "PATCH", body: JSON.stringify({ perHour: 4 }) });
-  assert.match(lowered.watcher.lastError, /started 6 turns in the last hour, and its limit is now 4\. .* in 2\d minutes\./);
+  assert.match(lowered.watcher.lastError, /started 6 turns in the last hour, and its limit is now 4, so this finding started no turn\. .* is 2\d minutes after its last check, /);
   assert.equal(existsSync(fake.heard) && /Acme replied/.test(readFileSync(fake.heard, "utf8")), false);
 
   // raised past what the hour started, the finding gets its turn now

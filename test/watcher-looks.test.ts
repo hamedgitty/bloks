@@ -174,7 +174,8 @@ test("bloks watch-history prints each look in local time, in words", async (t) =
   assert.equal(missing.status, 1);
   assert.match(missing.body.error, /needs a watcher id/);
   const help = (await runCli(["help"], home, url)).body.commands.find((c: any) => c.name === "watch-history");
-  assert.match(help.about, /held back by its hourly limit \(with when the next turn is allowed\)/);
+  assert.match(help.about, /held back by its hourly limit \(with the earliest time its limit allows another turn\)/);
+  assert.match(help.about, /a held finding may have cleared or changed since, so check again before acting on it/);
 });
 
 test("through the server: a look that fails is kept, the list stays light, and removing the watcher removes its looks", async (t) => {

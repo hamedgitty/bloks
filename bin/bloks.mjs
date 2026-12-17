@@ -548,14 +548,15 @@ const COMMANDS = {
     use: 'watch --folder <path> | --page <url> | --feed <url> | --check "<command>" | --arrive <place> | --leave <place> --do "<what to do when it changes>" [--name <name>] [--every <minutes>] [--mentions <text>] [--radius <metres>] [--per-hour <turns>] [--once] [--until <date and time>] [--thread <conversation>] [--rehearse]',
     about:
       "act when a folder, a web page or a feed changes, when a cheap check you wrote finds something, or when the person arrives at or leaves a place: " +
-      "--check runs a command every --every minutes without waking you. Its first run is a baseline and never acts; after that it acts only on a new finding, " +
-      "an exit 0 whose output differs from the last run's or that follows an exit 1 (what it prints is passed on). Exit 1 means nothing to do, and the same output again is not news, " +
-      "so a command that always exits 0 the same way (such as true) never acts. A watcher is not a timer: to be woken every so often, file a check-in with routine --every. " +
+      "--check runs a command every --every minutes without waking you. Its first run is a baseline and never acts; after that it acts only on a new finding: " +
+      "an exit 0 whose output differs from the baseline's, or any exit 0 when the baseline is an exit 1 (what it prints is passed on). Exit 1 means nothing to do, and an exit 0 that prints the same as an exit 0 baseline is not news, " +
+      "so a command that always exits 0 the same way (such as true) never acts. A run held back by the hourly limit, or one that fails, leaves the baseline unchanged, " +
+      "so only a fresh run that still finds a change acts; any other run becomes the new baseline. A watcher is not a timer: to be woken every so often, file a check-in with routine --every. " +
       "Unless you may run commands without asking, the person approves the command before it runs. " +
       '--arrive and --leave take a place as their iPhone names it ("Toronto", "Shinjuku, Tokyo") or as latitude,longitude with --radius in metres (500 unless said); ' +
       "it acts when their phone next says where they are, needs location sharing on there, and a place by coordinates needs Exact position on. " +
       "--once is done after acting once; --until stops it at a time, such as 2026-10-24T18:00, when its purpose runs out. " +
-      "--per-hour sets the most turns it starts in an hour, 1 to 6 (6 unless said; a higher limit the person set stays until you lower it, and only the person can allow more, up to 30); a finding past it waits for the next turn allowed, never dropped. " +
+      "--per-hour sets the most turns it starts in an hour, 1 to 6 (6 unless said; a higher limit the person set stays until you lower it, and only the person can allow more, up to 30). Past it, the watcher acts only on what a look finds once the limit allows: a brief finding can disappear or be replaced before a turn starts, so it does not catch every occurrence. " +
       "The instruction (--do) and folder, page or feed target can each be up to 1,000 characters; a check command can be up to 500. Longer text is refused, not cut. " +
       "Its turns come to your first conversation, where the person talks to you; --thread sends them to another, by its title (made if missing) or its id",
     run: async (args) => {
@@ -666,8 +667,9 @@ const COMMANDS = {
   "watch-history": {
     use: "watch-history <watcher-id>",
     about:
-      "what one of your watchers' last fifty looks found, newest first: a turn started, nothing new, held back by its hourly limit (with when the next turn is allowed), " +
-      "skipped while you were busy, or failed, each with a short line saying what or why. Looks alike in a row are one entry with how many and since when",
+      "what one of your watchers' last fifty looks found, newest first: a turn started, nothing new, held back by its hourly limit (with the earliest time its limit allows another turn), " +
+      "skipped while you were busy, or failed, each with a short line saying what or why. Looks alike in a row are one entry with how many and since when. " +
+      "Each entry is what that look saw at the time, not how things are now: a held finding may have cleared or changed since, so check again before acting on it",
     run: async (args) => {
       const [id] = positional(args);
       if (!id) throw new Error("watch-history needs a watcher id, from `watchers`");

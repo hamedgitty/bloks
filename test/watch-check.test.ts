@@ -127,7 +127,7 @@ describe("a check that can never act (GitHub 424)", () => {
     assert.match(CONSTANT_CHECK_NOTE, /routine --every/);
   });
 
-  test("the agent help says the first run is a baseline, only a new finding acts, and points interval wakes at a check-in", () => {
+  test("the agent help says the first run is a baseline, only a new finding acts, a held or failed run leaves the baseline, and points interval wakes at a check-in", () => {
     const home = mkdtempSync(join(tmpdir(), "bloks-check-help-"));
     try {
       const cli = fileURLToPath(new URL("../bin/bloks.mjs", import.meta.url));
@@ -137,7 +137,13 @@ describe("a check that can never act (GitHub 424)", () => {
       const watch = commands.find((c: any) => c.name === "watch").about;
       assert.match(watch, /first run is a baseline and never acts/);
       assert.match(watch, /acts only on a new finding/);
-      assert.match(watch, /the same output again is not news/);
+      assert.match(watch, /any exit 0 when the baseline is an exit 1/);
+      assert.match(watch, /Exit 1 means nothing to do, and an exit 0 that prints the same as an exit 0 baseline is not news/);
+      // compared with the result it kept, not the last run: a held or
+      // failed run moves nothing, and only a fresh one that qualifies acts
+      assert.match(watch, /A run held back by the hourly limit, or one that fails, leaves the baseline unchanged, so only a fresh run that still finds a change acts/);
+      assert.match(watch, /any other run becomes the new baseline/);
+      assert.doesNotMatch(watch, /last run|same output again/, "the help compares with the last run again");
       assert.match(watch, /not a timer: to be woken every so often, file a check-in with routine --every/);
       assert.doesNotMatch(watch, /exit 0 means act/, "the old reading of exit 0 as act every run is back");
       assert.match(commands.find((c: any) => c.name === "routine").about, /check-in is how you are woken every so often/);
