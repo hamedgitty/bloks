@@ -22,8 +22,9 @@
 // fires at most once per quiet period and a few times an hour (six
 // unless it is set otherwise, thirty at most), and a folder change made
 // by the watcher's own agent while it works is not a change to react to.
-// A finding the hourly limit holds back waits for the next turn allowed;
-// it is never taken as seen and dropped.
+// A finding the hourly limit holds back is never taken as seen: the first
+// look the limit allows acts on what it finds then, so a finding that
+// cleared or changed meanwhile gets no turn of its own.
 //
 // A fourth kind is a check: a short command the agent wrote once, run on
 // a schedule without a model, so a turn is spent only when there is
@@ -40,7 +41,8 @@
 //   other      the check itself is broken, shown on the watcher
 //
 // and, as with every watcher, the first look only takes a baseline and
-// the same finding twice in a row is not news.
+// a later look counts only a change from the baseline, which a look the
+// hourly limit holds back, or one that fails, leaves as it was.
 //
 // A fifth kind is a place: the person arriving at one, or leaving it, as
 // their own iPhone says where they are (server/location.ts). It does not
@@ -349,9 +351,10 @@ export function runCheck(
 }
 
 /**
- * What one run of a check means, given what the last run saw. `seen` is
- * what to remember for next time; `what` is set when the agent should get
- * a turn; `error` when the check itself is broken.
+ * What one run of a check means, given the result the watcher last kept
+ * (a run held back by the hourly limit, or one that failed, keeps none).
+ * `seen` is what to remember for next time; `what` is set when the agent
+ * should get a turn; `error` when the check itself is broken.
  */
 export function checkOutcome(
   result: CheckResult,
@@ -537,16 +540,19 @@ export function nextAllowedAt(w: Pick<Watcher, "fires" | "perHour">, now: number
 }
 
 /** What a look held back by the cap says, as the watcher's last error:
- * why, and when what it found gets its turn. Minutes from now rather than
- * a clock time, since this machine's time zone need not be the reader's.
+ * why, that this finding started no turn, and the earliest another can
+ * start. The wait is counted from its last check, which the words are
+ * read beside, since a change of limit rewrites them after the look and
+ * they may be read later still; and in minutes rather than a clock time,
+ * since this machine's time zone need not be the reader's.
  * A limit just lowered below what the hour already started says so. */
-export function heldBackWords(w: Pick<Watcher, "fires" | "perHour">, now: number): string {
+export function heldBackWords(w: Pick<Watcher, "fires" | "perHour" | "lastCheck">, now: number): string {
   const n = perHourOf(w);
   const started = inLastHour(w, now).length;
   const turns = (count: number) => `${count} ${count === 1 ? "turn" : "turns"}`;
   const why = started > n ? `it already started ${turns(started)} in the last hour, and its limit is now ${n}` : `it already started ${turns(n)} in the last hour`;
-  const minutes = Math.max(1, Math.ceil((nextAllowedAt(w, now) - now) / 60_000));
-  return `Held back: ${why}. What it found waits for the next turn allowed, in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+  const minutes = Math.max(1, Math.ceil((nextAllowedAt(w, now) - (w.lastCheck ?? now)) / 60_000));
+  return `Held back: ${why}, so this finding started no turn. The earliest another can start is ${minutes} ${minutes === 1 ? "minute" : "minutes"} after its last check, and only if a look then still finds a change.`;
 }
 
 /** What the agent is told. */
