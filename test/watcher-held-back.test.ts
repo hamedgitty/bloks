@@ -266,7 +266,7 @@ test("a look held back by the hourly cap keeps the finding as news, for every ki
   assert.equal(earlier.length, 6);
 });
 
-test("when a held finding gets its turn, in words that need no time zone", () => {
+test("when its limit next allows a turn, in words that need no time zone", () => {
   const now = Date.UTC(2026, 10, 5, 12, 0);
   const at = (minutesAgo: number) => ({ at: now - minutesAgo * MIN, summary: "s" });
   // room already: now
@@ -276,6 +276,9 @@ test("when a held finding gets its turn, in words that need no time zone", () =>
   assert.equal(nextAllowedAt(six, now), now + 10 * MIN);
   assert.equal(mayFire(six, now), false);
   assert.equal(mayFire(six, now + 10 * MIN), true);
-  assert.equal(heldBackWords(six, now), "Held back: it already started 6 turns in the last hour. What it found waits for the next turn allowed, in 10 minutes.");
-  assert.match(heldBackWords({ fires: [at(5), at(15), at(20), at(30), at(40), at(59.9)] }, now), /in 1 minute\.$/);
+  assert.equal(heldBackWords(six, now), "Held back: it already started 6 turns in the last hour, so this finding started no turn. The earliest another can start is 10 minutes after its last check, and only if a look then still finds a change.");
+  assert.match(heldBackWords({ fires: [at(5), at(15), at(20), at(30), at(40), at(59.9)] }, now), / is 1 minute after its last check, /);
+  // counted from its last check, which a change of limit leaves where it
+  // was, so the words read the same when they are rewritten or read later
+  assert.match(heldBackWords({ ...six, lastCheck: now - 5 * MIN }, now), / is 15 minutes after its last check, /);
 });

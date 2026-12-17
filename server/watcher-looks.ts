@@ -32,9 +32,10 @@ export interface Look {
   at: number;
   /** fired: it started a turn (or queued one behind a busy conversation,
    * or a rehearsal); quiet: nothing new, its first look's baseline among
-   * them; held: a finding past its hourly limit, kept for the next turn
-   * allowed; busy: skipped while its agent worked, so nothing was used
-   * up; failed: the look itself went wrong. */
+   * them; held: a finding past its hourly limit, not taken as seen, so
+   * a later look acts on it only if it is still there; busy: skipped
+   * while its agent worked, so nothing was used up; failed: the look
+   * itself went wrong. */
   outcome: LookOutcome;
   /** One line: the first of what it found, the error, or why it skipped. */
   detail?: string;

@@ -3310,7 +3310,8 @@ as the change, optionally only when it mentions something) or a feed
 its `every`. A check (`kind: "check"`) runs a command on its `every`:
 exit 0 is a finding, passed on with what it printed, and exit 1 is
 nothing (`checkOutcome`). A first look is a baseline, and a check counts
-only a new finding, so one that always exits 0 the same way never acts;
+only a finding new against the result it last kept (a held or failed run
+keeps none), so one that always exits 0 the same way never acts;
 filing or changing a check to an obvious no-op (`true`, `:`, `exit 0`)
 answers with a note saying so and pointing at a check-in routine
 (`constantCheck`), since a watcher is not a timer. A change becomes a turn in the
@@ -3327,10 +3328,23 @@ than one look an hour, or a finding held now). `fires` keeps the newest thirty,
 enough to count the highest limit. A look the cap holds back does not
 take what it saw as seen: the watcher is marked `held`, the minute tick
 looks again as soon as the hour allows (`nextAllowedAt`, also a sleeping
-machine's next wake), and the finding is still news then (GitHub 496).
-A place crossing held that way counts as fresh from when it was first
-held. A limit raised past what the hour started gives a held finding its
-turn at once.
+machine's next wake), and a finding still there is still news then
+(GitHub 496). That look acts on what it finds: a finding that cleared
+gets no turn, a newer one takes its place, and a failed look keeps the
+hold and goes back to the watcher's own spacing. A place crossing held
+that way counts as fresh from when it was first held. A limit raised
+past what the hour started looks again at once. The held words
+(`heldBackWords`) count the wait from `lastCheck`, since a change of
+limit rewrites them later. The page says when the latest look under
+a hold failed, so what is there now is unknown, from `failures`, from
+its looks (the newest since the hold began that was not a busy skip)
+and from a failure it showed earlier under the same hold, since a
+change to the watcher clears `failures` and the looks can be late or
+fail to load. Only a newer look that worked, or the hold's end, takes
+that back: `lastCheck` also moves without a look (a paused engine, a
+command waiting for approval, the chain limit), and `lastError` holds
+the hold's words as well. A page that never showed the failure and
+cannot load the looks has nothing to go on and says nothing.
 
 Each watcher keeps its last fifty looks (`server/watcher-looks.ts`):
 when, the outcome (`fired`, `quiet`, `held` with `nextAt`, `busy` for a
