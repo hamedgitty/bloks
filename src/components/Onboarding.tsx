@@ -108,6 +108,12 @@ const ENGINES: Array<{
     want: "onboarding.engine.pi.want",
   },
   {
+    kind: "omp",
+    name: "Oh My Pi",
+    have: "onboarding.engine.omp.have",
+    want: "onboarding.engine.omp.want",
+  },
+  {
     kind: "antigravity",
     name: "Antigravity",
     have: "onboarding.engine.antigravity.have",

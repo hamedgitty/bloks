@@ -342,6 +342,7 @@ export const LINE_HOSTS: Record<string, readonly string[] | null> = {
   grokCli: ["api.x.ai", "grok.com", "accounts.x.ai", "auth.x.ai"],
   opencode: null,
   pi: null,
+  omp: null,
 };
 
 /** Whether this engine can work with the container's network off. */
@@ -820,6 +821,7 @@ const SIGN_IN_COMMANDS: Record<string, string> = {
   commandcode: "command-code login",
   devin: "devin auth login",
   pi: "pi",
+  omp: "omp login",
   antigravity: "agy",
 };
 

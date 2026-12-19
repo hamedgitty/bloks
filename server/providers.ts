@@ -480,4 +480,13 @@ export const CLI_PROVIDERS = [
     signInHint: "Run pi (or pi-acp --terminal-login) and configure providers/login",
     docsUrl: "https://pi.dev/docs/latest",
   },
+  {
+    kind: "omp",
+    name: "Oh My Pi",
+    command: "omp",
+    auth: "cli" as const,
+    keyHint: installHint("omp", "Install it with the button above, or follow the Oh My Pi install guide"),
+    signInHint: "Run omp login to connect a model provider",
+    docsUrl: "https://omp.sh/docs/install",
+  },
 ];

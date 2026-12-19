@@ -620,6 +620,7 @@ const BUILT_IN_CLI_INSTANCES: InstanceConfigMap = {
   cline: { driver: "cline" },
   antigravity: { driver: "antigravity" },
   pi: { driver: "pi" },
+  omp: { driver: "omp" },
   computer: { driver: "boxAgent" },
 };
 
