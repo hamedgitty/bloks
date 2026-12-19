@@ -62,7 +62,7 @@ tool calls and permission requests.
 JSON-RPC protocol that agent CLIs speak so editors can drive them, so one
 implementation serves any agent that speaks it. Gemini CLI was the first;
 OpenCode, Command Code (`command-code acp`), Devin (`devin acp`), the Grok
-CLI, Pi, Cursor (`cursor-agent acp`) and Cline (`cline --acp`) followed.
+CLI, Pi, Oh My Pi (`omp acp`), Cursor (`cursor-agent acp`) and Cline (`cline --acp`) followed.
 Adding another is an entry in `ACP_SPECS`, which can also say how the CLI
 reports its sign-in (`signInCheck`, a command, for Cursor's keychain login
 and Devin's `devin auth status`), which ACP auth method to call before a

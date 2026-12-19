@@ -98,6 +98,19 @@ describe("engine setup", () => {
       assert.ok(res.setup.codex.signIn);
     });
 
+    test("Oh My Pi is available in setup, sign-in and the engine update catalog", async () => {
+      const { setup } = await h.json("/api/engines/setup");
+      const { providers } = await h.json("/api/providers");
+      const { instances } = await h.json("/api/instances");
+      assert.equal(setup.omp.install, installCommand("omp"));
+      assert.equal(setup.omp.signIn, "omp login");
+      assert.equal(engineSetupView("win32").setup.omp.install, installCommand("omp", "win32"));
+      assert.equal(engineSetupView("win32").updates.omp, "omp update");
+      assert.deepEqual(ENGINE_PACKAGES.omp, { pkg: "@oh-my-pi/pi-coding-agent", cli: "omp", update: "omp update" });
+      assert.equal(providers.find((provider: { kind: string }) => provider.kind === "omp")?.command, "omp");
+      assert.ok(instances.some((instance: { driverKind: string }) => instance.driverKind === "omp"));
+    });
+
     test("nothing from the network may install software or open Terminal", async () => {
       for (const path of ["/api/engines/claudeAgent/install", "/api/engines/claudeAgent/signin"]) {
         const remote = await h.fetchRemote(path, { method: "POST", body: "{}" });

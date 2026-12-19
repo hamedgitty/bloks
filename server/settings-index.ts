@@ -155,7 +155,7 @@ export const SETTINGS_PAGE_INDEX = [] = [
     label: "settingsPages.engines.label",
     description: "settingsPages.engines.description",
     keywords:
-      "engines models providers claude codex gemini grok cursor cline commandcode command code devin opencode openai api key cli sign in bloks ai endpoints headers pause speed path",
+      "engines models providers claude codex gemini grok cursor cline commandcode command code devin opencode oh my pi omp openai api key cli sign in bloks ai endpoints headers pause speed path",
     keywordsKey: "settingsPages.engines.keywords",
     rows: [
       "settingsPages.engines.row.yourEngines",

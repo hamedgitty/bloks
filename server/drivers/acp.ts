@@ -61,6 +61,7 @@ import { TurnProcess } from "./turn-process.ts";
 import { screenServers } from "./screen-servers.ts";
 import { ALL_SCREENS, NO_SCREENS } from "../screens.ts";
 import { isolatedOpencodeEnv, isolatedOpencodePaths, seedOpencodeSignIns } from "../opencode-setup.ts";
+import { MAX_ACP_FORM_MESSAGE_CHARS } from "../limits.ts";
 
 export interface AcpSpec {
   kind: string;
@@ -84,6 +85,8 @@ export interface AcpSpec {
   modelLabel?: (label: string) => string;
   /** This agent carries choice questions in ACP permission requests. */
   questionRequests?: boolean;
+  /** This agent uses ACP forms for tool confirmations and choices. */
+  formElicitation?: boolean;
   /** Inherited env vars to strip before spawning. A CLI that owns its own
    * subscription login can silently flip to pay-as-you-go billing if a
    * same-vendor API key leaks through. */
@@ -1174,6 +1177,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
           onRequest: (msg) => {
             if (state.settled) return;
             if (msg.method === "session/request_permission") handlePermission(msg);
+            else if (spec.formElicitation && msg.method === "elicitation/create") handleElicitation(msg);
             else rpc.replyError(msg.id, -32601, "not supported by this client");
           },
           onNotify: (msg) => {
@@ -1315,6 +1319,47 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
           settleDone = settleWithGroupCleanup(owner, finalOk, finalReason, state.text, graceful);
           return settleDone;
         };
+
+        function handleElicitation(msg: any) {
+          const { mode, message, requestedSchema } = msg.params ?? {};
+          const properties = requestedSchema?.properties ?? {};
+          const field = properties.value;
+          const confirm = field?.type === "boolean";
+          const choices: string[] = field?.type === "string" && Array.isArray(field.enum)
+            ? field.enum.filter((value: unknown) => typeof value === "string" && value.length > 0 && value.length <= 160)
+            : [];
+          const validChoice = choices.length > 0 && choices.length <= 5 && choices.length === field.enum.length
+            && new Set(choices.map((choice) => choice.toLowerCase())).size === choices.length;
+          // A single confirmation or a listed choice fits a Bloks card.
+          // Other forms, especially URLs and free-form input, stay out of it.
+          if (state.stopping || mode !== "form" || typeof message !== "string" || !message.trim()
+            || message.length > MAX_ACP_FORM_MESSAGE_CHARS || requestedSchema?.type !== "object"
+            || Object.keys(properties).length !== 1 || !(confirm || validChoice)) {
+            return rpc.reply(msg.id, { action: "cancel" });
+          }
+          const requestId = newId();
+          const finish = (behavior: string, answer?: string, source = "user") => {
+            if (!asks.delete(requestId)) return;
+            clearTimeout(timer);
+            lastSign = Date.now();
+            const choice = behavior === "answer" ? choices.find((value) => value.toLowerCase() === answer?.trim().toLowerCase()) : undefined;
+            const accepted = confirm ? behavior === "allow" : choice !== undefined;
+            rpc.reply(msg.id, accepted ? { action: "accept", content: { value: confirm ? true : choice } } : { action: "decline" });
+            emit({ ...base(threadId, turnId), type: "request.resolved", requestId, behavior: accepted ? (confirm ? "allow" : "answer") : "deny", source });
+          };
+          const timer = setTimeout(() => finish("deny", undefined, "timeout"), 15 * 60_000);
+          timer.unref?.();
+          asks.set(requestId, finish);
+          emit({
+            ...base(threadId, turnId),
+            type: "request.opened",
+            requestId,
+            requestType: confirm ? "permission" : "question",
+            tool: confirm ? "acp_confirmation" : "ask_user",
+            summary: message,
+            ...(confirm ? {} : { choices }),
+          });
+        }
 
         // ── agent asks the user for permission ──
         function handlePermission(msg: any) {
@@ -1641,7 +1686,10 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
 
         (async () => {
           try {
-            const hello: any = await within(rpc.request("initialize", CLIENT_HELLO), "starting up", spec.name);
+            const client = spec.formElicitation
+              ? { ...CLIENT_HELLO, clientCapabilities: { ...CLIENT_HELLO.clientCapabilities, elicitation: { form: {} } } }
+              : CLIENT_HELLO;
+            const hello: any = await within(rpc.request("initialize", client), "starting up", spec.name);
             await authenticateIfAsked(spec, hello, rpc);
             // An agent that says it takes pictures in a prompt is sent the
             // turn's own (GitHub 365). One that does not still has their
@@ -2307,6 +2355,36 @@ export const ACP_SPECS: readonly AcpSpec[] = [
     // stopped; neither is the reply
     statusText: /^(?:Retrying(?: \(attempt \d+\/\d+, waiting \d+s\))?\.\.\.|Retry finished, resuming\.)$/,
     turnError: (sessionId, since) => piTurnError(sessionId, since),
+    models: {
+      default: "auto",
+      options: [{ id: "auto", label: "Auto" }],
+    },
+  },
+  {
+    kind: "omp",
+    name: "Oh My Pi",
+    command: "omp",
+    args: ["acp"],
+    // The person's OMP configuration may default to yolo. Let Bloks
+    // decide approvals unless the owner explicitly chose Full Access.
+    turnArgs: ({ fullAccess }) => ["--approval-mode", fullAccess ? "yolo" : "always-ask"],
+    formElicitation: true,
+    minVersion: "19.4.0",
+    install: installCommand("omp")!,
+    signIn: "run `omp login` in a terminal to connect a model provider",
+    // The credential database can exist even when no account is connected.
+    // OMP can instead say whether it has usable models without sharing keys.
+    signInCheck: {
+      args: ["models", "--json", "--no-extensions"],
+      signedOut: /"models"\s*:\s*\[\s*\]/,
+      signedIn: /"models"\s*:\s*\[\s*\{/,
+    },
+    probeModels: true,
+    reprobeCatalog: true,
+    effortOption: "thought_level",
+    effortDefault: "auto",
+    efforts: EFFORTS,
+    keepResumedEffort: true,
     models: {
       default: "auto",
       options: [{ id: "auto", label: "Auto" }],
