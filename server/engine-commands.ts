@@ -22,7 +22,8 @@
  * Grok CLI      x.ai/cli/install.ps1, whose header gives its usage
  * Cursor        cursor.com/docs/cli/installation (install?win32=true)
  * Command Code  commandcode.ai/docs (`npm install -g command-code`)
- * Devin         docs.devin.ai/cli (install.sh, setup.ps1) */
+ * Devin         docs.devin.ai/cli (install.sh, setup.ps1)
+ * Oh My Pi      omp.sh/docs/install (native installer, `omp update`) */
 interface EngineLines {
   /** macOS and Linux, run in Terminal. */
   posix: string;
@@ -42,6 +43,7 @@ const INSTALL: Record<string, EngineLines> = {
     posix: "npm i -g --prefix ~/.local --ignore-scripts @earendil-works/pi-coding-agent pi-acp",
     windows: "npm install -g --ignore-scripts @earendil-works/pi-coding-agent pi-acp",
   },
+  omp: { posix: "curl -fsSL https://omp.sh/install | sh", windows: "irm https://omp.sh/install.ps1 | iex" },
   antigravity: {
     posix: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
     windows: "irm https://antigravity.google/cli/install.ps1 | iex",
@@ -63,6 +65,7 @@ const WINDOWS_UPDATE: Record<string, string> = {
   cline: "npm install -g cline@latest",
   pi: "npm install -g --ignore-scripts @earendil-works/pi-coding-agent@latest pi-acp@latest",
   commandcode: "npm install -g command-code@latest",
+  omp: "omp update",
 };
 
 /** The line that installs this engine on a computer of this kind. */

@@ -138,3 +138,6 @@ export function clampList(value: unknown, max: number, count: number): string[] 
     .slice(0, count);
   return out.length ? out : undefined;
 }
+
+/** Maximum text copied from an ACP form into a request card. */
+export const MAX_ACP_FORM_MESSAGE_CHARS = 4_000;
