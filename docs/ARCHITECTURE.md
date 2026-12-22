@@ -5152,7 +5152,8 @@ The authority is the message, read by the server as stored
   refused.
 - Once: the answer is kept on the message (`Message.modelInstruction`,
   server written), so a second call for it changes nothing and answers
-  the first result again, with `again`.
+  the first result again, with `again` and a line in front that says it
+  is the earlier result and from when (`earlierAnswer`).
 
 `parseInstruction` reads the words with fixed rules, in English and
 Ukrainian, typed or dictated: "change/update/switch/move/set [all |

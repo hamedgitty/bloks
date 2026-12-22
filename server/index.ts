@@ -30,7 +30,7 @@ import { SettingsPages, type SettingsCategory } from "./settings-pages.ts";
 import { openCard, placeOf, say, where } from "./where.ts";
 import { MAX_WHY, PROPOSABLE, proposable, readValue, refusal as proposalRefusal, valueLabel, type ProposalCard, type ProposalState } from "./settings-proposals.ts";
 import { blockers as modelBlockers, changeWords, readModelProposal, type ModelProposalCard, type ModelWorld } from "./model-proposals.ts";
-import { instructionMessage, parseInstruction, planInstruction } from "./model-instructions.ts";
+import { earlierAnswer, instructionMessage, parseInstruction, planInstruction } from "./model-instructions.ts";
 import { agentWrote, personsWords, startsChainOver } from "./said-by.ts";
 import { DEVICE_CATEGORIES, noStore, readReport, serveSettingsRead } from "./settings-read-http.ts";
 import { settingsCatalog } from "./settings-catalog.ts";
@@ -20433,8 +20433,8 @@ function applyModelInstruction(botId: string, laneId: string, rawId: unknown, se
   const ignored = extra.length ? { ignored: extra, ignoredNote: "Only the message id is read. Which agents and models change is what the owner's words say." } : {};
   if (message.modelInstruction) {
     // once per message: the first call's answer again, and nothing written
-    const was = message.modelInstruction;
-    return { status: was.status, body: { ...was.result, again: true, note: `${String(was.result.note ?? "")} This instruction was carried out already, at ${new Date(was.at).toISOString()}; nothing was changed again.`.trim(), ...ignored } };
+    const again = earlierAnswer(message.modelInstruction);
+    return { status: again.status, body: { ...again.body, ...ignored } };
   }
   const bot = store.bot(botId)!;
   const keep = (status: number, result: Record<string, unknown>) => {
