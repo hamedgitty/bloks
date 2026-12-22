@@ -30,7 +30,7 @@ import { SettingsPages, type SettingsCategory } from "./settings-pages.ts";
 import { openCard, placeOf, say, where } from "./where.ts";
 import { MAX_WHY, PROPOSABLE, proposable, readValue, refusal as proposalRefusal, valueLabel, type ProposalCard, type ProposalState } from "./settings-proposals.ts";
 import { blockers as modelBlockers, changeWords, readModelProposal, type ModelProposalCard, type ModelWorld } from "./model-proposals.ts";
-import { earlierAnswer, instructionMessage, parseInstruction, planInstruction } from "./model-instructions.ts";
+import { earlierAnswer, instructionMessage, parseInstruction, planInstruction, wordsRefusal } from "./model-instructions.ts";
 import { agentWrote, personsWords, startsChainOver } from "./said-by.ts";
 import { DEVICE_CATEGORIES, noStore, readReport, serveSettingsRead } from "./settings-read-http.ts";
 import { settingsCatalog } from "./settings-catalog.ts";
@@ -20466,6 +20466,10 @@ function applyModelInstruction(botId: string, laneId: string, rawId: unknown, se
   if (blocked.length) {
     return keep(409, { ok: false, stale: true, message: message.id, read: plan.read, error: `Nothing changed: ${blocked.join("; ")}. Run \`bloks models\` to see where each agent is now, and ask the owner again.` });
   }
+  // and the words this reading left out: one that could change the plan
+  // refuses all of it, and the agent is told why
+  const unplain = wordsRefusal(parsed, plan.changes, world, bot.name);
+  if (unplain) return keep(200, { ok: false, ask: true, message: message.id, note: unplain });
   // only the primary model, on the engine each is on: the rest of every
   // agent (effort, backup, accounts, permissions) is not in the patch
   const changed = store.patchBots(plan.changes.map((t) => ({ id: t.botId, patch: { modelSelection: oneModel({ ...store.bot(t.botId)!.modelSelection, instanceId: t.from.instanceId, model: t.to.model } as ModelSelection) } })));

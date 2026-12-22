@@ -6,6 +6,7 @@
 // agent's own conversation, recent, newest, unedited, once; the words are
 // read by rules that never carry out a question, a negation, a condition,
 // a quote or reported speech, and never widen an exception to everyone;
+// a word those rules leave out stops all of it when it could count;
 // only the primary model changes, on the engine each agent is on, both
 // models ones that engine takes; "the new version" is only what Bloks'
 // catalog says; a change set that no longer matches writes nothing; and
@@ -29,6 +30,7 @@ import {
   notOwners,
   parseInstruction,
   planInstruction,
+  wordsRefusal,
   type Instruction,
 } from "../server/model-instructions.ts";
 import { blockers, type EngineView, type ModelWorld } from "../server/model-proposals.ts";
@@ -354,6 +356,186 @@ describe("whose words, where and when", () => {
   });
 });
 
+describe("the words the reading leaves out", () => {
+  const EX: EngineView = { id: "ex", name: "Example", enabled: true, default: "example-v1", options: [{ id: "example-v1" }, { id: "example-v2" }] };
+  /** Agents on Claude Opus 5, or on the model given with the name. */
+  const team = (agents: Array<string | [string, string, string]>, engines: EngineView[] = [CLAUDE, CODEX, EX]): ModelWorld => ({
+    agents: agents.map((a, i) => {
+      const [name, instanceId, model] = typeof a === "string" ? [a, "claude", "claude-opus-5"] : a;
+      return { id: `agent-${i}`, name, selection: { instanceId, model } };
+    }),
+    engines,
+  });
+  const TEAM = team(["Ada", "Ben", "Cy", "Ада", "Бен", ["Dee", "codex", "gpt-5"], ["Eve", "claude", "claude-sonnet-5"], ["Xen", "ex", "example-v1"]]);
+
+  /** Why words that make a plan are not written, or null when they are.
+   * Without a change planned there is nothing to stop, and nothing to test. */
+  const stops = (text: string, world = TEAM, heard = "Ada") => {
+    const parsed = parseInstruction(text);
+    assert.ok(parsed.ok, `${text}: ${JSON.stringify(parsed)}`);
+    const p = planInstruction(parsed.instruction, world);
+    assert.ok(p.ok && p.changes.length, `${text}: changes nothing anyway: ${JSON.stringify(p)}`);
+    return wordsRefusal(parsed, p.changes, world, heard);
+  };
+  const written = (texts: string[], world?: ModelWorld, heard?: string) => {
+    for (const text of texts) assert.equal(stops(text, world, heard), null, text);
+  };
+  const stopped = (why: RegExp, texts: string[], world?: ModelWorld, heard?: string) => {
+    for (const text of texts) assert.match(stops(text, world, heard) ?? "written", why, text);
+  };
+
+  test("what the documentation, the command and these tests say it does is still written", () => {
+    written([
+      "Switch all agents from Opus 5 to Opus 5.5", "change every primary on example-v1 to example-v2", "switch all opus 5 agents to opus 5.5", "switch to opus 5.5 for all agents",
+      "Switch Ada and Ben to claude-opus-5-5", "Update all models to the new version", "upgrade everyone to the latest", "upgrade all agents", "upgrade all",
+      "Hey Ada. OK so please switch all my agents' models from sonnet 5 to opus 5.5 and tell me what changed. Thanks!", "switch all agents from “opus 5” to `opus 5.5`",
+      "move everyone but Ada and Ben from opus 5 to opus 5.5", "switch everyone except for Ben, Cy and Dee to opus 5.5", "Hey Ada. Please switch everyone except Dee from Opus 5 to Opus 5.5, thanks",
+      "Онови всі моделі до нової версії", "Переведи всіх агентів з opus 5 на opus 5.5", "Я хочу, щоб ти змінив моделі всім агентам на opus 5.5",
+      "Переключи Аду та Бена на opus 5.5", "Будь ласка, зміни моделі всіх агентів, крім Ади, з opus 5 на opus 5.5",
+    ]);
+  });
+
+  test("everyone only in words that cannot mean some", () => {
+    written([
+      "all", "everybody", "all my AI agents", "each bot", "every one of my agents", "everyone's model", "every agent’s primary model", "all my agents' models", "all agents' primaries",
+      "the models of everyone", "all primary models", "all models of my agents", "every primary", "all my Opus 5 agents", "everything",
+    ].map((who) => `Switch ${who} to Opus 5.5`));
+    written(["всіх моїх агентів", "у всіх агентів", "всі основні моделі", "всі моделі моїх агентів", "моделі у всіх агентів", "основну модель всім", "модель кожного агента", "кожну модель"].map((who) => `Зміни ${who} на Opus 5.5`));
+    stopped(/^Nothing changed\. "[^"]+" does not say plainly which agents\. /, [
+      ...["all of my agent's models", "all primary agents", "all of them", "one of my agents", "your models", "my agents", "the agents", "all current agents", "every one"].map((who) => `Switch ${who} to Opus 5.5`),
+      ...["всіх їх", "всі свої моделі", "моделей усіх агентів", "моїх агентів"].map((who) => `Зміни ${who} на Opus 5.5`),
+      "Upgrade everything",
+    ]);
+    written(["Upgrade everything on Opus 5"]);
+  });
+
+  test("an agent by its name alone, or by its name and its model", () => {
+    written(["Switch Ada's model to Opus 5.5", "Switch Ada & Ben's primary models to Opus 5.5", "Switch everyone except Ada's model to Opus 5.5", "Зміни моделі Ади та Бена на Opus 5.5"]);
+    stopped(/does not say plainly which agents/, ["Switch Ada's to Opus 5.5", "Switch Ada model to Opus 5.5", "Switch everyone except Ada Primary to Opus 5.5", "Switch Ada's and Ben's models to Opus 5.5"]);
+  });
+
+  // the same words are written where no agent has the other name
+  test("a name in the words is that agent's, wherever it stands", () => {
+    const beside: Array<[string, string[]]> = [
+      ["Everyone", ["Switch everyone to Opus 5.5", "Switch everyone's model to Opus 5.5", "Switch everyone’s model to Opus 5.5"]],
+      ["Every Agent", ["Switch every agent's model to Opus 5.5", "Switch every agent’s model to Opus 5.5"]],
+      ["Agents", ["Switch all agents' models to Opus 5.5", "Switch all agents’ models to Opus 5.5"]],
+      ["Models", ["Switch all models to Opus 5.5"]],
+      ["Now", ["Switch everyone to Opus 5.5 except Ada, now"]],
+      ["Cool", ["Switch everyone to Opus 5.5 except Ada; cool"]],
+      ["Me", ["Switch everyone to Opus 5.5 and tell me what changed"]],
+      ["Ben's", ["Switch Ben's model to Opus 5.5"]],
+      ["Ada and Ben", ["Switch Ada and Ben to Opus 5.5", "Switch everyone except Ada and Ben to Opus 5.5"]],
+      ["Ben on Opus 5", ["Switch everyone except Ben on Opus 5 to Opus 5.5"]],
+      ["Ади", ["Переведи всіх, крім Ади, на Opus 5.5"]],
+      ["Ад", ["Переведи Аду на Opus 5.5", "Переведи Ада на Opus 5.5"]],
+    ];
+    for (const [name, texts] of beside) {
+      written(texts);
+      stopped(/^Nothing changed\. Bloks could not reliably match "[^"]+" to one agent\. /, texts, team(["Ada", "Ben", "Cy", "Ада", "Бен", name]));
+    }
+    // an agent by its own name is still that agent beside all of them
+    const all = team(["Ada", "Ben", ...beside.map(([name]) => name)]);
+    written(["Switch Ada to Opus 5.5", "Switch Ada's model to Opus 5.5", "Switch Ada’s model to Opus 5.5", "Switch Now and Cool to Opus 5.5", "Switch Me to Opus 5.5"], all);
+    // and a name inside another word is none
+    written(["Switch everyone's model to Opus 5.5"], team(["Ada", "Eve", "One", "S"]));
+    // two that read the same as one plain line
+    stopped(/match "ops-eu" to one agent/, ["Switch Ops-EU to Opus 5.5"], team(["Ops\u2013EU", "Ops-EU", "Ben"]));
+  });
+
+  test("and is only passed over in the very words it was read from", () => {
+    // once for the model, once for the agent the closing word may name
+    const listed = { ...CLAUDE, options: [...CLAUDE.options, { id: "now", label: "Now" }] };
+    const now = team(["Ada", "Now", "Ben"], [listed]);
+    written(["Switch everyone to Now except Ada"], now);
+    stopped(/match "now" to one agent/, ["Switch everyone to Now except Ada, Now"], now);
+    // the model's own words, not the ones around them
+    written(["Switch everyone to Claude Opus 5.5", "Switch everyone on Opus 5 to Opus 5.5", "Switch all Opus 5 agents to Opus 5.5"], team(["Ada", "Opus"]));
+    written(["Switch Ada to Opus 5.5"], team(["Ada", "The", "Model"]));
+    stopped(/match "(?:the|model)" to one agent/, ["Switch Ada to the Opus 5.5", "Switch Ada to Opus 5.5 model"], team(["Ada", "The", "Model"]));
+    // the verb, once
+    written(["Move everyone to Opus 5.5", "Move Move to Opus 5.5", "Move everyone to Opus 5.5 except Move"], team(["Ada", "Move"]));
+    // a part of a longer name that was read, and not the other way round
+    const ops = team(["Research", "Ops", "Ops and Support", "Support"]);
+    written(["Switch Support, Ops and Research to Opus 5.5"], ops);
+    stopped(/match "ops and support" to one agent/, ["Switch Research, Ops and Support to Opus 5.5"], ops);
+    written(["Switch Bo Bo Bo to Opus 5.5", "Switch Bo Bo to Opus 5.5"], team(["Bo", "Bo Bo", "Bo Bo Bo"]));
+  });
+
+  test("a name that could be a model is asked about", () => {
+    const world = team(["Ada", "Sonnet", "GPT-5"]);
+    stopped(/^Nothing changed\. "(?:sonnet|gpt-5)" could be an agent or a model here\. /, ["Switch Sonnet to Opus 5.5", "Switch everyone except GPT-5 to Opus 5.5"], world);
+    written(["Switch Ada to Sonnet 5", "Switch everyone to Opus 5.5"], world);
+  });
+
+  test("the newest version only where nothing else is meant", () => {
+    written(["the latest", "the newest version", "the most recent release", "the latest models", "a newer version"].map((version) => `Upgrade all to ${version}`));
+    written(["Upgrade to the latest version for all my agents"]);
+    stopped(/^Nothing changed\. "[^"]+" does not say plainly which version\. /, ["the next version", "the new one", "the new model", "the new", "the latest one"].map((version) => `Upgrade all to ${version}`));
+  });
+
+  test("a typed model id only as another version of one the agent's engine lists", () => {
+    written(["Switch everyone to claude-opus-6", "Switch everyone to claude-fable-5-3"]);
+    const not = /^Nothing changed\. Claude Code does not list "[^"]+", and Bloks could not match its format to a listed model ID\. /;
+    stopped(not, ["gpt-6", "opus-6", "claude-opus-5.6", "claude-opus-5-6-max", "max", "5.5"].map((id) => `Switch everyone to ${id}`));
+    // which ids those are is each engine's own list
+    const any: EngineView = { id: "any", name: "Any", enabled: true, default: "gpt-5", acceptsAnyId: true, options: [{ id: "gpt-5", label: "GPT-5" }] };
+    written(["Switch Dee to gpt-6"], team([["Dee", "any", "gpt-5"]], [any]), "Dee");
+    stopped(/^Nothing changed\. Any does not list "claude-opus-6"/, ["Switch everyone to claude-opus-6"], team(["Ada", ["Dee", "any", "gpt-5"]], [CLAUDE, any]));
+  });
+
+  test("in front of it only openings, courtesy and a greeting to the agent it is said to", () => {
+    written(["Hey Ada, ", "Hi there, ", "Hey! ", "OK. ", "Thanks! Now ", "Well, ", "Just ", "Go ahead and ", "I'd like you to ", "Hey now, "].map((front) => `${front}switch everyone to Opus 5.5`));
+    written(["Привіт, ", "Слухай, "].map((front) => `${front}переведи всіх на Opus 5.5`));
+    stopped(/^Nothing changed\. Bloks could not treat "h[^"]+" as just a greeting\. /, ["Hey wait, ", "Hey tomorrow. ", "Hello draft! ", "Hey Ben, ", "OK, hey undo, "].map((front) => `${front}switch everyone to Opus 5.5`));
+    // by any word of the agent's name, so this one is left open
+    written(["Hey wait, switch everyone to Opus 5.5"], TEAM, "Wait List");
+    // a verb that can tell as well as ask
+    written(["Set everyone to Opus 5.5", "OK. Set everyone to Opus 5.5", "Треба перевести всіх на Opus 5.5", "Прошу, щоб ти перевів усіх на Opus 5.5"]);
+    stopped(/telling you about a change rather than asking/, [
+      "Just set everyone to Opus 5.5", "Just. Set everyone to Opus 5.5", "OK just, so set everyone to Opus 5.5", "Перевів усіх на Opus 5.5", "Щоб ти перевів усіх на Opus 5.5", "Перевести всіх на Opus 5.5",
+    ]);
+  });
+
+  test("behind it only courtesy and being told what changed", () => {
+    written([" please", " now", " for me", ". Thanks!", "! OK. Thank you.", " and tell me", ", and let me know what you changed", " and show me what changed"].map((end) => `Switch everyone to Opus 5.5${end}`));
+    written([". Дякую!", " і скажи, що змінилося", " та напиши мені результат"].map((end) => `Переведи всіх на Opus 5.5${end}`));
+    // quoted whole, also where it names an agent that was changed
+    stopped(/^Nothing changed\. Bloks could not account for the ending "(?:and (?:let ada keep hers|confirm|(?:tell|show) me first)|now|hey (?:wait|undo)|hello ada)"\. /, [
+      " and let Ada keep hers", " and confirm", " and tell me first", " and show me first", ". Now.", ". Hey wait.", ". Hey undo!", ". Hello Ada.",
+    ].map((end) => `Switch everyone to Opus 5.5${end}`));
+  });
+
+  test("a dash, colon, slash or dots only inside a word or a name", () => {
+    const why = /^Nothing changed\. The dash, colon, slash or dots in the message can mean more than one thing\. /;
+    stopped(why, ["Switch everyone - to Opus 5.5", "- Switch everyone to Opus 5.5", "Switch everyone to Opus 5.5 \u2014 thanks", "Switch: everyone to Opus 5.5", "OK:switch everyone to Opus 5.5", "Switch everyone to Opus 5 / 5", "Switch everyone to Opus 5.5…"]);
+    const eu = team(["Ada", "Ops", "Ops - EU"]);
+    written(["Switch Ops - EU to Opus 5.5", "Switch everyone except Ops - EU to Opus 5.5"], eu);
+    stopped(why, ["Switch Ops - EU to Opus 5.5 -", "Switch everyone except Ops - to Opus 5.5"], eu);
+    // a comma taken out of the middle of it
+    stopped(/^Nothing changed\. The comma in the message can mean more than one thing\. /, ["Переведи Пошту, щоб на Opus 5.5"], team(["Пошту щоб"]));
+  });
+
+  test("the same at any length that is read, and however often it is separated", () => {
+    const pad = (text: string) => text.padEnd(MAX_INSTRUCTION_CHARS, "!");
+    written([pad("Switch everyone to Opus 5.5"), "Switch   everyone,, except Ada,,\n to Opus 5.5!!! Thanks;; ok"]);
+    stopped(/which agents/, [pad("Switch all of them to Opus 5.5")]);
+    assert.ok(!parseInstruction(`${pad("Switch everyone to Opus 5.5")}!`).ok);
+  });
+
+  test("tells the agent why, and what to do about it", () => {
+    const next = "Check for a cancellation or correction first. Do not ask for the same words again. If the request still stands, check current models with `bloks models`. Ask only about a detail that is unclear. If the intent is clear, explain the limitation. For a supported primary model change, you can offer an exact proposal with `bloks models propose` for the owner to review on the host computer, or point them to Settings. Never drop an exception.";
+    assert.equal(stops("Switch everyone to Opus 5.5 and let Ada keep hers"), `Nothing changed. Bloks could not account for the ending "and let ada keep hers". ${next}`);
+    assert.equal(stops("Switch everyone to claude-opus-5.6"), `Nothing changed. Claude Code does not list "claude-opus-5.6", and Bloks could not match its format to a listed model ID. This check cannot establish provider availability. ${next}`);
+    // words that are cut say so
+    const long = `and tell ${"all of ".repeat(9)}them`;
+    assert.equal(stops(`Switch everyone to Opus 5.5 ${long}`), `Nothing changed. Bloks could not account for the ending "${long.slice(0, 60)}...". ${next}`);
+    const id = `xy${"-1".repeat(40)}`;
+    assert.match(stops(`Switch everyone to ${id}`)!, new RegExp(`does not list "${id.slice(0, 60)}\\.\\.\\.", and`));
+    assert.match(stops(`Switch everyone to ${id.slice(0, 60)}`)!, new RegExp(`does not list "${id.slice(0, 60)}", and`));
+  });
+});
+
 /** The line in front of an answer given again. */
 const earlier = (at: number) => `Earlier result for this message, from ${new Date(at).toISOString()}; this repeat made no changes.`;
 
@@ -588,6 +770,55 @@ describe("over the wire", () => {
     // a turn that is over has nothing to carry out with its credential
     const late = await bloks(f.h.url, nobody, f.home, ["models", "apply-instruction"]);
     assert.equal(late.exit, 1);
+  });
+
+  test("words that could count and were left out stop all of it, and the same message again says so", async (t) => {
+    const f = await controlledChain(t, {}, { BLOKS_SETTINGS_WAIT_MS: "400" });
+    const ada = await f.hire("Ada");
+    const ben = await f.hire("Ben");
+    await f.hire("Models");
+    for (const bot of [ada, ben]) {
+      const res = await f.h.fetch(`/api/bots/${bot.id}`, { method: "PATCH", body: JSON.stringify({ modelSelection: { instanceId: "claude", model: "claude-opus-5" }, effort: "high", backupSelection: { instanceId: "codex", model: "gpt-5" } }) });
+      assert.equal(res.status, 200, await res.clone().text());
+    }
+    const saved = async () => (await f.h.json("/api/bots?messages=0")).bots.map(({ id, modelSelection, effort, backupSelection }: any) => ({ id, modelSelection, effort, backupSelection }));
+    const ledger = async () => (await f.h.json("/api/ledger?limit=500")).entries.filter((e: any) => e.kind === "settings.changed").length;
+    const before = await saved();
+    const entries = await ledger();
+    const none: Array<[string, RegExp]> = [
+      ["Switch all of them to Opus 5.5", /"all of them" does not say plainly which agents/],
+      ["Switch all models to Opus 5.5", /Bloks could not reliably match "models" to one agent/],
+      ["Upgrade all to the next version", /"the next version" does not say plainly which version/],
+      ["Switch everyone to example-9.9", /Claude does not list "example-9\.9"/],
+      ["Hey wait, switch everyone to Opus 5.5", /Bloks could not treat "hey wait" as just a greeting/],
+      ["Just set everyone to Opus 5.5", /telling you about a change/],
+      ["Switch everyone to Opus 5.5 and confirm with me first", /Bloks could not account for the ending "and confirm with me first"/],
+      ["Switch everyone - to Opus 5.5", /The dash, colon, slash or dots in the message/],
+    ];
+    for (const [text, why] of none) {
+      const turn = await f.begin(ada, text);
+      const first = await bloks(f.h.url, turn, f.home, ["models", "apply-instruction"]);
+      assert.equal(first.exit, 0, JSON.stringify(first.body) + first.err);
+      assert.deepEqual({ ...first.body, note: "" }, { ok: false, ask: true, message: first.body.message, note: "" }, "nothing is said to have been read or changed");
+      assert.match(first.body.note, why);
+      const kept = async () => (await f.messages(ada)).find((m) => m.id === first.body.message).modelInstruction;
+      const answer = await kept();
+      assert.deepEqual({ status: answer.status, result: answer.result }, { status: 200, result: first.body }, text);
+      const again = await bloks(f.h.url, turn, f.home, ["models", "apply-instruction", "--message", first.body.message]);
+      assert.equal(again.exit, 0, JSON.stringify(again.body) + again.err);
+      assert.deepEqual(again.body, { ...first.body, again: true, note: `${earlier(answer.at)} ${first.body.note}` }, text);
+      assert.deepEqual(await kept(), answer, `${text}: the answer is kept once`);
+      assert.deepEqual(await saved(), before, `${text}: every agent is as it was`);
+      assert.equal(await ledger(), entries, `${text}: no change in the ledger`);
+      await f.finish(turn, ada);
+    }
+    // said plainly, it is carried out, and only the models change
+    const plain = await f.begin(ada, "Hey Ada, switch everyone's model on Opus 5 to Opus 5.5 and tell me what changed");
+    const done = await bloks(f.h.url, plain, f.home, ["models", "apply-instruction"]);
+    assert.equal(done.exit, 0, JSON.stringify(done.body) + done.err);
+    assert.deepEqual(done.body.changed.map((c: any) => [c.agent, c.from, c.to]).sort(), [["Ada", "Claude Opus 5", "Claude Opus 5.5"], ["Ben", "Claude Opus 5", "Claude Opus 5.5"]]);
+    assert.deepEqual(await saved(), before.map((b: any) => (b.id === ada.id || b.id === ben.id ? { ...b, modelSelection: { ...b.modelSelection, model: "claude-opus-5-5" } } : b)));
+    await f.finish(plain, ada);
   });
 
   test("another agent's words are never the owner's instruction", async (t) => {
