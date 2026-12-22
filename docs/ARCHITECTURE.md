@@ -5168,16 +5168,30 @@ The authority is the message, read by the server as stored
   server written), so a second call for it changes nothing and answers
   the first result again, with `again` and a line in front that says it
   is the earlier result and from when (`earlierAnswer`).
+- `wordsRefusal`: the reading leaves some words out ("agents", "model", a
+  possessive, a word behind a greeting, a closing "and tell me what
+  changed"). Right before the write, the words for everyone, for the
+  newest version, in front of the instruction and behind it, as said, have
+  to be on fixed lists of phrases. An agent's name may stand only in the
+  words that were read, and may not also be a model's. A model id the
+  engine does not list has to have the form of one it lists: the same
+  hyphenated letters, then numbers separated by hyphens ("claude-opus-6"
+  beside "claude-opus-5-5"). A dash, colon or slash on its own, or a verb
+  that may only be telling about a change, fails too. The whole plan is
+  then refused, and the agent is told why. This compares words. It does
+  not prove what the owner meant, that they have not changed their mind in
+  another message, or that the provider has that model, and "Hey wait"
+  said to an agent called Wait List still passes as a greeting.
 
 `parseInstruction` reads the words with fixed rules, in English and
 Ukrainian, typed or dictated: "change/update/switch/move/set [all |
 named agents | all except X] [from | on] A to B", "all A agents to B",
 "to B for everyone", and "upgrade/update [...] to the new/latest
-version" (or "upgrade all"). Courtesy around it and "and tell me what
-changed" are dropped. A question, a negation, a condition, reported
-speech, a quoted command, more than one instruction, an exception that
-cannot be read, or a message over `MAX_INSTRUCTION_CHARS` is no
-instruction. `planInstruction` reads it against the owner's agents
+version" (or "upgrade all"). Courtesy around it and a closing "and tell
+me what changed" are left out. A question, a negation, a condition,
+reported speech, a quoted command, more than one instruction, an
+exception that cannot be read, or a message over `MAX_INSTRUCTION_CHARS`
+is no instruction. `planInstruction` reads it against the owner's agents
 (`modelWorld`, as for proposals): agents by name (a Ukrainian case
 ending allowed when it still names one), an exception that names nobody
 stops everything rather than becoming "all", and each agent stays on the

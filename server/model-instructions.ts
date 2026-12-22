@@ -34,7 +34,8 @@
 //   negated, conditional or reported is not an instruction, an exception
 //   that cannot be read is never dropped to make it "all", and words
 //   that could mean two things mean nothing: the agent is told to ask
-//   which model the owner means.
+//   which model the owner means. The words this reading leaves out are
+//   held to a list of phrases before anything is written (`wordsRefusal`).
 //
 // What it may change is narrow on purpose: the primary model of the
 // owner's own agents, on the engine each is on already. No engine switch,
@@ -138,7 +139,30 @@ export type Instruction =
   | { kind: "change"; scope: Scope; from?: string; to: string }
   | { kind: "upgrade"; scope: Scope; from?: string };
 
-export type Parsed = { ok: true; instruction: Instruction } | { ok: false; reason: string };
+/** A part of the owner's words, as said, and where it starts in them. */
+interface Part {
+  words: string;
+  at: number;
+}
+
+/** The words an instruction was read from, with nothing taken off a part
+ * but the spaces and commas around it. The instruction does not need them;
+ * `wordsRefusal` does. */
+export interface Said {
+  /** All that stands in front of the verb. */
+  front: string;
+  /** The verb and all behind it. The parts start in this. */
+  text: string;
+  verb: Part;
+  who: Part;
+  from?: Part;
+  to?: Part;
+  except?: Part;
+  /** "... and tell me what changed". */
+  report?: Part;
+}
+
+export type Parsed = { ok: true; instruction: Instruction; said: Said | null } | { ok: false; reason: string };
 
 const escape = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+");
 /** Any of the words, as whole words in any script. */
@@ -198,8 +222,12 @@ const GREETING = /^(?:hi|hey|hello|привіт|вітаю)(?:\s+[\p{L}\p{N}._-]
 const TRAILER = /(?:\s|^)(?:please|thanks|thank you|thx|now|right now|for me|asap|будь ласка|будь-ласка|дякую|зараз|тепер|одразу|негайно)$/u;
 /** "... and tell me what changed": the report the agent gives anyway. */
 const REPORT_CLAUSE = /\s(?:and|then|і|й|та|а)\s(?:tell|let|report|show|confirm|скажи|повідом|напиши|покажи|підтверди)(?![\p{L}])[\s\S]*$/u;
+const COURTESIES = [
+  "hi", "hey", "hello", "thanks", "thank you", "thx", "cheers", "please", "ok", "okay", "great", "good", "cool",
+  "привіт", "вітаю", "дякую", "спасибі", "будь ласка", "будь-ласка", "добре", "гаразд", "окей", "ок", "чудово",
+];
 /** A sentence that is nothing but courtesy. */
-const COURTESY = /^(?:(?:hi|hey|hello|thanks|thank you|thx|cheers|please|ok|okay|great|good|cool|привіт|вітаю|дякую|спасибі|будь ласка|будь-ласка|добре|гаразд|окей|ок|чудово)[\s,]*)+$/u;
+const COURTESY = new RegExp(`^(?:(?:${COURTESIES.join("|")})[\\s,]*)+$`, "u");
 
 const ALL_WORDS = new Set(["all", "every", "each", "everyone", "everybody", "everything", "всі", "усі", "всіх", "усіх", "всім", "усім", "кожного", "кожному", "кожен", "кожна", "кожну"]);
 const FILLER = new Set([
@@ -264,9 +292,12 @@ function bare(sentence: string): string {
   return s;
 }
 
+/** What stands between two names in a list. */
+const LISTED = /\s*,\s*|\s+(?:and|&|і|й|та)\s+/u;
+
 /** Names in a list: "ada", "ada and ben", "ada, ben та cy". */
 function nameList(text: string): string[] | null {
-  const items = tidy(text).split(/\s*,\s*|\s+(?:and|&|і|й|та)\s+/u).map((item) => tidy(item.split(" ").map(possessive).filter((w) => !["model", "models", "primary", "модель", "моделі"].includes(w)).join(" ")));
+  const items = tidy(text).split(LISTED).map((item) => tidy(item.split(" ").map(possessive).filter((w) => !["model", "models", "primary", "модель", "моделі"].includes(w)).join(" ")));
   if (!items.length || items.some((item) => !item || item.split(" ").some((w) => ALL_WORDS.has(w)))) return null;
   return items;
 }
@@ -326,8 +357,14 @@ const UK_FROM = [" з ", " із ", " зі ", " які зараз на ", " як�
 const EXCEPT = [" except for ", " except ", " apart from ", " other than ", " excluding ", " but ", " крім ", " окрім ", " за винятком "];
 const FOR = [" for ", " для "];
 
-/** One instruction sentence, its verb first. */
-function instructionOf(sentence: string): Instruction | null {
+/** What stands from one place to another, without spaces and commas around. */
+function partOf(text: string, from: number, to: number): Part {
+  const words = text.slice(from, to).replace(/^[\s,]+|[\s,]+$/g, "");
+  return { words, at: text.indexOf(words, from) };
+}
+
+/** One instruction sentence, its verb first, and the parts it was read from. */
+function instructionOf(sentence: string): { instruction: Instruction; parts: Omit<Said, "front" | "text"> } | null {
   const verb = VERB.exec(sentence)?.[0];
   if (!verb) return null;
   const body = ` ${tidy(sentence.slice(verb.length).replace(REPORT_CLAUSE, ""))} `;
@@ -343,6 +380,22 @@ function instructionOf(sentence: string): Instruction | null {
     const end = Math.min(...cuts.filter((n) => n > at[0]), body.length);
     return tidy(body.slice(at[0] + at[1], end));
   };
+  // the same parts as said: `body` starts one before the first word behind
+  // the verb, and ends where the report does
+  const rest = sentence.slice(verb.length);
+  const start = verb.length + rest.search(/[^\s,:;.!-]/) - 1;
+  const report = rest.search(REPORT_CLAUSE);
+  const end = report < 0 ? sentence.length : verb.length + report;
+  const until = (at: number) => Math.min(...cuts.filter((n) => n > at).map((n) => start + n), end);
+  const part = (at: [number, number] | null) => (at ? partOf(sentence, start + at[0] + at[1], until(at[0])) : undefined);
+  const parts: Omit<Said, "front" | "text"> = {
+    verb: { words: verb, at: 0 },
+    who: partOf(sentence, verb.length, until(-1)),
+    from: part(from),
+    to: part(to),
+    except: part(except),
+    report: report < 0 ? undefined : partOf(sentence, end, sentence.length),
+  };
   let scopeText = tidy(body.slice(0, cuts.length ? Math.min(...cuts) : body.length));
   let toText = segment(to);
   // "to B for everyone": the scope said after the model
@@ -350,6 +403,10 @@ function instructionOf(sentence: string): Instruction | null {
     const forAt = firstMarker(` ${toText} `, FOR);
     if (forAt) {
       if (scopeText) return null;
+      const { words, at } = parts.to!;
+      const cut = sentence.indexOf(toText, at) - 1 + forAt[0];
+      parts.who = partOf(sentence, cut + forAt[1], at + words.length);
+      parts.to = partOf(sentence, at, cut);
       scopeText = tidy(` ${toText} `.slice(forAt[0] + forAt[1]));
       toText = tidy(` ${toText} `.slice(0, forAt[0]));
     }
@@ -369,12 +426,12 @@ function instructionOf(sentence: string): Instruction | null {
     scope = { kind: "all", except: names };
   }
   if (toText === undefined) {
-    return UPGRADE_ALONE.has(verb) ? { kind: "upgrade", scope, ...(fromModel ? { from: fromModel } : {}) } : null;
+    return UPGRADE_ALONE.has(verb) ? { instruction: { kind: "upgrade", scope, ...(fromModel ? { from: fromModel } : {}) }, parts } : null;
   }
   const toModel = modelOf(toText);
   if (!toModel) return null;
-  if (NEW_VERSION.test(toText) || NEW_VERSION.test(toModel)) return { kind: "upgrade", scope, ...(fromModel ? { from: fromModel } : {}) };
-  return { kind: "change", scope, ...(fromModel ? { from: fromModel } : {}), to: toModel };
+  if (NEW_VERSION.test(toText) || NEW_VERSION.test(toModel)) return { instruction: { kind: "upgrade", scope, ...(fromModel ? { from: fromModel } : {}) }, parts };
+  return { instruction: { kind: "change", scope, ...(fromModel ? { from: fromModel } : {}), to: toModel }, parts };
 }
 
 /**
@@ -392,18 +449,23 @@ export function parseInstruction(text: string): Parsed {
   if (NEGATION.test(line) || CONTRACTED_NOT.test(line)) return { ok: false, reason: "it says not to, or not yet" };
   if (CONDITIONAL.test(line)) return { ok: false, reason: "it depends on something first" };
   if (REPORTED.test(line)) return { ok: false, reason: "it reports what somebody said rather than saying it" };
-  const found: Instruction[] = [];
+  const found: Array<{ instruction: Instruction; said: Said | null }> = [];
+  let end = 0;
   for (const sentence of sentences(line)) {
+    const start = line.indexOf(sentence, end);
+    end = start + sentence.length;
     const s = bare(sentence);
     if (!s || COURTESY.test(s) || (GREETING.test(s) && tidy(s.replace(GREETING, "")) === "")) continue;
     if (QUESTION_START.test(s)) return { ok: false, reason: "it is a question, not an instruction" };
-    const instruction = instructionOf(s);
-    if (!instruction) return { ok: false, reason: "it does not say plainly which agents to change and to which model" };
-    found.push(instruction);
+    const read = instructionOf(s);
+    if (!read) return { ok: false, reason: "it does not say plainly which agents to change and to which model" };
+    // `bare` cuts at both ends, and a comma in front of "щоб" inside
+    const verb = start + sentence.lastIndexOf(s);
+    found.push({ instruction: read.instruction, said: verb < start ? null : { front: line.slice(0, verb), text: line.slice(verb), ...read.parts } });
   }
   if (!found.length) return { ok: false, reason: "it does not ask for a change of model" };
   if (found.length > 1) return { ok: false, reason: "it holds more than one instruction" };
-  return { ok: true, instruction: found[0]! };
+  return { ok: true, ...found[0]! };
 }
 
 // ── which models, on which engines ──────────────────────────────────────
@@ -602,6 +664,206 @@ export function planInstruction(instruction: Instruction, world: ModelWorld): In
     return ask(`that would change ${changes.length} agents, and one instruction changes ${MAX_INSTRUCTION_TARGETS} at most. Ask the owner to change them in parts, or in each agent's settings`);
   }
   return { ok: true, read, changes, skipped };
+}
+
+// ── what the reading leaves out ─────────────────────────────────────────
+//
+// The rules above drop words that mostly say nothing: "agents", "model", a
+// possessive, an opening, any one word behind a greeting, whatever a report
+// is asked with. Now and then such a word is the one that counts. "Everyone
+// except Ada Primary" is read as everyone except Ada, and "Hey wait, switch
+// everyone to B" as if there were no "wait". So a plan is written only when
+// each part of the message, as said, is one of the phrases here, and no
+// agent's name in it can be read another way.
+//
+// All this can do is refuse the plan as a whole. It reads nothing again,
+// and adds, drops and changes nothing in it. It compares words: it does not
+// prove what the owner meant, that they have not changed their mind in
+// another message, or that a provider has the model.
+
+/** Any of the phrases, as a whole. */
+const phrases = (...list: string[]) => new RegExp(`^(?:${list.join("|")})$`, "u");
+
+const AGENTS = "(ai )?(agents|bots)";
+const MODELS = "(primary )?(model|models)";
+const EVERY_AGENT = `(all|everyone|everybody|all (of )?(the |my |our )?${AGENTS}|(every|each) (ai )?(agent|bot)|(every one|each) of (the|my|our) ${AGENTS})`;
+const UK_ALL = "(всі|усі|всіх|усіх|всім|усім)";
+const UK_AGENTS = "(агенти|агентів|агентам|агентах|боти|ботів)";
+/** Everyone. `on` is a model said between the two: "all Opus 5 agents". */
+const EVERYONE = phrases(
+  EVERY_AGENT,
+  `(everyone's|everybody's|(every|each) (agent|bot)'s) ${MODELS}`,
+  `all (of )?(the |my |our )?${AGENTS}'? (${MODELS}|primaries)`,
+  `(the )?${MODELS} of ${EVERY_AGENT}`,
+  `all (of )?(the |my |our )?((ai )?(agent|bot) )?(primary )?(models|primaries)( of (the |my |our )?${AGENTS})?`,
+  "(every|each) ((agent|bot) )?(primary model|model|primary)",
+  "all (the |my |our )?(?<on>.+) (agents|bots|models|primaries)",
+  `(у |в |для )?${UK_ALL}( (мої|моїх|моїм|наші|наших))?( ${UK_AGENTS})?`,
+  `(всі|усі) ((мої|наші) )?(основні )?моделі( (у |в |для )?(${UK_ALL} )?((моїх|моїм|наших) )?${UK_AGENTS})?`,
+  `(основні |основну )?(моделі|модель) (у |в |для )?${UK_ALL}( (моїх|моїм|наших))?( ${UK_AGENTS})?`,
+  "((модель|моделі) )?(у |в |для )?(кожного|кожному) (агента|агенту)",
+  "кожну (основну )?модель",
+);
+/** The model of an agent named: "Ada's primary model", "модель Ади". */
+const ONE_MODEL = /^(?:модель|моделі) |(?:'s|(?<=s)') (?:(?:primary )?(?:model|models)|primary)$/u;
+/** The newest version of whatever each is on. */
+const NEWEST = phrases(
+  "(the )?(latest|newest|most recent)( (version|versions|release|releases|model|models))?",
+  "(the |a )?(new|newer) (version|versions|release|releases)",
+  "(нової|новішої|новітньої|останньої|найновішої|свіжої|найсвіжішої) версії",
+  "(нову|новішу|новітню|останню|найновішу) версію",
+  "(останньої|найновішої) моделі",
+  "(останню|найновішу) модель",
+);
+/** A report to come back with, and nothing else to do. */
+const REPORT = phrases(
+  "(and|then|і|й|та) (tell me|let me know|report back)( (what changed|what you changed|the result|how it went))?",
+  "(and|then|і|й|та) show me what changed",
+  "(and|then|і|й|та) (скажи|повідом|напиши)( мені)?,?( (що змінилося|що ти змінив|результат))?",
+  "(and|then|і|й|та) покажи( мені)?,? що змінилося",
+);
+
+/** What may stand in front of the verb besides a greeting. */
+const OPENING = new RegExp(`${PREAMBLE.source}|${startOf([...COURTESIES, "щоб ти", "щоб ви"]).source}`, "u");
+const GREETED = /^(?:hi|hey|hello|привіт|вітаю)(?: ([\p{L}\p{N}._-]+))?(?=[,.!;]|$)/u;
+/** A verb that tells or plans rather than asks, with nothing right in front
+ * that makes it a request: "перевів", "перевести", and "just set". */
+const UK_PAST = /(?:ив|ила|или|ув|ула|ули)$|^перев(?:ів|ела|ели)$/u;
+const UK_INFINITIVE = /(?:ити|ути)$|^перевести$/u;
+const UK_WISH = /(?<![\p{L}'])(?:хочу|треба|потрібно|необхідно|прошу) щоб (?:ти|ви)$/u;
+const UK_NEED = /(?<![\p{L}'])(?:треба|потрібно|необхідно|прошу)$/u;
+const JUST = wordsOf(["just"]);
+
+/** A dash, colon or slash outside a word, or dots in a row. */
+const LOOSE = /(?<![\p{L}\p{N}])[-:/]|[-:/](?![\p{L}\p{N}])|\.{2,}/gu;
+
+/** A model id of words and then numbers, by its words: "claude-opus" of
+ * "claude-opus-5-5". Undefined for any other id. */
+const familyOf = (id: string) => /^([a-z]+(?:-[a-z]+)*)(?:-\d+)+$/.exec(id)?.[1];
+
+/** A Ukrainian name without its case ending, as in `agentCalled`. */
+const stem = (name: string) => name.replace(/(?:ою|ею|ові|еві|ом|ем|а|я|и|і|у|ю|ї|о|е)$/u, "");
+/** Whether two names are one, or, in Ukrainian, can be one name in two
+ * cases, however short it is: "Ада", "Ади" and "Ад". */
+const alike = (a: string, b: string) => a === b || (/\p{Script=Cyrillic}/u.test(a) && [a, stem(a)].some((form) => form && [b, stem(b)].includes(form)));
+
+/** Where a name stands as whole words, also as somebody's: "Ada" in "Ada's",
+ * not in "Adam" or "d'Ada". */
+function standsAt(text: string, name: string): number[] {
+  const whole = new RegExp(`(?<![\\p{L}\\p{N}_]'?)(?=${escape(name)}(?![\\p{L}\\p{N}_]|'(?!s(?![\\p{L}\\p{N}_]))[\\p{L}\\p{N}_]))`, "gu");
+  return [...text.matchAll(whole)].map((m) => m.index);
+}
+
+/** The words in front of the verb that are more than an opening, courtesy
+ * or a greeting to the agent it was said to, or null. */
+function notAnOpening(front: string, heard: string): string | null {
+  const lettersOf = (words: string) => words.match(/[\p{L}\p{N}]+/gu) ?? [];
+  const names = lettersOf(plain(heard));
+  const called = (word: string) => lettersOf(word).length > 0 && lettersOf(word).every((w) => names.some((name) => alike(name, w)));
+  let left = front.replace(/\s*,\s*(щоб)(?![\p{L}])/gu, " $1");
+  while ((left = left.replace(/^[\s,.!;]+/, ""))) {
+    // "hey", "hey there", "hey ok", or "hey Ada" said to Ada
+    const [greeting, word] = GREETED.exec(left) ?? [];
+    if (word && word !== "there" && OPENING.exec(word)?.[0] !== word && !called(word)) return greeting!;
+    const next = greeting ?? OPENING.exec(left)?.[0];
+    if (!next) return left.split(/[,.!;]/)[0]!;
+    left = left.slice(next.length);
+  }
+  return null;
+}
+
+/** Words as an answer quotes them, marked where they are cut. */
+const quoted = (words: string) => `"${words.slice(0, 60)}${words.length > 60 ? "..." : ""}"`;
+
+/** Which part of the words does not say plainly what was read from it, as a
+ * sentence for the agent without its full stop, or null. */
+function notPlain(instruction: Instruction, said: Said, world: ModelWorld, heard: string): string | null {
+  const { scope, from } = instruction;
+  const which = (words: string) => `${quoted(words)} does not say plainly which agents`;
+  const twice = (name: string) => `Bloks could not reliably match ${quoted(name)} to one agent`;
+  const ending = (words: string) => `Bloks could not account for the ending ${quoted(words)}`;
+
+  // each name it used and where that stands, with the item it was said in
+  const list = scope.kind === "named" ? said.who : said.except;
+  const names = scope.kind === "named" ? scope.names : scope.except;
+  const used: Array<Part & { item: string; agent: AgentView }> = [];
+  if (list) {
+    let at = list.at;
+    // every second one is what stands between two items
+    for (const [i, item] of list.words.split(new RegExp(`(${LISTED.source})`, "u")).entries()) {
+      if (i % 2 === 0) {
+        const words = names[i / 2] ?? "";
+        const agent = agentCalled(world.agents, words);
+        const inside = item.startsWith(words) ? 0 : item.lastIndexOf(words);
+        if (typeof agent === "string" || inside < 0) return which(item);
+        used.push({ words, at: at + inside, item, agent });
+      }
+      at += item.length;
+    }
+  }
+
+  const holds = (part: Part, at: number, size = 1) => part.at <= at && at + size <= part.at + part.words.length;
+  const loose = (text: string, but: Part[]) => [...text.matchAll(LOOSE)].some((m) => !but.some((part) => holds(part, m.index)));
+  if (loose(said.front, []) || loose(said.text, used)) return "The dash, colon, slash or dots in the message can mean more than one thing";
+
+  // before any name in it, so that the answer to "and let ada keep hers"
+  // quotes all of that and does not speak of matching Ada
+  if (said.report && !REPORT.test(said.report.words)) return ending(said.report.words);
+  const behind = sentences(said.text).slice(1).find((sentence) => !COURTESY.test(tidy(sentence)));
+  if (behind) return ending(behind);
+
+  // from the verb on, an agent's name stands only in what was read: a name
+  // it used, the verb or a model
+  const everyone = scope.kind === "all" ? EVERYONE.exec(said.who.words) : null;
+  const on = everyone?.groups?.["on"];
+  const read: Part[] = [...used, said.verb];
+  if (on) read.push({ words: on, at: said.who.at + said.who.words.lastIndexOf(` ${on} `) + 1 });
+  if (said.from && from) read.push({ words: from, at: said.text.indexOf(from, said.from.at) });
+  if (said.to) read.push(instruction.kind === "change" ? { words: instruction.to, at: said.text.indexOf(instruction.to, said.to.at) } : said.to);
+  for (const agent of world.agents) {
+    const name = plain(agent.name);
+    if (name && !standsAt(said.text, name).every((at) => read.some((part) => holds(part, at, name.length)))) return twice(name);
+  }
+
+  for (const { words, item, agent } of used) {
+    if (item.replace(ONE_MODEL, "") !== words) return which(item);
+    const models = world.engines.map((engine) => modelNamed(engine, words));
+    if (models.some((m) => m === "ambiguous" || (m && !m.unlisted))) return `${quoted(words)} could be an agent or a model here`;
+    if (world.agents.some((a) => a.id !== agent.id && alike(plain(a.name), words))) return twice(words);
+  }
+  // "everything" is the agents only where a model is named
+  const everything = said.who.words === "everything" && (instruction.kind === "change" || from !== undefined);
+  if (scope.kind === "all" && !everything && (!everyone || on !== (said.from ? undefined : from))) return which(said.who.words);
+  if (instruction.kind === "upgrade" && said.to && !NEWEST.test(said.to.words)) return `${quoted(said.to.words)} does not say plainly which version`;
+
+  const more = notAnOpening(said.front, heard);
+  if (more) return `Bloks could not treat ${quoted(more)} as just a greeting`;
+  const verb = said.verb.words;
+  const lead = said.front.replace(/[\s,]+/g, " ").trim();
+  if ((UK_PAST.test(verb) && !UK_WISH.test(lead)) || (UK_INFINITIVE.test(verb) && !UK_NEED.test(lead)) || (verb === "set" && JUST.test(lead))) {
+    return "The message may be telling you about a change rather than asking for one";
+  }
+  return null;
+}
+
+/** What the agent does about it: nothing is asked for twice, a clear request
+ * is not questioned, and a proposal keeps every exception. */
+const NEXT = "Check for a cancellation or correction first. Do not ask for the same words again. If the request still stands, check current models with `bloks models`. Ask only about a detail that is unclear. If the intent is clear, explain the limitation. For a supported primary model change, you can offer an exact proposal with `bloks models propose` for the owner to review on the host computer, or point them to Settings. Never drop an exception.";
+
+/**
+ * Why a plan is not written although one was read, as the note the agent
+ * gets, or null. `heard` is the name of the agent it was said to.
+ */
+export function wordsRefusal(read: { instruction: Instruction; said: Said | null }, changes: readonly ModelTarget[], world: ModelWorld, heard: string): string | null {
+  const why = read.said ? notPlain(read.instruction, read.said, world, heard) : "The comma in the message can mean more than one thing";
+  if (why) return `Nothing changed. ${why}. ${NEXT}`;
+  // a typed id has the words of one its engine lists, with other numbers
+  const typed = changes.find(({ to }) => {
+    const family = familyOf(to.model);
+    return to.unlisted && !(family && world.engines.find((e) => e.id === to.instanceId)?.options.some((o) => familyOf(o.id) === family));
+  });
+  if (!typed) return null;
+  return `Nothing changed. ${typed.to.engine} does not list ${quoted(typed.to.model)}, and Bloks could not match its format to a listed model ID. This check cannot establish provider availability. ${NEXT}`;
 }
 
 // ── the answer, given again ─────────────────────────────────────────────
