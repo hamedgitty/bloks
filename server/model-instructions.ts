@@ -603,3 +603,22 @@ export function planInstruction(instruction: Instruction, world: ModelWorld): In
   }
   return { ok: true, read, changes, skipped };
 }
+
+// ── the answer, given again ─────────────────────────────────────────────
+
+/**
+ * What a second call for a message gets: the answer kept on it, behind a
+ * line that says it is the earlier one, when that was, and that nothing
+ * was written this time. The line says no more, because the answer can be
+ * a refusal as well as a change, and the owner may have changed what it
+ * names since. An error has the line too: of a request that was not ok,
+ * the command shows only that.
+ */
+export function earlierAnswer(was: { at: number; status: number; result: Record<string, unknown> }): { status: number; body: Record<string, unknown> } {
+  const line = `Earlier result for this message, from ${new Date(was.at).toISOString()}; this repeat made no changes.`;
+  const { note, error } = was.result;
+  return {
+    status: was.status,
+    body: { ...was.result, again: true, note: note ? `${line} ${note}` : line, ...(error ? { error: `${line} ${error}` } : {}) },
+  };
+}

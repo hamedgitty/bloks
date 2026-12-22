@@ -13,12 +13,14 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { allows, NEVER } from "../server/agent-cli.ts";
 import { catalogFromModelList } from "../server/drivers/codex.ts";
 import {
+  earlierAnswer,
   INSTRUCTION_MAX_AGE_MS,
   instructionMessage,
   MAX_INSTRUCTION_CHARS,
@@ -352,6 +354,65 @@ describe("whose words, where and when", () => {
   });
 });
 
+/** The line in front of an answer given again. */
+const earlier = (at: number) => `Earlier result for this message, from ${new Date(at).toISOString()}; this repeat made no changes.`;
+
+describe("the answer, given again", () => {
+  // One of each kind applyModelInstruction keeps on a message. The last two
+  // take a save that went wrong, which nothing an owner can say brings about.
+  const at = Date.parse("2026-12-01T09:00:00.000Z");
+  const ben = { agent: "Ben", id: "b", engine: "Claude Code", from: "Claude Opus 5", to: "Claude Opus 5.5" };
+  const kept: Array<{ kind: string; status: number; result: Record<string, unknown> }> = [
+    { kind: "a refusal", status: 200, result: { ok: false, ask: true, message: "m1", note: "Nothing changed: the owner's message is not one instruction Bloks can carry out (it is a question, not an instruction)." } },
+    { kind: "a change", status: 200, result: { ok: true, message: "m1", read: "change Ben to opus 5.5", changed: [ben], skipped: [], note: "Changed as saved: Ben from Claude Opus 5 to Claude Opus 5.5." } },
+    { kind: "no match", status: 200, result: { ok: true, nothingMatched: true, message: "m1", read: "change Ben to opus 5.5", changed: [], skipped: [{ agent: "Ben", id: "b", why: "it is on Claude Opus 5.5 already" }], note: "Nothing matched, so nothing changed." } },
+    { kind: "out of date", status: 409, result: { ok: false, stale: true, message: "m1", read: "change Ben to opus 5.5", error: "Nothing changed: Ben is on Claude Code, Claude Haiku 4.5 now, not Claude Code, Claude Opus 5 as the card says." } },
+    { kind: "not read back", status: 500, result: { ok: false, message: "m1", read: "change Ben to opus 5.5", changed: [], skipped: [], unverified: [{ ...ben, saved: "Claude Code, Claude Opus 5" }], error: "Ben did not read back as changed; tell the owner to look in those agents' settings.", note: "Changed as saved: none." } },
+  ];
+
+  test("is the first one whole, behind a line that says it is the earlier one and when", () => {
+    for (const { kind, status, result } of kept) {
+      const before = structuredClone(result);
+      const { status: again, body } = earlierAnswer({ at, status, result });
+      assert.deepEqual(result, before, `${kind}: what the message keeps is not touched`);
+      assert.equal(again, status, kind);
+      assert.deepEqual(body, {
+        ...before,
+        again: true,
+        note: before.note ? `${earlier(at)} ${before.note}` : earlier(at),
+        ...(before.error ? { error: `${earlier(at)} ${before.error}` } : {}),
+      }, kind);
+    }
+  });
+
+  test("the command shows that line for every kind, a failed one too, which it shows only the error of", async (t) => {
+    let answer: { status: number; body: Record<string, unknown> } = { status: 200, body: {} };
+    const workspace = createServer((req, res) => {
+      req.resume();
+      res.writeHead(answer.status, { "content-type": "application/json" });
+      res.end(JSON.stringify(answer.body));
+    });
+    await new Promise<void>((r) => workspace.listen(0, "127.0.0.1", () => r()));
+    t.after(() => {
+      workspace.closeAllConnections();
+      workspace.close();
+    });
+    const url = `http://127.0.0.1:${(workspace.address() as { port: number }).port}`;
+    const run = () => bloks(url, { pid: 0, text: "", token: "example" }, tmpdir(), ["models", "apply-instruction"]);
+    for (const { kind, status, result } of kept) {
+      const failed = status !== 200;
+      answer = { status, body: result };
+      const first = await run();
+      assert.equal(first.exit, failed ? 1 : 0, `${kind}: ${first.err}`);
+      assert.deepEqual(first.body, failed ? { error: result.error } : result, `${kind}: the first answer has no such line`);
+      answer = earlierAnswer({ at, status, result });
+      const again = await run();
+      assert.equal(again.exit, first.exit, `${kind}: ${again.err}`);
+      assert.deepEqual(again.body, failed ? { error: `${earlier(at)} ${result.error}` } : answer.body, kind);
+    }
+  });
+});
+
 describe("over the wire", () => {
   test("a parse failure leaves a clear same-engine self-edit available within its existing limits", async (t) => {
     const f = await controlledChain(t);
@@ -472,10 +533,15 @@ describe("over the wire", () => {
     const again = await bloks(f.h.url, turn, f.home, ["models", "apply-instruction", "--message", ownerMessage.id, "Dee", "--everyone"]);
     assert.equal(again.exit, 0, JSON.stringify(again.body));
     assert.equal(again.body.again, true);
-    assert.match(again.body.note, /carried out already/);
+    assert.equal(again.body.note, `${earlier(kept.modelInstruction.at)} ${done.body.note}`);
+    assert.deepEqual(again.body.changed, done.body.changed, "what the first call changed, not what is saved now");
     assert.deepEqual(again.body.ignored, ["also"], "what the agent added is not read");
     assert.equal((await saved(ben)).model, "claude-haiku-4-5", "the owner's later edit stands");
     assert.equal((await saved(dee)).model, "claude-opus-5", "nothing the agent added widened it");
+    const told = async () => (await f.h.json("/api/ledger")).entries.filter((e: any) => e.kind === "settings.changed" && /as you told Ada in chat/.test(e.summary)).length;
+    const keptOn = async (id: string) => (await f.messages(ada)).find((m) => m.id === id).modelInstruction;
+    assert.equal(await told(), 2, "the repeat is not a change in the ledger");
+    assert.deepEqual(await keptOn(ownerMessage.id), kept.modelInstruction, "nor is what the message keeps written again");
 
     // a message of another conversation, or no message at all, is refused
     const elsewhere = await bloks(f.h.url, turn, f.home, ["models", "apply-instruction", "--message", "not-a-message-here"]);
@@ -497,10 +563,30 @@ describe("over the wire", () => {
     assert.match(ask.body.note, /Nothing changed: .*question/);
     assert.equal((await saved(ben)).model, "claude-haiku-4-5");
     assert.equal((await saved(ada)).model, "claude-sonnet-5");
+    // asked again, it is still that refusal, and never says it was carried out
+    const refusal = await keptOn(ask.body.message);
+    const askAgain = await bloks(f.h.url, asked, f.home, ["models", "apply-instruction"]);
+    assert.equal(askAgain.exit, 0, JSON.stringify(askAgain.body));
+    assert.deepEqual(askAgain.body, { ...ask.body, again: true, note: `${earlier(refusal.at)} ${ask.body.note}` });
+    assert.deepEqual(await keptOn(ask.body.message), refusal);
     await f.finish(asked, ada);
 
+    // nor does one that matched nobody
+    const nobody = await f.begin(ada, "Switch Cy to Opus 5.5");
+    const none = await bloks(f.h.url, nobody, f.home, ["models", "apply-instruction"]);
+    assert.equal(none.exit, 0, JSON.stringify(none.body));
+    assert.equal(none.body.nothingMatched, true, JSON.stringify(none.body));
+    const unmatched = await keptOn(none.body.message);
+    const noneAgain = await bloks(f.h.url, nobody, f.home, ["models", "apply-instruction"]);
+    assert.equal(noneAgain.exit, 0, JSON.stringify(noneAgain.body));
+    assert.deepEqual(noneAgain.body, { ...none.body, again: true, note: `${earlier(unmatched.at)} ${none.body.note}` });
+    assert.deepEqual(await keptOn(none.body.message), unmatched);
+    assert.equal(await told(), 2);
+    assert.deepEqual([(await saved(ada)).model, (await saved(ben)).model, (await saved(cy)).model], ["claude-sonnet-5", "claude-haiku-4-5", "claude-opus-5-5"]);
+    await f.finish(nobody, ada);
+
     // a turn that is over has nothing to carry out with its credential
-    const late = await bloks(f.h.url, asked, f.home, ["models", "apply-instruction"]);
+    const late = await bloks(f.h.url, nobody, f.home, ["models", "apply-instruction"]);
     assert.equal(late.exit, 1);
   });
 
@@ -544,13 +630,14 @@ describe("over the wire", () => {
         res.setHeader("content-type", "application/json");
         if (req.url?.endsWith("/models")) return res.end(JSON.stringify({ data: [{ id: "grok-4.6" }, { id: "grok-4.7" }] }));
         const parsed = JSON.parse(body);
-        const tool = parsed.messages.find((m: any) => m.role === "tool");
-        if (tool) {
-          answers.push(tool.content);
+        const told = parsed.messages.filter((m: any) => m.role === "tool").map((m: any) => m.content);
+        if (told.length === 2) {
+          answers.push(...told);
           return res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "Done." } }] }));
         }
+        // once, and then the same call again
         if (body.includes("Switch all agents")) {
-          return res.end(JSON.stringify({ choices: [{ message: { role: "assistant", tool_calls: [{ id: "c0", type: "function", function: { name: "apply_model_instruction", arguments: JSON.stringify({ agents: ["everyone"] }) } }] } }] }));
+          return res.end(JSON.stringify({ choices: [{ message: { role: "assistant", tool_calls: [{ id: `c${told.length}`, type: "function", function: { name: "apply_model_instruction", arguments: JSON.stringify({ agents: ["everyone"] }) } }] } }] }));
         }
         res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "Hello." } }] }));
       });
@@ -573,6 +660,9 @@ describe("over the wire", () => {
     assert.equal(answer.ok, true, answers[0]);
     assert.deepEqual(answer.changed.map((c: any) => [c.agent, c.to]).sort(), [["Keeper", "Grok 4.7"], ["Other", "Grok 4.7"]].map(([a]) => [a, answer.changed[0].to]));
     assert.deepEqual(answer.ignored, ["agents"]);
+    const { messages } = await h.json(`/api/bots/${keeper.id}/messages?limit=200`);
+    const { at } = messages.find((m: any) => m.id === answer.message).modelInstruction;
+    assert.deepEqual(JSON.parse(answers[1]!), { ...answer, again: true, note: `${earlier(at)} ${answer.note}` });
     const bots = (await h.json("/api/bots?messages=0")).bots;
     for (const bot of [keeper, other]) {
       const found = bots.find((b: any) => b.id === bot.id).modelSelection;
