@@ -305,6 +305,8 @@ declare global {
       notchOpen?(target: { botId: string; taskId: string }): Promise<void>;
       notchGeometry?(): Promise<NotchGeometry | null>;
       onNotchGeometry?(handler: (geometry: NotchGeometry) => void): () => void;
+      /** The pointer left the island's window without its page hearing. */
+      onNotchLeft?(handler: () => void): () => void;
 
       /** Dictation, handled by a native helper rather than the web speech
        * APIs, which are not available offline. */

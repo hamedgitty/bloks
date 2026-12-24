@@ -36,18 +36,21 @@ export function frameOn(display: DisplayLike | null | undefined, frame?: { width
 export function notchGeometry(displays: DisplayLike[], primary: DisplayLike | null): { displayId: number | null; bounds: Rect; page: NotchPage };
 export function conversationTarget(target: unknown): string | null;
 export function notchPlatform(platform?: string): boolean;
+export const HOLD_CHECK_MS: number;
+export function within(point: { x: number; y: number } | null | undefined, frame: Rect | null | undefined): boolean;
 
 export interface NotchWindowLike {
   isDestroyed(): boolean;
   destroy(): void;
   setBounds(bounds: Rect): void;
+  getBounds(): Rect;
   setIgnoreMouseEvents(ignore: boolean, options?: { forward?: boolean }): void;
   setAlwaysOnTop(flag: boolean, level?: string, relative?: number): void;
   setVisibleOnAllWorkspaces(flag: boolean, options?: Record<string, boolean>): void;
   showInactive(): void;
   once(event: string, fn: () => void): unknown;
   on(event: string, fn: () => void): unknown;
-  webContents: { send(channel: string, payload: unknown): void };
+  webContents: { send(channel: string, payload?: unknown): void };
 }
 
 export function createNotch(options: {
@@ -55,6 +58,7 @@ export function createNotch(options: {
   screen: {
     getAllDisplays(): DisplayLike[];
     getPrimaryDisplay(): DisplayLike;
+    getCursorScreenPoint(): { x: number; y: number };
     on(event: string, fn: () => void): unknown;
     removeListener(event: string, fn: () => void): unknown;
   };

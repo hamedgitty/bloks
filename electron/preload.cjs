@@ -109,6 +109,7 @@ contextBridge.exposeInMainWorld("bloks", {
   notchOpen: (target) => ipcRenderer.invoke("notch:open", target),
   notchGeometry: () => ipcRenderer.invoke("notch:geometry"),
   onNotchGeometry: subscription("notch:geometry"),
+  onNotchLeft: subscription("notch:left"),
   /** What a banner clicked before this page loaded was about. */
   pendingNotifyTarget: () => ipcRenderer.invoke("notify:pending"),
 

@@ -9,6 +9,7 @@ import { describe, test } from "node:test";
 import {
   EAR_WIDTH,
   FRAME,
+  HOLD_CHECK_MS,
   NOTCH_WIDTH,
   compactSize,
   conversationTarget,
@@ -128,6 +129,9 @@ function fakes(displays: DisplayLike[] = [builtIn]) {
     setIgnoreMouseEvents(ignore: boolean, options?: unknown) {
       this.ignore.push([ignore, options]);
     }
+    getBounds() {
+      return (this.bounds ?? this.options) as { x: number; y: number; width: number; height: number };
+    }
     setAlwaysOnTop(...args: unknown[]) {
       this.level = args;
     }
@@ -146,6 +150,8 @@ function fakes(displays: DisplayLike[] = [builtIn]) {
     displays,
     getAllDisplays: () => screen.displays,
     getPrimaryDisplay: () => screen.displays[0],
+    cursor: { x: 0, y: 0 },
+    getCursorScreenPoint: () => screen.cursor,
     on: (event: string, fn: () => void) => void listeners.set(event, fn),
     removeListener: (event: string) => void listeners.delete(event),
   };
@@ -185,6 +191,29 @@ describe("the window", () => {
     assert.deepEqual(made[0].ignore.at(-1), [false, undefined]);
     notch.hover(false);
     assert.deepEqual(made[0].ignore.at(-1), [true, { forward: true }]);
+  });
+
+  test("a leave the page never reported still gives the mouse back, and the page is told (GitHub 615)", async (t) => {
+    const { made, screen, BrowserWindow } = fakes();
+    const notch = createNotch({ BrowserWindow, screen, preload: "", load: () => {}, platform: "darwin" });
+    notch.sync(true);
+    t.after(() => notch.sync(false));
+    const frame = made[0].getBounds();
+    const checks = () => new Promise((r) => setTimeout(r, HOLD_CHECK_MS * 2.5));
+
+    screen.cursor = { x: frame.x + frame.width / 2, y: frame.y + 4 };
+    notch.hover(true);
+    await checks();
+    assert.deepEqual(made[0].ignore.at(-1), [false, undefined], "still on it, so it still has the mouse");
+
+    // gone, and no word from the page
+    screen.cursor = { x: frame.x + frame.width / 2, y: frame.y + frame.height + 200 };
+    await checks();
+    assert.deepEqual(made[0].ignore.at(-1), [true, { forward: true }]);
+    assert.equal(made[0].sent.filter(([channel]) => channel === "notch:left").length, 1, "told once, then left alone");
+    const settled = made[0].ignore.length;
+    await checks();
+    assert.equal(made[0].ignore.length, settled, "nothing goes on checking once the mouse is let go");
   });
 
   test("a display change puts it back over the notch and tells the page", () => {

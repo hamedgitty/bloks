@@ -116,6 +116,16 @@ export function conversationTarget(target) {
   return `conversation:${encodeURIComponent(botId)}/${encodeURIComponent(taskId)}`;
 }
 
+/** How often the window checks, while it holds the mouse, that the pointer
+ * is still on it. */
+export const HOLD_CHECK_MS = 250;
+
+/** Whether a point on the screen is inside a frame. */
+export const within = (point, frame) =>
+  Boolean(point && frame) &&
+  point.x >= frame.x && point.x < frame.x + frame.width &&
+  point.y >= frame.y && point.y < frame.y + frame.height;
+
 /** Whether this computer can have the island at all. */
 export const notchPlatform = (platform = process.platform) => platform === "darwin";
 
@@ -130,6 +140,7 @@ export function createNotch({ BrowserWindow, screen, preload, load, guard = () =
   let win = null;
   let geometry = null;
   let over = false;
+  let holding = null;
 
   const measure = () => (geometry = notchGeometry(screen.getAllDisplays(), screen.getPrimaryDisplay()));
 
@@ -139,6 +150,28 @@ export function createNotch({ BrowserWindow, screen, preload, load, guard = () =
     if (!win || win.isDestroyed()) return;
     if (over) win.setIgnoreMouseEvents(false);
     else win.setIgnoreMouseEvents(true, { forward: true });
+  };
+
+  /** The page says when the pointer leaves, and the page can miss it: a
+   * fast flick off the top of the screen, another space, a menu or a drag
+   * taking the mouse, a page loading again. The window would then go on
+   * holding the mouse over its whole clear frame, and clicks there reached
+   * nothing until the island was opened and closed again (GitHub 615). So
+   * for as long as it holds the mouse, where the pointer is gets checked
+   * here too, and the page told when it had not heard. */
+  const settle = (next) => {
+    over = next;
+    if (holding) clearInterval(holding);
+    holding = null;
+    if (over) {
+      holding = setInterval(() => {
+        if (win && !win.isDestroyed() && within(screen.getCursorScreenPoint(), win.getBounds())) return;
+        settle(false);
+        if (win && !win.isDestroyed()) win.webContents.send("notch:left");
+      }, HOLD_CHECK_MS);
+      holding.unref?.();
+    }
+    passThrough();
   };
 
   /** A display came, went or changed (a lid opened, a monitor plugged
@@ -197,13 +230,12 @@ export function createNotch({ BrowserWindow, screen, preload, load, guard = () =
     // process type alone keeps the Dock icon from blinking as it is made.
     win.setAlwaysOnTop(true, "status", 1);
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
-    over = false;
-    passThrough();
+    settle(false);
     guard(win);
     win.once("ready-to-show", () => win && !win.isDestroyed() && win.showInactive());
     win.on("closed", () => {
       win = null;
-      over = false;
+      settle(false);
     });
     load(win);
   };
@@ -228,12 +260,11 @@ export function createNotch({ BrowserWindow, screen, preload, load, guard = () =
         listen(false);
         if (!win.isDestroyed()) win.destroy();
         win = null;
-        over = false;
+        settle(false);
       }
     },
     hover(next) {
-      over = Boolean(next);
-      passThrough();
+      settle(Boolean(next));
     },
     geometry: () => (win ? geometry?.page ?? measure().page : null),
   };

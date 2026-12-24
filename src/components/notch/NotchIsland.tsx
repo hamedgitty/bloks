@@ -168,6 +168,23 @@ export function NotchIsland({ demo = false }: { demo?: boolean }) {
     later(() => !over.current && setOpen(false), CLOSE_AFTER_MS);
   };
   useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
+  // A leave can be missed, and the window holds the mouse until it is told
+  // (GitHub 615). Off the window, the app says so (electron/notch.mjs). On
+  // it but off the island, the next move over the clear part does.
+  const island = useRef<HTMLDivElement>(null);
+  const left = useRef(leave);
+  left.current = leave;
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      if (over.current && !(e.target instanceof Node && island.current?.contains(e.target))) left.current();
+    };
+    document.addEventListener("pointermove", onMove);
+    const stop = window.bloks?.onNotchLeft?.(() => over.current && left.current());
+    return () => {
+      document.removeEventListener("pointermove", onMove);
+      stop?.();
+    };
+  }, []);
   // nothing to show: closed, and the mouse goes through again
   useEffect(() => {
     if (showing) return;
@@ -222,6 +239,7 @@ export function NotchIsland({ demo = false }: { demo?: boolean }) {
         {showing && (
           <motion.div
             key="island"
+            ref={island}
             className="pointer-events-auto absolute left-1/2 top-0 -translate-x-1/2 bg-black"
             style={{ "--shoulder": `${open ? 10 : 7}px` } as CSSProperties}
             initial={hidden}
