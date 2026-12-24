@@ -68,7 +68,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "electron-updater": "^6.8.11",
-    "motion": "^14.14.0",
+    "motion": "^15.0.3",
     "posthog-js": "^1.456.2",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
