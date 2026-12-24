@@ -14,9 +14,9 @@
 // every engine's login is its own interactive flow, but the app opens that
 // Terminal with the command already running.
 import { spawn } from "node:child_process";
-import { accessSync, chmodSync, constants, existsSync, statSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { basename, isAbsolute, join } from "node:path";
+import { accessSync, chmodSync, constants, existsSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { constants as os, homedir, tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { installCommand, windowsUpdateCommand } from "./engine-commands.ts";
 import { ENGINE_PACKAGES } from "./engine-updates.ts";
 import { resolveOnPath, widenPath } from "./path.ts";
@@ -107,8 +107,22 @@ export interface InstallResult {
 }
 
 /** How the engines' updaters and npm say a folder is not theirs to write.
- * Claude Code has words of its own for it. */
-const DENIED = /EACCES|EPERM|permission denied|insufficient permissions/i;
+ * Claude Code has words of its own for it, and changes them. */
+const DENIED = /EACCES|EPERM|permission denied|insufficient permissions|no permission/i;
+
+/** Whether an engine is installed where this account may not write, asked
+ * of the folder itself: what an updater says about it is worded anew from
+ * one version to the next. */
+function installedByOthers(command: string): boolean {
+  const found = resolveOnPath(command);
+  if (!found) return false;
+  try {
+    accessSync(dirname(realpathSync(found)), constants.W_OK);
+    return false;
+  } catch {
+    return true;
+  }
+}
 
 /** What a failed install printed, as the step that would fix it. */
 export function explainInstallFailure(log: string, code: number | null): string {
@@ -165,7 +179,11 @@ export function runSetupScript(script: string): Promise<InstallResult> {
     };
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
-    const timer = setTimeout(() => child.kill("SIGTERM"), INSTALL_TIMEOUT_MS);
+    let tookTooLong = false;
+    const timer = setTimeout(() => {
+      tookTooLong = true;
+      child.kill("SIGTERM");
+    }, INSTALL_TIMEOUT_MS);
     const done = (code: number | null) => {
       clearTimeout(timer);
       // a first install can create ~/.local/bin, which PATH did not have
@@ -174,7 +192,10 @@ export function runSetupScript(script: string): Promise<InstallResult> {
       resolve(code === 0 ? { ok: true, log: tail } : { ok: false, problem: explainInstallFailure(log, code), log: tail, ...(DENIED.test(log) ? { denied: true } : {}) });
     };
     child.on("error", () => done(1));
-    child.on("close", (code, signal) => done(signal ? null : code));
+    // one that crashed was ended by a signal too, and saying it took too
+    // long sent people to try the same thing again; the number is the one
+    // a shell gives it
+    child.on("close", (code, signal) => done(tookTooLong ? null : signal ? 128 + os.signals[signal] : code));
   });
 }
 
@@ -205,7 +226,7 @@ export async function updateEngine(
   // replace, not whichever PATH finds
   if (o.path === own && ENGINE_SETUP[kind]) return installEngine(kind);
   const inPlace = await runSetupScript(known.update);
-  if (inPlace.ok || !inPlace.denied || !ENGINE_SETUP[kind]) return inPlace;
+  if (inPlace.ok || !ENGINE_SETUP[kind] || !(inPlace.denied || installedByOthers(o.command))) return inPlace;
   const copied = await installEngine(kind);
   if (!copied.ok || o.path || !existsSync(own) || resolveOnPath(o.command) === own) return copied;
   return { ...copied, path: own };

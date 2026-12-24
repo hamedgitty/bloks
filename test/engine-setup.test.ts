@@ -200,3 +200,10 @@ describe("the line a person runs, on each kind of computer", () => {
     }
   });
 });
+
+test("an installer that crashes is not said to have taken too long", { skip: process.platform === "win32" }, async () => {
+  const crashed = await runSetupScript("echo oh no; kill -ABRT $$");
+  assert.equal(crashed.ok, false);
+  assert.match(crashed.problem ?? "", /stopped with an error \(exit 134\)/);
+  assert.match(crashed.log, /oh no/);
+});

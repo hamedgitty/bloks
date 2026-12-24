@@ -126,6 +126,31 @@ test("an engine this account may not write is updated as a copy of its own, and 
   assert.equal((await updateEngine("codex", { command: "codex", home })).path, undefined);
 });
 
+test("whose the engine is gets asked of its folder, whatever words its updater refuses in", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "bloks-update-"));
+  const machine = notOurs(home);
+  const npm = join(machine.system, "npm");
+  writeFileSync(npm, readFileSync(npm, "utf8").replace("npm error code EACCES", "this one is looked after by somebody else"), { mode: 0o755 });
+  const before = { SHELL: process.env.SHELL, PATH: process.env.PATH };
+  process.env.SHELL = machine.shell;
+  process.env.PATH = `${machine.system}:/usr/bin:/bin`;
+  t.after(() => {
+    process.env.SHELL = before.SHELL;
+    process.env.PATH = before.PATH;
+    chmodSync(machine.system, 0o755);
+    rmSync(home, { recursive: true, force: true });
+  });
+  // a folder that is ours: the failure is the engine's own, and is shown
+  const failed = await updateEngine("codex", { command: "codex", home });
+  assert.equal(failed.ok, false);
+  assert.equal(existsSync(machine.own), false, "a copy was made for a failure that was not about permission");
+
+  chmodSync(machine.system, 0o555);
+  const done = await updateEngine("codex", { command: "codex", home });
+  assert.equal(done.ok, true, done.log);
+  assert.equal(done.path, machine.own);
+});
+
 const OWNER = "fixture-owner-device-token";
 const MEMBER = "fixture-member-device-token";
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
