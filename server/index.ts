@@ -31152,7 +31152,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         if (recent.length >= MAX_TELEGRAM_SENDS_PER_HOUR) return json(res, 429, { error: `the text was not sent: ${overHour}` });
         telegramSends.set(bot.id, [...recent, now]);
         // what an answer would hide, this hides too
-        const { messages, why } = await telegram.trySendText(runtime.token, chatId, redactSecrets(text), silent, still);
+        const { messages, why, unconfirmed } = await telegram.trySendText(runtime.token, chatId, redactSecrets(text), silent, still);
+        if (why) console.warn(`[telegram] ${bot.id}: a text ${unconfirmed ? "was not confirmed" : "was not sent"}: ${why}`);
+        // told it was not sent, an agent sends it again, and the person
+        // could have it twice (GitHub 602)
+        if (why && !messages && unconfirmed) return json(res, 502, { error: `Telegram did not confirm the text (${why}). It may have arrived: do not send it again unless the person says it did not`, unconfirmed: true });
         if (why && !messages) return json(res, 502, { error: `the text was not sent: ${why}` });
         if (why) {
           return json(res, 502, { error: `the text stopped partway: ${messages} ${messages === 1 ? "message" : "messages"} of it went and the rest did not (${why}). Do not send it again whole` });
@@ -31194,7 +31198,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       telegramSends.set(bot.id, [...recent, now]);
       const mime = artifacts.mimeOf(name);
       const file: telegram.Deliverable = { name, mime, size: bytes.length, ...(caption ? { caption } : {}), ...(silent ? { silent } : {}), blob: async () => new Blob([bytes], { type: mime }) };
-      const why = await telegram.trySendFile(runtime.token, chatId, file, still);
+      const { why, unconfirmed } = await telegram.trySendFile(runtime.token, chatId, file, still);
+      if (why) console.warn(`[telegram] ${bot.id}: a file ${unconfirmed ? "was not confirmed" : "was not sent"}: ${why}`);
+      if (why && unconfirmed) return json(res, 502, { error: `Telegram did not confirm ${name} (${why}). It may have arrived: do not send it again unless the person says it did not`, unconfirmed: true });
       if (why) return json(res, 502, { error: `${name} was not sent: ${why}` });
       return json(res, 200, { ok: true, sent: name, note: sentNote() });
     }

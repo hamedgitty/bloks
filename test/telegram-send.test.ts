@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 import { allows } from "../server/agent-cli.ts";
 import { MAX_TELEGRAM_SEND_TEXT_CHARS, MAX_TELEGRAM_SENDS_PER_HOUR } from "../server/limits.ts";
-import { trySendText } from "../server/telegram.ts";
+import { lineCode, trySendFile, trySendText } from "../server/telegram.ts";
 import { CHAT, agentCli, agentTries, fixture } from "./helpers/telegram-native.ts";
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000", "hex");
@@ -266,4 +266,55 @@ test("a text that stops partway says how much of it went, so it is not sent agai
   assert.equal(partly.why, "Telegram answered HTTP 403");
   assert.equal(bodies.length, 2, "it went on after a refusal");
   assert.ok(bodies.every((b) => b.disable_notification === true && b.parse_mode === "HTML"));
+});
+
+/** What fetch throws when the line fails: the reason only in its cause. */
+const lineFailed = (code: string) => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error(`${code} https://api.telegram.org/botTEST/sendMessage`), { code }) });
+
+test("a connection that was never made is tried once more, and one that broke is not (GitHub 602)", async (t) => {
+  const previous = globalThis.fetch;
+  t.after(() => { globalThis.fetch = previous; });
+  let calls = 0;
+  const failing = (code: string, times: number) => {
+    calls = 0;
+    globalThis.fetch = async () => {
+      if (++calls <= times) throw lineFailed(code);
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), { status: 200 });
+    };
+  };
+
+  failing("ENOTFOUND", 1);
+  assert.deepEqual(await trySendText("TEST", 101, "Ready"), { messages: 1, why: "", unconfirmed: false });
+  assert.equal(calls, 2);
+
+  failing("ECONNREFUSED", 9);
+  assert.deepEqual(await trySendText("TEST", 101, "Ready"), { messages: 0, why: "Telegram could not be reached (ECONNREFUSED)", unconfirmed: false });
+  assert.equal(calls, 2, "once more, and no further");
+
+  // it may have arrived, so sending it again could make two of it
+  failing("ECONNRESET", 9);
+  assert.deepEqual(await trySendText("TEST", 101, "Ready"), { messages: 0, why: "the connection to Telegram dropped (ECONNRESET)", unconfirmed: true });
+  assert.equal(calls, 1);
+
+  failing("UND_ERR_SOCKET", 9);
+  const file = { name: "a.txt", mime: "text/plain", size: 1, blob: async () => new Blob(["a"]) };
+  assert.deepEqual(await trySendFile("TEST", 101, file), { why: "the connection to Telegram dropped (UND_ERR_SOCKET)", unconfirmed: true });
+  assert.equal(calls, 1);
+});
+
+test("only the code of a failed line is ever said, never words that could hold the token", () => {
+  assert.equal(lineCode(lineFailed("ECONNRESET")), "ECONNRESET");
+  assert.equal(lineCode(Object.assign(new TypeError("fetch failed"), { cause: { errors: [{ code: "ETIMEDOUT" }] } })), "ETIMEDOUT");
+  assert.equal(lineCode(Object.assign(new TypeError("fetch failed"), { cause: { code: "https://api.telegram.org/botTEST" } })), null);
+  assert.equal(lineCode(new TypeError("fetch failed")), null);
+});
+
+test("a send Telegram did not confirm is not called unsent, so the agent does not send it twice", async (t) => {
+  const f = await fixture(t);
+  const before = f.tg.calls("sendMessage").length;
+  f.tg.state.answer = (call) => (call.method === "sendMessage" ? "drop" : undefined);
+  const dropped = await agentCli(f, ["telegram", "send", "--text", "Ready"]);
+  assert.equal(dropped.status, 1);
+  assert.match(dropped.answer.error, /^Telegram did not confirm the text \(the connection to Telegram dropped \([A-Z_]+\)\)\. It may have arrived: do not send it again/);
+  assert.equal(f.tg.calls("sendMessage").length - before, 1, "it was sent twice");
 });

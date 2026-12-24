@@ -553,13 +553,39 @@ async function refusal(response: Response): Promise<TelegramError> {
   return new TelegramError(response.status, Number(said?.parameters?.retry_after) || 0, typeof said?.description === "string" ? said.description : "");
 }
 
+/** The connection was never made, so nothing was sent on it: no address
+ * for the name, nobody answering there, or no way to it. */
+const NEVER_LEFT = new Set(["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "ENETDOWN", "UND_ERR_CONNECT_TIMEOUT"]);
+
+/** Why the line failed, as the system's own code for it. fetch says only
+ * "fetch failed" and keeps the reason in its cause, or, when several
+ * addresses were tried, in the first of the causes there. Only a code is
+ * ever taken: the words beside it can carry the address asked, and that
+ * has the token in it. */
+export function lineCode(error: unknown): string | null {
+  const cause = (error as { cause?: { code?: unknown; errors?: Array<{ code?: unknown }> } } | null)?.cause;
+  for (const code of [cause?.code, ...(Array.isArray(cause?.errors) ? cause.errors.map((e) => e?.code) : [])]) {
+    if (typeof code === "string" && /^[A-Z][A-Z0-9_]{2,40}$/.test(code)) return code;
+  }
+  return null;
+}
+
+const neverLeft = (error: unknown) => error instanceof TypeError && NEVER_LEFT.has(lineCode(error) ?? "");
+const RETRY_LINE_MS = 1_000;
+
 /** Telegram slows a bot that sends quickly by asking it to wait. Waiting
  * once, when the wait is short, keeps a reply or a file from being lost
- * to it; a long wait is an error like any other. */
+ * to it; a long wait is an error like any other. A connection that was
+ * never made is tried once more too, since nothing can arrive twice by it
+ * (GitHub 602). One that broke after that is not: it may have arrived. */
 async function patiently<T>(attempt: () => Promise<T>): Promise<T> {
   try {
     return await attempt();
   } catch (error) {
+    if (neverLeft(error)) {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_LINE_MS));
+      return attempt();
+    }
     if (!(error instanceof TelegramError) || error.status !== 429 || error.retryAfter > 30) throw error;
     await new Promise((resolve) => setTimeout(resolve, error.retryAfter * 1000));
     return attempt();
@@ -718,13 +744,13 @@ export async function send(token: string, chatId: number, text: string, markdown
  * answers are, with how many messages Telegram took and why the rest did
  * not go ("" when all of it did): a long text that stopped partway is not
  * one that never went, and saying so keeps it from being sent twice. */
-export async function trySendText(token: string, chatId: number, text: string, silent = false, canSend?: () => boolean): Promise<{ messages: number; why: string }> {
+export async function trySendText(token: string, chatId: number, text: string, silent = false, canSend?: () => boolean): Promise<{ messages: number; why: string; unconfirmed: boolean }> {
   let messages = 0;
   try {
     await send(token, chatId, text, true, () => messages++, canSend, silent);
-    return { messages, why: "" };
+    return { messages, why: "", unconfirmed: false };
   } catch (error) {
-    return { messages, why: reason(error) };
+    return { messages, why: reason(error), unconfirmed: mayHaveArrived(error) };
   }
 }
 
@@ -791,10 +817,11 @@ export async function sendFile(token: string, chatId: number, file: Deliverable,
   }
 }
 
-/** One file sent, or why not in a few words ("" when it went): the same
- * reasons sendFiles names, for an answer about a single file. */
-export async function trySendFile(token: string, chatId: number, file: Deliverable, canSend?: () => boolean): Promise<string> {
-  return (await sendOneFile(token, chatId, file, canSend)).why;
+/** One file sent, or why not in a few words ("" when it went), and whether
+ * it may have arrived all the same: the reasons sendFiles names, for an
+ * answer about a single file. */
+export function trySendFile(token: string, chatId: number, file: Deliverable, canSend?: () => boolean): Promise<{ why: string; unconfirmed: boolean }> {
+  return sendOneFile(token, chatId, file, canSend);
 }
 
 /** One file, and if it did not go, why, and whether it may have arrived
@@ -814,6 +841,7 @@ async function sendOneFile(token: string, chatId: number, file: Deliverable, can
  * its own side. A refusal, or a check that stopped it before it left,
  * means it did not. */
 export function mayHaveArrived(error: unknown): boolean {
+  if (neverLeft(error)) return false;
   return dropped(error) !== null || (error instanceof TelegramError && error.status >= 500);
 }
 
@@ -1300,7 +1328,11 @@ export interface InboxHooks {
   ownerClean?(source: Incoming | undefined): ((text: string) => string) | undefined;
 }
 
-const reason = (error: unknown) => (error instanceof Error && error.message) || "something went wrong";
+const reason = (error: unknown) => {
+  const code = error instanceof TypeError ? lineCode(error) : null;
+  if (code) return `${neverLeft(error) ? "Telegram could not be reached" : "the connection to Telegram dropped"} (${code})`;
+  return (error instanceof Error && error.message) || "something went wrong";
+};
 
 /** Said when an approval's answer was unclear. */
 const ASK_AGAIN = "Tap a button on the card, or reply yes / no.";
