@@ -14,11 +14,12 @@
 // every engine's login is its own interactive flow, but the app opens that
 // Terminal with the command already running.
 import { spawn } from "node:child_process";
-import { accessSync, chmodSync, constants, statSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { installCommand, windowsUpdateCommand } from "./engine-commands.ts";
-import { widenPath } from "./path.ts";
+import { ENGINE_PACKAGES } from "./engine-updates.ts";
+import { resolveOnPath, widenPath } from "./path.ts";
 import { shellFor } from "./terminal.ts";
 
 export interface EngineSetup {
@@ -100,14 +101,21 @@ export interface InstallResult {
   /** The end of what the installer printed, for the curious and for bug
    * reports. Never contains anything the person did not already have. */
   log: string;
+  /** It failed because the account Bloks runs as may not write where the
+   * engine lives, which another place to put it would fix. */
+  denied?: boolean;
 }
+
+/** How the engines' updaters and npm say a folder is not theirs to write.
+ * Claude Code has words of its own for it. */
+const DENIED = /EACCES|EPERM|permission denied|insufficient permissions/i;
 
 /** What a failed install printed, as the step that would fix it. */
 export function explainInstallFailure(log: string, code: number | null): string {
   if (log.includes("BLOKS_NEEDS_NODE") || /npm: command not found|command not found: npm/.test(log)) {
     return "This one installs with npm, which comes with Node.js. Install Node from nodejs.org, then try again.";
   }
-  if (/EACCES|permission denied/i.test(log)) {
+  if (DENIED.test(log)) {
     return "The installer was not allowed to write where it wanted to. Try again; if it keeps happening, the log below says which folder.";
   }
   if (/Could not resolve host|ENOTFOUND|getaddrinfo|network is unreachable|timed out/i.test(log)) {
@@ -163,18 +171,52 @@ export function runSetupScript(script: string): Promise<InstallResult> {
       // a first install can create ~/.local/bin, which PATH did not have
       widenPath();
       const tail = log.slice(-LOG_TAIL).replace(/BLOKS_NEEDS_NODE\n?/g, "");
-      resolve(code === 0 ? { ok: true, log: tail } : { ok: false, problem: explainInstallFailure(log, code), log: tail });
+      resolve(code === 0 ? { ok: true, log: tail } : { ok: false, problem: explainInstallFailure(log, code), log: tail, ...(DENIED.test(log) ? { denied: true } : {}) });
     };
     child.on("error", () => done(1));
     child.on("close", (code, signal) => done(signal ? null : code));
   });
 }
 
+/**
+ * Update an engine where it lives, or, where that is not this account's
+ * to write, as a copy of its own in ~/.local.
+ *
+ * An engine installed by root (a server's image, `sudo npm install -g`)
+ * cannot be updated by the account Bloks runs as, and the updater only
+ * says so and stops. On a machine nobody sits at, with no sudo to try,
+ * that was the end of it. So the engine is installed the way the Install
+ * button does it, into the person's own folder, which needs nobody's
+ * leave.
+ *
+ * `path` in the answer is where the new copy is when PATH still finds the
+ * old one first, for the caller to start the engine from: without it the
+ * update would work and change nothing. A path the person chose
+ * themselves is theirs, and is never replaced.
+ */
+export async function updateEngine(
+  kind: string,
+  o: { command: string; path?: string | null; home?: string },
+): Promise<InstallResult & { path?: string }> {
+  const known = ENGINE_PACKAGES[kind];
+  if (!known) return { ok: false, problem: "Bloks does not know how to update that one.", log: "" };
+  const own = join(o.home ?? homedir(), ".local", "bin", o.command);
+  // already on a copy put there by an earlier update: that is the one to
+  // replace, not whichever PATH finds
+  if (o.path === own && ENGINE_SETUP[kind]) return installEngine(kind);
+  const inPlace = await runSetupScript(known.update);
+  if (inPlace.ok || !inPlace.denied || !ENGINE_SETUP[kind]) return inPlace;
+  const copied = await installEngine(kind);
+  if (!copied.ok || o.path || !existsSync(own) || resolveOnPath(o.command) === own) return copied;
+  return { ...copied, path: own };
+}
+
 /** Open Terminal with an engine's sign-in already running. macOS only:
  * elsewhere the answer is the command, for the person to run. */
-export function openSignIn(kind: string): { opened: boolean; command: string | null } {
+export function openSignIn(kind: string, here = true): { opened: boolean; command: string | null } {
   const command = ENGINE_SETUP[kind]?.signIn ?? null;
-  if (!command) return { opened: false, command };
+  // asked from another device: a window opening here helps nobody
+  if (!command || !here) return { opened: false, command };
   return { opened: openInTerminal(`signin-${kind}`, command), command };
 }
 

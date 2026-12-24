@@ -30,6 +30,43 @@ interface SetupInfo {
   setup: SetupTable;
   runs: boolean;
   updates: Record<string, string>;
+  /** This window is on that computer. False for the owner's own window on
+   * a hosted machine, which nobody sits at: it installs and updates from
+   * here, but a path on that machine's disk is not chosen from here. */
+  here: boolean;
+}
+
+interface JobResult {
+  ok?: boolean;
+  problem?: string;
+  log?: string;
+  reloaded?: boolean;
+}
+
+/** How often a window elsewhere asks how the work is going, and how long
+ * it goes on asking: past the server's own limit on it (five minutes, and
+ * an update that has to install a copy of its own is two of those). */
+const JOB_POLL_MS = 2_000;
+const JOB_PATIENCE_MS = 11 * 60_000;
+
+/** Install or update an engine, and how it went. On the computer Bloks
+ * runs on the request itself waits. Elsewhere it is only started, since
+ * the line to a hosted machine does not hold a request that long, and this
+ * asks until it is done; an ask that does not get through is asked again. */
+async function runEngineJob(kind: string, what: "install" | "update"): Promise<JobResult> {
+  const res = await fetch(`/api/engines/${kind}/${what}`, { method: "POST" });
+  const said = (await res.json()) as JobResult & { started?: boolean; error?: string };
+  if (!res.ok) return { ok: false, problem: said.error };
+  if (!said.started) return said;
+  const until = Date.now() + JOB_PATIENCE_MS;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, JOB_POLL_MS));
+    const job = await fetch(`/api/engines/${kind}/job`)
+      .then((r) => (r.ok ? (r.json() as Promise<{ running: boolean; result: JobResult | null }>) : null))
+      .catch(() => null);
+    if (job && !job.running) return job.result ?? { ok: false };
+  }
+  return { ok: false };
 }
 
 /** Whose plan a sign-in spends, for the engines that sign in with a
@@ -66,17 +103,28 @@ function HostedPlanNote({ kind }: { kind: string }) {
 
 let cached: Promise<SetupInfo | null> | null = null;
 
-/** What this computer can set up, or null for a window that is not on it
- * (the phone, the web app, a remote Mac), where only copying makes sense. */
+/** What this window can set up, or null where it cannot (the phone, the
+ * web app, a remote Mac), where only copying makes sense. A refusal is
+ * remembered; no answer at all, from a machine still waking up, is not. */
 function loadSetup(): Promise<SetupInfo | null> {
   cached ??= fetch("/api/engines/setup")
-    .then((r) => (r.ok ? r.json() : null))
-    .then((d) => (d?.setup ? { setup: d.setup as SetupTable, runs: d.runs !== false, updates: (d.updates ?? {}) as Record<string, string> } : null))
-    .catch(() => null);
+    .then((r) => {
+      if (!r.ok && r.status !== 403) throw new Error(`answered ${r.status}`);
+      return r.ok ? r.json() : null;
+    })
+    .then((d) =>
+      d?.setup
+        ? { setup: d.setup as SetupTable, runs: d.runs !== false, updates: (d.updates ?? {}) as Record<string, string>, here: d.here !== false }
+        : null,
+    )
+    .catch(() => {
+      cached = null;
+      return null;
+    });
   return cached;
 }
 
-/** This computer's setup, or null for a window that is not on it.
+/** What this window can set up, or null where it cannot.
  * Undefined until it is known. */
 function useSetup(): SetupInfo | null | undefined {
   const [info, setInfo] = useState<SetupInfo | null | undefined>(undefined);
@@ -94,7 +142,7 @@ function useSetup(): SetupInfo | null | undefined {
  * install, update and choose which CLI runs. Null until it is known. */
 export function useOnThisComputer(): boolean | null {
   const info = useSetup();
-  return info === undefined ? null : Boolean(info);
+  return info === undefined ? null : Boolean(info?.here);
 }
 
 /** On a computer where the app cannot run the update itself (Windows),
@@ -143,9 +191,8 @@ export function EngineOutdatedActions({
     setBusy(true);
     setProblem(null);
     try {
-      const res = await fetch(`/api/engines/${kind}/update`, { method: "POST" });
-      const result = await res.json().catch(() => ({}));
-      if (!res.ok || !result.ok) setProblem(result.problem ?? t("engineSetup.didNotUpdate", { name }));
+      const result = await runEngineJob(kind, "update");
+      if (!result.ok) setProblem(result.problem ?? t("engineSetup.didNotUpdate", { name }));
     } catch {
       setProblem(t("engineSetup.couldNotStartUpdate"));
     } finally {
@@ -365,8 +412,7 @@ export function EngineSetupActions({
     setProblem(null);
     setLog("");
     try {
-      const res = await fetch(`/api/engines/${kind}/install`, { method: "POST" });
-      const result = await res.json();
+      const result = await runEngineJob(kind, "install");
       if (!result.ok) {
         setProblem(result.problem ?? t("engineSetup.didNotInstall", { name }));
         setLog(result.log ?? "");
@@ -475,8 +521,10 @@ export function EngineSetupActions({
  * A newer release of an engine than the one installed, and a way to get
  * it. Said where models are chosen, because a missing new model is the
  * symptom people notice, and an old CLI is nearly always the cause.
- * Updating runs on the computer Bloks is on, so other windows say where
- * to do it instead of offering a button that cannot work from there.
+ * Updating runs on the computer Bloks is on, so a window elsewhere says
+ * where to do it instead of offering a button that cannot work from there;
+ * the owner's window on a hosted machine has the button, since there is
+ * nowhere else to go.
  */
 export function EngineUpdateNote({ kind, name, className }: { kind: string; name: string; className?: string }) {
   const { state, dispatch } = useStore();
@@ -490,8 +538,7 @@ export function EngineUpdateNote({ kind, name, className }: { kind: string; name
     setBusy(true);
     setNote(null);
     try {
-      const res = await fetch(`/api/engines/${kind}/update`, { method: "POST" });
-      const result = await res.json();
+      const result = await runEngineJob(kind, "update");
       if (!result.ok) {
         setNote(result.problem ?? t("engineSetup.didNotUpdate", { name }));
       } else if (!result.reloaded) {

@@ -48,7 +48,7 @@ import * as box from "./box.ts";
 import * as diagnostics from "./diagnostics.ts";
 import { installCommand } from "./engine-commands.ts";
 import { isolatedOpencodeEnv, isolatedOpencodeSignInCommand } from "./opencode-setup.ts";
-import { ENGINE_SETUP, checkEnginePath, engineSetupView, installEngine, openInTerminal, openSignIn, runSetupScript } from "./engine-setup.ts";
+import { ENGINE_SETUP, checkEnginePath, engineSetupView, installEngine, openInTerminal, openSignIn, runSetupScript, updateEngine, type InstallResult } from "./engine-setup.ts";
 import { ENGINE_PACKAGES, engineUpdates } from "./engine-updates.ts";
 import { FEATURES } from "./features.ts";
 import { ReplyNotifications, settledFrame, settledReply } from "./reply-notifications.ts";
@@ -24452,6 +24452,11 @@ let reloading: Promise<unknown> = Promise.resolve();
  * to be built again to read the new CLI's models. Each is rebuilt at the
  * first reload that finds nothing running on it (GitHub 199). */
 const enginesUpdated = new Set<string>();
+/** Where an update put a copy of its own, by driver kind, when PATH still
+ * finds the old one first (engine-setup.ts, updateEngine). Kept until the
+ * engine has nothing running: a new path is a changed engine, and a
+ * changed engine is rebuilt at once, turns and all. */
+const enginesMoved = new Map<string, string>();
 
 /** Rebuild the engines the current config changes, so a pasted key works
  * in the next message, not after a restart. Only those: an engine whose
@@ -24481,14 +24486,17 @@ function engineQuiet(instanceId: string): boolean {
   );
 }
 
+const instancesOf = (kind: string): string[] =>
+  registry
+    .entries()
+    .filter((entry) => (entry.live?.driverKind ?? entry.shadow?.driverKind) === kind)
+    .map((entry) => entry.instanceId);
+
 /** The instances of updated engines that can be rebuilt now. */
 function updatedAndQuiet(): string[] {
   const ready: string[] = [];
   for (const kind of enginesUpdated) {
-    const mine = registry
-      .entries()
-      .filter((entry) => (entry.live?.driverKind ?? entry.shadow?.driverKind) === kind)
-      .map((entry) => entry.instanceId);
+    const mine = instancesOf(kind);
     if (mine.every(engineQuiet)) ready.push(...mine);
   }
   return ready;
@@ -24496,6 +24504,11 @@ function updatedAndQuiet(): string[] {
 
 /** True when it rebuilt anything. */
 async function rebuildEngines(): Promise<boolean> {
+  for (const [kind, path] of enginesMoved) {
+    if (!instancesOf(kind).every(engineQuiet)) continue;
+    enginesMoved.delete(kind);
+    Object.assign(cfg, saveConfig({ enginePaths: { [kind]: path } }));
+  }
   const configs = instanceConfigs(cfg);
   const stale = registry.stale(configs, updatedAndQuiet());
   // an updated engine rebuilt for any reason has read its new CLI
@@ -24550,10 +24563,59 @@ function rebuildUpdatedWhenQuiet() {
   setTimeout(() => {
     void reloadProviders()
       .then(async (rebuilt) => {
-        if (rebuilt) broadcast({ kind: "providers", ...(await providerCatalog()) });
+        if (!rebuilt) return;
+        broadcast({ kind: "providers", ...(await providerCatalog()) });
+        await checkEngineUpdates();
       })
       .catch(() => {});
   }, 0);
+}
+
+/** An install or update of an engine, one at a time for each: running, or
+ * how the last one went. A window on this computer waits for the answer.
+ * One reached from elsewhere cannot (Bloks Cloud gives a request a minute,
+ * and a download can take five), so it is told the work has started and
+ * asks how it is going. */
+type EngineJobResult = InstallResult & { reloaded?: boolean };
+const engineJobs = new Map<string, { running: Promise<EngineJobResult> | null; result: EngineJobResult | null }>();
+
+function startEngineJob(kind: string, work: () => Promise<EngineJobResult>): Promise<EngineJobResult> {
+  const under = engineJobs.get(kind)?.running;
+  if (under) return under;
+  const job: { running: Promise<EngineJobResult> | null; result: EngineJobResult | null } = { running: null, result: null };
+  job.running = work()
+    .catch((): EngineJobResult => ({ ok: false, problem: "Bloks could not finish that. Try again.", log: "" }))
+    .then((result) => {
+      job.result = result;
+      job.running = null;
+      return result;
+    });
+  engineJobs.set(kind, job);
+  return job.running;
+}
+
+/** Update an engine's CLI and read its new models.
+ *
+ * A new CLI brings new models, but the engines read their model lists
+ * when they are built. Rebuilding cuts off the turns running on that
+ * engine, so it is rebuilt now when none are, and otherwise once the last
+ * of them ends (rebuildUpdatedWhenQuiet). Other engines, and their turns,
+ * are left alone. */
+async function updateEngineAndReload(kind: string): Promise<EngineJobResult> {
+  const command = CLI_PROVIDERS.find((p) => p.kind === kind)?.command ?? ENGINE_PACKAGES[kind].cli;
+  const { path, denied: _denied, ...result } = await updateEngine(kind, { command, path: cfg.enginePaths?.[kind] ?? null });
+  record({ at: Date.now(), kind: "engine.installed", actor: "you", summary: `${kind}: ${result.ok ? "updated" : "update failed"}${path ? `, started from ${path}` : ""}` });
+  if (!result.ok) return { ...result, reloaded: false };
+  if (path) enginesMoved.set(kind, path);
+  enginesUpdated.add(kind);
+  await reloadProviders();
+  const reloaded = !enginesUpdated.has(kind);
+  if (reloaded) {
+    broadcast({ kind: "providers", ...(await providerCatalog()) });
+    // every open window drops the note, not only the one that asked
+    await checkEngineUpdates();
+  }
+  return { ...result, reloaded };
 }
 bus.subscribe((event: RuntimeEvent) => {
   if (event.type === "turn.completed") rebuildUpdatedWhenQuiet();
@@ -32015,12 +32077,23 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       return json(res, 404, { error: "not found" });
     }
 
-    // Setting an engine up from the app (server/engine-setup.ts). This
-    // machine only: it installs software and opens Terminal, which no
-    // phone, remote window or agent may ask for.
+    // Setting an engine up from the app (server/engine-setup.ts). It
+    // installs software, so on a computer somebody sits at it is that
+    // computer's alone to ask for. Nobody sits at a hosted machine: there
+    // the owner's own paired devices already have its terminal, which can
+    // do all of this and more, so they have the buttons too. Never a
+    // member's device, a browser through the web door or an agent.
+    const enginesHere = !asAgent && (local || (DEPLOYMENT.ownerTerminal && ownerDevice && !viaWeb));
     if (method === "GET" && path === "/api/engines/setup") {
-      if (!local || asAgent) return json(res, 403, { error: "not from here" });
-      return json(res, 200, { ...engineSetupView(), platform: process.platform });
+      if (!enginesHere) return json(res, 403, { error: "not from here" });
+      return json(res, 200, { ...engineSetupView(), platform: process.platform, here: local });
+    }
+    // how an install or update asked for from another device is going
+    m = path.match(/^\/api\/engines\/([\w-]+)\/job$/);
+    if (m && method === "GET") {
+      if (!enginesHere) return json(res, 403, { error: "not from here" });
+      const job = engineJobs.get(m[1]);
+      return json(res, 200, { running: Boolean(job?.running), result: job?.result ?? null });
     }
     // Engines with a newer release than the one installed: the reason a
     // model everyone is talking about is missing from the list. Checked
@@ -32035,28 +32108,16 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
           available: d.snapshot.state === "available",
         })),
       );
-      return json(res, 200, { updates, canUpdate: local });
+      return json(res, 200, { updates, canUpdate: enginesHere });
     }
     m = path.match(/^\/api\/engines\/([\w-]+)\/update$/);
     if (m && method === "POST") {
-      if (!local || asAgent) return json(res, 403, { error: "not from here" });
-      const known = ENGINE_PACKAGES[m[1]];
-      if (!known) return json(res, 404, { error: "no such engine" });
-      const result = await runSetupScript(known.update);
-      record({ at: Date.now(), kind: "engine.installed", actor: "you", summary: `${m[1]}: ${result.ok ? "updated" : "update failed"}` });
-      // A new CLI brings new models, but the engines read their model
-      // lists when they are built. Rebuilding cuts off the turns running
-      // on that engine, so it is rebuilt now when none are, and otherwise
-      // once the last of them ends (rebuildUpdatedWhenQuiet). Other
-      // engines, and their turns, are left alone.
-      let reloaded = false;
-      if (result.ok) {
-        enginesUpdated.add(m[1]);
-        await reloadProviders();
-        reloaded = !enginesUpdated.has(m[1]);
-        if (reloaded) broadcast({ kind: "providers", ...(await providerCatalog()) });
-      }
-      return json(res, 200, { ...result, reloaded });
+      if (!enginesHere) return json(res, 403, { error: "not from here" });
+      const kind = m[1];
+      if (!ENGINE_PACKAGES[kind]) return json(res, 404, { error: "no such engine" });
+      const job = startEngineJob(kind, () => updateEngineAndReload(kind));
+      if (!local) return json(res, 202, { started: true });
+      return json(res, 200, await job);
     }
     // Which copy of an engine's CLI runs, when it is not the one on PATH.
     // This machine only, like installing: it names a program Bloks will
@@ -32088,21 +32149,26 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     }
     m = path.match(/^\/api\/engines\/([\w-]+)\/(install|signin)$/);
     if (m && method === "POST") {
-      if (!local || asAgent) return json(res, 403, { error: "not from here" });
-      if (!ENGINE_SETUP[m[1]]) return json(res, 404, { error: "no such engine" });
+      if (!enginesHere) return json(res, 403, { error: "not from here" });
+      const kind = m[1];
+      if (!ENGINE_SETUP[kind]) return json(res, 404, { error: "no such engine" });
       if (m[2] === "signin") {
         // with its own setup on, OpenCode signs in there, not in the
         // person's own (server/opencode-setup.ts)
         if (m[1] === "opencode" && cfg.opencode?.isolated) {
           isolatedOpencodeEnv();
           const command = isolatedOpencodeSignInCommand(cfg.enginePaths?.opencode || "opencode");
-          return json(res, 200, { opened: openInTerminal("signin-opencode", command), command });
+          return json(res, 200, { opened: local && openInTerminal("signin-opencode", command), command });
         }
-        return json(res, 200, openSignIn(m[1]));
+        return json(res, 200, openSignIn(kind, local));
       }
-      const result = await installEngine(m[1]);
-      record({ at: Date.now(), kind: "engine.installed", actor: "you", summary: `${m[1]}: ${result.ok ? "installed" : "failed"}` });
-      return json(res, 200, result);
+      const job = startEngineJob(kind, async () => {
+        const { denied: _denied, ...result } = await installEngine(kind);
+        record({ at: Date.now(), kind: "engine.installed", actor: "you", summary: `${kind}: ${result.ok ? "installed" : "failed"}` });
+        return result;
+      });
+      if (!local) return json(res, 202, { started: true });
+      return json(res, 200, await job);
     }
 
     // ── an engine's added accounts (server/engine-accounts.ts) ──
