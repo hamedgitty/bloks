@@ -37,7 +37,9 @@ import type { ModelSelection } from "./contracts.ts";
 const LIMITS: Array<[RegExp, number]> = [
   [/^claude-fable-5-2(?:$|-)/i, 1_000_000],
   [/^claude-fable-5-1(?:$|-)/i, 1_000_000],
-  [/^claude-opus-5-5(?:$|-)/i, 1_000_000],
+  [/^claude-opus-5-[56](?:$|-)/i, 1_000_000],
+  [/^claude-sonnet-5-[56](?:$|-)/i, 1_000_000],
+  [/^claude-haiku-5-5(?:$|-)/i, 1_000_000],
   [/^claude/i, 200_000],
   // Claude Code's aliases for the newest model in a family; the safe guess
   [/^(opus|sonnet|haiku)$/i, 200_000],

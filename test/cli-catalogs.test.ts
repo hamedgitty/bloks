@@ -49,7 +49,7 @@ test("the ACP engines with a catalog of their own are asked for it", () => {
 });
 
 test("the new models have their real windows", () => {
-  assert.equal(contextLimitFor("claude-opus-5-5"), 1_000_000);
+  for (const id of ["claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-5", "claude-sonnet-5-6", "claude-haiku-5-5"]) assert.equal(contextLimitFor(id), 1_000_000, id);
   assert.equal(contextLimitFor("gpt-6-luna"), 272_000);
   assert.equal(contextLimitFor("gpt-6-sol"), 272_000);
 });

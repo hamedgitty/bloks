@@ -41,7 +41,13 @@ process.stdin.resume();
   const claude = instances.find((i: any) => i.instanceId === "claude");
   assert.equal(claude.models.acceptsAnyId, true);
   assert.match(claude.models.note, /not fetched/i);
-  assert.ok(claude.models.options.some((o: any) => o.id === "claude-fable-5-2"), "no entry for claude-fable-5-2");
+  for (const id of ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"]) {
+    assert.ok(claude.models.options.some((o: any) => o.id === id), `no entry for ${id}`);
+  }
+  // a successor is always a model on the list, or an upgrade leads nowhere
+  for (const o of claude.models.options) {
+    if (o.successor) assert.ok(claude.models.options.some((next: any) => next.id === o.successor), `${o.id} is replaced by ${o.successor}, which is not listed`);
+  }
   for (const alias of ["opus", "sonnet", "haiku"]) {
     assert.ok(claude.models.options.some((o: any) => o.id === alias), `no Latest entry for ${alias}`);
   }
