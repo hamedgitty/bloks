@@ -47,8 +47,8 @@ importers:
         specifier: ^1.4.3
         version: 1.4.4(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@trycua/cua-driver':
-        specifier: 0.82.1
-        version: 0.82.1
+        specifier: 0.84.0
+        version: 0.84.0
       '@xterm/addon-fit':
         specifier: ^0.11.0
         version: 0.11.0
@@ -72,7 +72,7 @@ importers:
         version: 15.0.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       posthog-js:
         specifier: ^1.467.3
-        version: 1.467.12(@types/react@19.3.4)(react@19.3.1)
+        version: 1.467.3(@types/react@19.3.4)(react@19.3.1)
       qrcode:
         specifier: ^1.5.4
         version: 1.5.4
@@ -601,11 +601,11 @@ packages:
     resolution: {integrity: sha512-ODOov0sGMJMf3jPonOkgGqPknTsu+DdQ7kD++gz8aI+aFMOMHFbWAA2taqXXVTdP+OTOQR/znGvSpmkeI0WTYQ==}
     engines: {node: '>=14.18.0'}
 
-  '@posthog/browser-common@0.16.18':
-    resolution: {integrity: sha512-YZlJSVTL4wd5WXGYy8nLbBFV4b1c6PfqcB17ZEd7bd+5lQObVk2f8LT+dzzBP85QSYf5gsIBIXSCQZO6KZpxWw==}
+  '@posthog/browser-common@0.16.15':
+    resolution: {integrity: sha512-9YrdLom/iJe2Ly/HUYnHUwXp9PX2hISZym31PoscXAqrqDWgyTJi7tqH1Ghisq9E0oH3j3/STtx934JLhiLy6A==}
 
-  '@posthog/core@1.74.4':
-    resolution: {integrity: sha512-RNwXYXJgw1+64cVI6OHKQXiG1qNTaLVjLRn4/6Ip9lcWdbfcuAJ5xAqrIh6ldYyYBDWNQlecPM7NNHtEtoyCdQ==}
+  '@posthog/core@1.74.1':
+    resolution: {integrity: sha512-OTUJvP0UNvIKsrdlbKDswik6oH9AyyCKGbfekdvgqMrEcxrQ3NlAJopP2zyS6rfOLbE6ct8C4GNgRGVx1Dg2Fw==}
 
   '@posthog/types@1.430.2':
     resolution: {integrity: sha512-lArG9BNKELOS0nf2POs5muxeouUjc8ZkLx/Dy5dVk0dLoL5v8UygaySyGfMdTlw9GsbLRspNVw+0Ctz86rYwCA==}
@@ -1611,40 +1611,40 @@ packages:
     peerDependencies:
       vite: ^5.2.0 || ^6 || ^7 || ^8
 
-  '@trycua/cua-driver-darwin-arm64@0.82.1':
-    resolution: {integrity: sha512-SUgiQbAdtNWJPeXgo63e8jbDgrQIAujReYYXKDqHKJIAIM57QXoXnZ06sQ08WsG9wbrccwpQBawwJNECvV3qpw==}
+  '@trycua/cua-driver-darwin-arm64@0.84.0':
+    resolution: {integrity: sha512-tDn5xgqfvu2lrSPlvKZEe4iZy9axXnpK/KXWodHr0lgZPtw4HWJTEfKFY5kEUHgHjkH451P6dD/hZeP4EBOk9A==}
     cpu: [arm64]
     os: [darwin]
 
-  '@trycua/cua-driver-darwin-x64@0.82.1':
-    resolution: {integrity: sha512-cG165QTxVCVohRB0ZchS8lw7gaHqP1uHohPl/xn3FilXO299DMtWLWbE5sFMCn8tor9+W4aXfcO4vRZiZwYI9Q==}
+  '@trycua/cua-driver-darwin-x64@0.84.0':
+    resolution: {integrity: sha512-NTPD7Xy/1gBXHHFq69DL5FEjL5lSfOIQaXphOCxYWoZqMnNcu772ri9u97agGD6b8kkzmIo7GCro80OK9eAjQA==}
     cpu: [x64]
     os: [darwin]
 
-  '@trycua/cua-driver-linux-arm64-gnu@0.82.1':
-    resolution: {integrity: sha512-NOoWEwMXD92xsfJvOKwViR2LKD4RktiOdxAdkhxRx+EkKKrdoUpBrvP/2OTFMvR7U7MO8u3JH8S5POlePifLHw==}
+  '@trycua/cua-driver-linux-arm64-gnu@0.84.0':
+    resolution: {integrity: sha512-FMYmts4U937j7fSTV1pgejQHl3MclkasGUAyF/WVFzzeF3gCG+V6hTpi/m4aNBtAJNk7GPLGJpLPkLgpPoPccQ==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@trycua/cua-driver-linux-x64-gnu@0.82.1':
-    resolution: {integrity: sha512-oA8S7XChM2jQTfRp4Oi6BcpHb+mQaKSbJg4vhGof2D50/aibsLQBAdSkebjJ7TTBvdV6B4LWdU6h1yWS8qab5A==}
+  '@trycua/cua-driver-linux-x64-gnu@0.84.0':
+    resolution: {integrity: sha512-21hx5GunkKD0lwXwZ4WK27BKV+uflRUaw72VXoUGcLpXRs3xPhseWseBWD8HWUEbJi/u/KL1ZcFLgIyL/DF+DA==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@trycua/cua-driver-win32-arm64-msvc@0.82.1':
-    resolution: {integrity: sha512-QenS91bN/JnZwlNu8348nO+O6/5yBlK5CF7G74gBwCOc73W9vySPjXdFejy9IiJf7h/5b2OUH54jWnsqTjYWWg==}
+  '@trycua/cua-driver-win32-arm64-msvc@0.84.0':
+    resolution: {integrity: sha512-KfCC+Pv+q/6hIt2x6DTymO/rGYAZDDnFIZYQYUodhHtQz1TXlqTWsqfP2/nx0TUIHeQhTbYL0N1X9hg4ccxNeg==}
     cpu: [arm64]
     os: [win32]
 
-  '@trycua/cua-driver-win32-x64-msvc@0.82.1':
-    resolution: {integrity: sha512-Zl/InWzgLLxttIEOdWm1lA4Tkaw0TQqXwPDbyFRq7OykZwu0Vg5Jh4e13l7u38BweqHAoVgN9Ohu6EFPZkYflA==}
+  '@trycua/cua-driver-win32-x64-msvc@0.84.0':
+    resolution: {integrity: sha512-1y4P1vYQHsPP+FqdAKOflnVCGUhVbwgpy6jvRkPk/RaJjluoL47XQYDwQ9HKCqB9IW8zrmlg3Ik5/vGntYt3Jg==}
     cpu: [x64]
     os: [win32]
 
-  '@trycua/cua-driver@0.82.1':
-    resolution: {integrity: sha512-KFgNpYvJ9cbBaSiT/RyTNh/wl3dnFj9mWvlxx9GGcRvecoiSboaQBxCPSKbb6xyKYST2v7ZUZidA62pCz0vELw==}
+  '@trycua/cua-driver@0.84.0':
+    resolution: {integrity: sha512-zYR31p8DQPNwjaX6vjn5Keq/KnyYWmO4qUF//qaibeSEMMw87mT2ISIp/2/s7nZd3tZUbXEd+D3n5v8wCUIIRQ==}
 
   '@types/babel__core@7.20.5':
     resolution: {integrity: sha512-qoQprZvz5wQFJwMDqeseRXWv3rqMvhgpbXFfVyWhbx9X47POIA6i/+dXefEmZKoAgOaTdaIgNSMqMIU61yRyzA==}
@@ -3175,8 +3175,8 @@ packages:
     resolution: {integrity: sha512-u82N74LFzG8ca+dD8puPnplTXoGH4fTPpVGuIbt36G3qvNlkvfD0lEAZSxaly3KX8TS/L1A1gsCEmvKmBcVbkQ==}
     engines: {node: ^10 || ^12 || >=14}
 
-  posthog-js@1.467.12:
-    resolution: {integrity: sha512-9mQV92wNidPpDImLSgpt1fNdhEkAJrq+oWsZV8XzCKLXGpgSkSh/IrNSFqTwXbo2NWidcczRN7ZuiJsIzXB5YA==}
+  posthog-js@1.467.3:
+    resolution: {integrity: sha512-zE64XV3YNgP1fYL5caY4f/bW//GaGTSaCJn6rSj5RSE5OIzszriFHoAd+QNTg8AWfYgWQ0O7SGgKef66YLnFag==}
     peerDependencies:
       '@types/react': '>=16.8.0'
       react: '>=16.8.0'
@@ -4255,9 +4255,9 @@ snapshots:
       tslib: 2.8.1
       webcrypto-core: 1.9.2
 
-  '@posthog/browser-common@0.16.18':
+  '@posthog/browser-common@0.16.15':
     dependencies:
-      '@posthog/core': 1.74.4
+      '@posthog/core': 1.74.1
       '@posthog/types': 1.430.2
       dompurify: 3.5.1
       fflate: 0.4.9
@@ -4265,7 +4265,7 @@ snapshots:
     transitivePeerDependencies:
       - preact-render-to-string
 
-  '@posthog/core@1.74.4':
+  '@posthog/core@1.74.1':
     dependencies:
       '@posthog/types': 1.430.2
 
@@ -5159,35 +5159,35 @@ snapshots:
       tailwindcss: 4.3.5
       vite: 7.3.6(@types/node@26.6.12)(jiti@2.7.0)(lightningcss@1.33.0)
 
-  '@trycua/cua-driver-darwin-arm64@0.82.1':
+  '@trycua/cua-driver-darwin-arm64@0.84.0':
     optional: true
 
-  '@trycua/cua-driver-darwin-x64@0.82.1':
+  '@trycua/cua-driver-darwin-x64@0.84.0':
     optional: true
 
-  '@trycua/cua-driver-linux-arm64-gnu@0.82.1':
+  '@trycua/cua-driver-linux-arm64-gnu@0.84.0':
     optional: true
 
-  '@trycua/cua-driver-linux-x64-gnu@0.82.1':
+  '@trycua/cua-driver-linux-x64-gnu@0.84.0':
     optional: true
 
-  '@trycua/cua-driver-win32-arm64-msvc@0.82.1':
+  '@trycua/cua-driver-win32-arm64-msvc@0.84.0':
     optional: true
 
-  '@trycua/cua-driver-win32-x64-msvc@0.82.1':
+  '@trycua/cua-driver-win32-x64-msvc@0.84.0':
     optional: true
 
-  '@trycua/cua-driver@0.82.1':
+  '@trycua/cua-driver@0.84.0':
     dependencies:
       '@ubjs/core': 0.31.0-3
       '@ubjs/node': 0.31.0-3
     optionalDependencies:
-      '@trycua/cua-driver-darwin-arm64': 0.82.1
-      '@trycua/cua-driver-darwin-x64': 0.82.1
-      '@trycua/cua-driver-linux-arm64-gnu': 0.82.1
-      '@trycua/cua-driver-linux-x64-gnu': 0.82.1
-      '@trycua/cua-driver-win32-arm64-msvc': 0.82.1
-      '@trycua/cua-driver-win32-x64-msvc': 0.82.1
+      '@trycua/cua-driver-darwin-arm64': 0.84.0
+      '@trycua/cua-driver-darwin-x64': 0.84.0
+      '@trycua/cua-driver-linux-arm64-gnu': 0.84.0
+      '@trycua/cua-driver-linux-x64-gnu': 0.84.0
+      '@trycua/cua-driver-win32-arm64-msvc': 0.84.0
+      '@trycua/cua-driver-win32-x64-msvc': 0.84.0
 
   '@types/babel__core@7.20.5':
     dependencies:
@@ -6819,10 +6819,10 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.2.1
 
-  posthog-js@1.467.12(@types/react@19.3.4)(react@19.3.1):
+  posthog-js@1.467.3(@types/react@19.3.4)(react@19.3.1):
     dependencies:
-      '@posthog/browser-common': 0.16.18
-      '@posthog/core': 1.74.4
+      '@posthog/browser-common': 0.16.15
+      '@posthog/core': 1.74.1
       '@posthog/types': 1.430.2
       core-js: 3.50.0
       dompurify: 3.5.1
