@@ -52,6 +52,7 @@ import {
 import { useStore } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { useEscape } from "@/lib/useEscape";
+import { useFadeScroll } from "@/lib/fadeScroll";
 import { riskyCount, useSecurityCheckup } from "@/lib/securityCheckup";
 import { useWaitingCount } from "@/lib/members";
 import { currentWorkspace, useWorkspaces } from "@/lib/workspaces";
@@ -313,6 +314,14 @@ export function AppSettingsPanel() {
     if (targetRef.current?.page !== pageId) scroller.current?.scrollTo({ top: 0 });
   }, [pageId]);
 
+  // The page in view, in view in the list too: along the strip on a phone,
+  // which fades where there is more of it, and down the column when a link
+  // from elsewhere lands on a page low in it.
+  const listFade = useFadeScroll(list, pageId);
+  useEffect(() => {
+    list.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [pageId]);
+
   // A row found by search: its page may still be loading, so it is looked
   // for a few times before giving up quietly. Lit with the accent's soft
   // tint, which the row lets go of slowly (its own colour transition).
@@ -514,6 +523,7 @@ export function AppSettingsPanel() {
         <div
           id="settings-pages"
           ref={list}
+          style={listFade}
           onKeyDown={walk}
           className="flex gap-0.5 overflow-x-auto px-2 pb-2 [scrollbar-width:none] md:flex-1 md:flex-col md:overflow-y-auto md:pb-4 [&::-webkit-scrollbar]:hidden"
         >

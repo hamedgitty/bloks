@@ -78,7 +78,7 @@ export function AgentDefaults() {
           label={t("common.workingFolder")}
           info={t("agentDefaults.appliedWhenAnAgentIs")}
           description={error ? <span className="text-destructive">{error}</span> : t("agentDefaults.existingAgentsKeepTheirOwn")}
-          control={
+          mark={
             <span
               className={cn(
                 "flex items-center gap-1 text-small text-success transition-opacity duration-200",
@@ -109,6 +109,7 @@ export function AgentDefaults() {
             <Button
               variant="secondary"
               size="sm"
+              className="h-8"
               disabled={folder.trim() === (saved.cwd ?? "")}
               onClick={() => saveFolder(folder)}
             >

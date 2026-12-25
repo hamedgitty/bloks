@@ -100,6 +100,7 @@ export function SettingRow({
   description,
   info,
   control,
+  mark,
   children,
   htmlFor,
   error,
@@ -112,6 +113,9 @@ export function SettingRow({
   /** Sits on the right, vertically centred on the label block, and under
    * it when the column is narrow. */
   control?: React.ReactNode;
+  /** A word that comes and goes, such as "Saved": on the label's line, so
+   * it never holds a line of its own open where the control would drop. */
+  mark?: React.ReactNode;
   /** Anything that belongs under the row: an expanded editor, a slider. */
   children?: React.ReactNode;
   htmlFor?: string;
@@ -127,10 +131,13 @@ export function SettingRow({
     <div data-setting-row={key} className={cn("px-5 py-4 transition-colors duration-700", className)}>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
         <div className="min-w-0 flex-1 basis-[240px]">
-          <label htmlFor={htmlFor} className="flex items-center gap-1.5 text-ui font-medium text-foreground">
-            {label}
-            {info && <InfoTip text={info} />}
-          </label>
+          <div className="flex items-center justify-between gap-3">
+            <label htmlFor={htmlFor} className="flex min-w-0 items-center gap-1.5 text-ui font-medium text-foreground">
+              {label}
+              {info && <InfoTip text={info} />}
+            </label>
+            {mark && <div className="shrink-0">{mark}</div>}
+          </div>
           {description && (
             <div className="mt-0.5 max-w-[62ch] text-pretty text-body leading-relaxed text-muted-foreground">{description}</div>
           )}

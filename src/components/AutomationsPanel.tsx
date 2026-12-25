@@ -52,6 +52,7 @@ import { cardLanes, gridHours } from "@/lib/dayGrid";
 import { checkInBand, foldQuietRuns, intervalShort } from "@/lib/checkIns";
 import { AUTOMATIONS_LIST, AUTOMATIONS_LIST_SIZE, useColumnFolded } from "@/lib/sideColumn";
 import { ShowColumn, SideColumn } from "./SideColumn";
+import { SettingsSelect } from "./SettingsLayout";
 import { Markdownish } from "./Markdown";
 import { describeSchedule, runElapsed, runSource, weekdayName } from "@/lib/routineDetails";
 import { formatDate, formatList, t, type MessageKey } from "@/lib/i18n";
@@ -315,19 +316,33 @@ export function AutomationsPanel({ onClose }: { onClose: () => void }) {
 
   const checkIns = visible.filter((r) => r.enabled && r.every);
   const paused = visible.filter((r) => !r.enabled);
+  // On a phone the week is wider than the screen and starts on Monday, so
+  // by Thursday today was off its edge. It opens on today, clear of the
+  // hours that stay on its left.
+  const grid = useRef<HTMLDivElement>(null);
+  const loaded = routines !== null;
+  useEffect(() => {
+    const box = grid.current;
+    const col = box?.querySelector<HTMLElement>("[data-today]");
+    if (!box || !col) return;
+    const past = col.getBoundingClientRect().right - box.getBoundingClientRect().right;
+    if (past > 0) box.scrollLeft += past + 8;
+  }, [mode, anchor, loaded, tab]);
+
   const monthLabel = formatDate(mode === "month" ? anchor : days[0], { month: "long", year: "numeric" });
   const today = dayKey(new Date());
 
   return (
     <main className="relative flex h-full min-h-0 min-w-0 flex-1 animate-fade-in flex-col bg-background">
       {/* ── header ── */}
-      <div className="flex h-[58px] shrink-0 items-center justify-between border-b px-5 max-md:pl-16">
+      <div className="flex h-[58px] shrink-0 items-center justify-between border-b px-5 max-md:pl-16 max-sm:h-auto max-sm:flex-wrap max-sm:px-0 max-sm:pt-0">
         {/* The panel sits beside the sidebar, so it is narrower than the
             window and a viewport breakpoint cannot see that. The title
             gives up its width instead: the tabs are the controls, and a
-            subtitle is the first thing that can go. Leaving is the title
-            bar's Back, or Esc. */}
-        <div className="flex min-w-0 items-center gap-2.5">
+            subtitle is the first thing that can go. A phone has no room
+            for both, so there the tabs take the row below, and the one in
+            front says its name. Leaving is the title bar's Back, or Esc. */}
+        <div className="flex min-w-0 items-center gap-2.5 max-sm:h-[52px] max-sm:w-full max-sm:pl-16 max-sm:pr-5">
           <CalendarClock size={18} className="shrink-0 text-brand-ink" />
           <div className="min-w-0">
             <div className="truncate text-lead font-semibold leading-tight text-foreground">
@@ -338,8 +353,8 @@ export function AutomationsPanel({ onClose }: { onClose: () => void }) {
             </div>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <div className="flex gap-1 rounded-xl bg-muted p-1">
+        <div className="flex shrink-0 items-center gap-2 max-sm:w-full max-sm:px-3 max-sm:pb-2.5">
+          <div className="flex gap-1 rounded-xl bg-muted p-1 max-sm:w-full">
             {(
               [
                 ["schedules", "automationsPanel.tab.schedules", <CalendarClock key="s" size={13} />],
@@ -353,15 +368,18 @@ export function AutomationsPanel({ onClose }: { onClose: () => void }) {
               <button
                 key={key}
                 onClick={() => setTab(key)}
+                aria-label={t(label)}
+                aria-pressed={tab === key}
                 className={cn(
-                  "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-body transition-colors duration-150",
+                  "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-body transition-colors duration-150 max-sm:h-8 max-sm:min-w-0 max-sm:flex-1 max-sm:justify-center max-sm:px-2",
+                  tab === key && "max-sm:flex-[2_0_auto]",
                   tab === key
                     ? "bg-background font-medium text-foreground shadow-sm"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 {icon}
-                <span className="hidden sm:inline">{t(label)}</span>
+                <span className={cn("truncate", tab !== key && "hidden sm:inline")}>{t(label)}</span>
               </button>
             ))}
           </div>
@@ -399,10 +417,12 @@ export function AutomationsPanel({ onClose }: { onClose: () => void }) {
             </div>
             <span className="text-ui font-semibold text-foreground">{monthLabel}</span>
 
-            <select
+            {/* its own width, not that of the longest name in it */}
+            <SettingsSelect
               value={filterId}
               onChange={(e) => setFilterId(e.target.value)}
-              className="rounded-lg border border-input bg-background px-2 py-1.5 text-body text-foreground outline-none focus:border-ring/60"
+              aria-label={t("automationsPanel.everyone")}
+              className="min-w-[110px] max-w-[180px] flex-1"
             >
               <option value="">{t("automationsPanel.everyone")}</option>
               {bots.map((b) => (
@@ -411,7 +431,7 @@ export function AutomationsPanel({ onClose }: { onClose: () => void }) {
               {state.bloks.map((r) => (
                 <option key={r.id} value={r.id}>{t("automationsPanel.roomOption", { name: r.name })}</option>
               ))}
-            </select>
+            </SettingsSelect>
 
             <div className="ml-auto flex items-center gap-2">
               <div className="flex gap-1 rounded-xl bg-muted p-1">
@@ -430,9 +450,9 @@ export function AutomationsPanel({ onClose }: { onClose: () => void }) {
                   </button>
                 ))}
               </div>
-              <Button size="sm" onClick={() => setCreating({})}>
+              <Button size="sm" onClick={() => setCreating({})} aria-label={t("automationsPanel.newRoutine")}>
                 <Plus size={13} />
-                {t("automationsPanel.newRoutine")}
+                <span className="max-sm:hidden">{t("automationsPanel.newRoutine")}</span>
               </Button>
             </div>
           </div>
@@ -469,10 +489,11 @@ export function AutomationsPanel({ onClose }: { onClose: () => void }) {
               }}
             />
           ) : (
-            <div className="min-h-0 flex-1 overflow-auto">
+            <div ref={grid} className="min-h-0 flex-1 overflow-auto">
               <div className="flex min-w-[640px]">
-                {/* time gutter */}
-                <div className="sticky left-0 z-10 w-14 shrink-0 border-r bg-background pt-[34px]">
+                {/* time gutter, over the days' own sticky names as they
+                    pass under it sideways */}
+                <div className="sticky left-0 z-20 w-14 shrink-0 border-r bg-background pt-[34px]">
                   {Array.from({ length: hours.end - hours.start }, (_, i) => (
                     <div key={i} className="relative" style={{ height: HOUR_PX }}>
                       <span className="absolute -top-2 right-2 text-caption tabular-nums text-muted-foreground/70">
@@ -502,7 +523,7 @@ export function AutomationsPanel({ onClose }: { onClose: () => void }) {
                   // the width the cards share, between the left edge and the bands
                   const room = `(100% - ${4 + cardsRight}px)`;
                   return (
-                    <div key={day.toISOString()} className="min-w-0 flex-1 border-r last:border-r-0">
+                    <div key={day.toISOString()} data-today={isToday || undefined} className="min-w-0 flex-1 border-r last:border-r-0">
                       <div
                         className={cn(
                           "sticky top-0 z-10 flex h-[34px] items-center justify-center gap-1.5 border-b bg-background text-small font-medium uppercase tracking-[0.06em]",
@@ -684,7 +705,7 @@ export function AutomationsPanel({ onClose }: { onClose: () => void }) {
                       className="flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-brand/25 bg-brand-soft px-2.5 py-1 text-small transition-colors hover:border-brand/50"
                     >
                       {target?.bot ? <AgentAvatar bot={target.bot} size={16} /> : <Repeat size={12} className="shrink-0 text-brand-ink" />}
-                      <span className="max-w-[160px] shrink-0 truncate font-medium text-foreground">{routine.name || routine.prompt}</span>
+                      <span title={routine.name || routine.prompt} className="max-w-[160px] shrink-0 truncate font-medium text-foreground">{routine.name || routine.prompt}</span>
                       <span className="min-w-0 truncate text-muted-foreground">{describeSchedule(routine)}</span>
                     </button>
                   );
@@ -709,7 +730,7 @@ export function AutomationsPanel({ onClose }: { onClose: () => void }) {
                       className="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-small text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground"
                     >
                       {target?.bot && <AgentAvatar bot={target.bot} size={16} />}
-                      <span className="max-w-[200px] truncate">{routine.name || routine.prompt}</span>
+                      <span className="max-w-[200px] truncate" title={routine.name || routine.prompt}>{routine.name || routine.prompt}</span>
                       {routine.repeat === "once" && routine.lastRunAt && (
                         <span className="text-caption text-success">{t("automationsPanel.ran")}</span>
                       )}
@@ -1530,8 +1551,8 @@ function WebhooksTab({
     <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       {/* list */}
       <SideColumn id={AUTOMATIONS_LIST} size={AUTOMATIONS_LIST_SIZE} label={t("automationsPanel.webhooks")} className="max-h-[180px] w-full border-b md:max-h-none md:border-b-0">
-        <div className="flex items-center justify-between px-4 pb-1 pt-3">
-          <span className="text-small font-medium text-muted-foreground">
+        <div className="flex items-center justify-between gap-2 px-4 pb-1 pt-3">
+          <span className="shrink-0 text-small font-medium text-muted-foreground">
             {t("automationsPanel.yourWebhooks")}
           </span>
           <select
@@ -1540,7 +1561,11 @@ function WebhooksTab({
               if (e.target.value) create(e.target.value);
               setMakingFor("");
             }}
-            className="rounded-lg border border-input bg-background px-1.5 py-1 text-small text-muted-foreground outline-none"
+            aria-label={t("automationsPanel.new")}
+            // drawn as the New of the lists beside it, and as wide as its
+            // own word: a select is otherwise as wide as the longest name
+            // in it, which ran off the column
+            className="min-w-0 max-w-[96px] cursor-pointer appearance-none truncate rounded-lg bg-transparent px-1.5 py-1 text-right text-small text-muted-foreground outline-none transition-colors duration-150 [field-sizing:content] hover:bg-accent hover:text-foreground focus-visible:text-foreground"
           >
             <option value="">{t("automationsPanel.new")}</option>
             {bots.map((b) => (

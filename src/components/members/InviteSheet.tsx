@@ -178,7 +178,7 @@ export function InviteSheet({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="w-[calc(100%-2rem)] max-w-[640px] p-0"
+        className="max-h-[calc(100dvh-1rem)] w-[calc(100%-2rem)] max-w-[640px] overflow-y-auto p-0"
         aria-describedby={undefined}
         // straight into who it is for: the one thing worth typing here
         onOpenAutoFocus={(e) => {
@@ -238,7 +238,7 @@ export function InviteSheet({
             <div className="flex flex-col gap-2">
               <span className="text-small text-muted-foreground">{t("inviteSheet.code")}</span>
               <div className="flex items-center gap-2.5">
-                <span className="select-all font-mono text-[30px] font-semibold leading-none tracking-[0.08em] text-foreground tabular-nums" aria-label={invite ? t("inviteSheet.codeSpelled", { code: invite.code.split("").join(" ") }) : undefined}>
+                <span className="select-all whitespace-nowrap font-mono text-[30px] max-sm:text-[26px] font-semibold leading-none tracking-[0.08em] text-foreground tabular-nums" aria-label={invite ? t("inviteSheet.codeSpelled", { code: invite.code.split("").join(" ") }) : undefined}>
                   {invite ? (
                     <>
                       {first}
@@ -257,7 +257,7 @@ export function InviteSheet({
             <div className="flex flex-col gap-2">
               <span className="text-small text-muted-foreground">{t("inviteSheet.link")}</span>
               <div className="flex items-center gap-2">
-                <span className="flex h-[34px] min-w-0 flex-1 items-center truncate rounded-lg border bg-background px-3 font-mono text-body text-foreground/80">
+                <span title={link} className="h-[34px] min-w-0 flex-1 truncate rounded-lg border bg-background px-3 font-mono text-body leading-[32px] text-foreground/80">
                   {link.replace(/^https:\/\//, "")}
                 </span>
                 <CopyButton copied={copied === "link"} copies="link" onClick={() => invite && copy("link", link)} />
@@ -292,8 +292,8 @@ export function InviteSheet({
           </p>
         )}
 
-        <div className="flex items-center gap-3 px-[22px] pb-5 pt-[18px]">
-          <span className="flex-1 text-pretty text-small text-muted-foreground">
+        <div className="flex items-center gap-3 px-[22px] pb-5 pt-[18px] max-sm:flex-wrap max-sm:justify-end">
+          <span className="flex-1 text-pretty max-sm:basis-full text-small text-muted-foreground">
             {invite
               ? `${t("inviteSheet.worksOnce", { when: whenWords(invite.expiresAt) })} ${
                   approveEach

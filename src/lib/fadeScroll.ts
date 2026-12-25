@@ -29,8 +29,8 @@ export function wheelToSideways(deltaX: number, deltaY: number): number {
 
 /**
  * The fade and the wheel for a strip, and the tab in front kept in view:
- * `activeKey` changing scrolls the element marked `[aria-selected=true]`
- * into the strip's view. Returns the style to put on the strip.
+ * `activeKey` changing scrolls the element marked `[aria-selected=true]`,
+ * or `[aria-current]` in a list of places, into the strip's view. Returns the style to put on the strip.
  */
 export function useFadeScroll(ref: RefObject<HTMLElement | null>, activeKey?: string | null): { maskImage?: string; WebkitMaskImage?: string } {
   const [mask, setMask] = useState<string | undefined>(undefined);
@@ -42,7 +42,7 @@ export function useFadeScroll(ref: RefObject<HTMLElement | null>, activeKey?: st
   // the tab in front brought inside the strip, clear of the fades
   const keepFront = useCallback(() => {
     const el = ref.current;
-    const front = el?.querySelector<HTMLElement>('[aria-selected="true"]');
+    const front = el?.querySelector<HTMLElement>('[aria-selected="true"], [aria-current]');
     if (!el || !front) return;
     const box = el.getBoundingClientRect();
     const at = front.getBoundingClientRect();

@@ -213,7 +213,7 @@ function IntentForm({ value, onChange }: { value: Fields; onChange: (next: Field
       </AnimatePresence>
 
       <div className="mt-6 mb-2 text-body font-medium text-foreground">{t("intentsTab.whatHappens")}</div>
-      <div role="radiogroup" aria-label={t("intentsTab.whatHappens")} className="grid grid-cols-3 gap-2">
+      <div role="radiogroup" aria-label={t("intentsTab.whatHappens")} className="grid gap-2 sm:grid-cols-3">
         {(Object.keys(KIND) as ActionKind[]).map((k) => {
           const Icon = KIND[k].icon;
           const on = value.kind === k;

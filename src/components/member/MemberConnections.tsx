@@ -220,7 +220,7 @@ export function ConnectionsPage({ workspace }: { workspace: MemberWorkspace }) {
                     placeholder="ck_…"
                     className="min-w-0 flex-1 basis-[220px]"
                   />
-                  <Button type="submit" disabled={!key.trim() || savingKey}>
+                  <Button type="submit" className="h-9" disabled={!key.trim() || savingKey}>
                     {savingKey && <Loader2 size={14} className="animate-spin" />}
                     {t("common.save")}
                   </Button>
@@ -299,7 +299,7 @@ export function ConnectionsPage({ workspace }: { workspace: MemberWorkspace }) {
                   placeholder={t("memberConnections.value")}
                   className="min-w-0 flex-1 basis-[180px]"
                 />
-                <Button type="submit" disabled={!name.trim() || !value.trim() || savingSecret}>
+                <Button type="submit" className="h-9" disabled={!name.trim() || !value.trim() || savingSecret}>
                   {savingSecret && <Loader2 size={14} className="animate-spin" />}
                   {t("common.add")}
                 </Button>

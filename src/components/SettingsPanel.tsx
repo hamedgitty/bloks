@@ -69,6 +69,7 @@ import { thisComputer } from "@/lib/thisComputer";
 import { sameEngineBackup } from "@/lib/backupChoice";
 import { barredScreen, barredScreenNote, computerMeaning, computerOptions, firstPickedComputer, offersThisComputer, savedOwnScreenNote } from "@/lib/hosted";
 import { useEscape } from "@/lib/useEscape";
+import { useFadeScroll } from "@/lib/fadeScroll";
 import { EngineSuggestionCard, useEngineReport } from "./EngineReport";
 import { APPROVAL_MODES, ApprovalsChooser, confirmWidening, RULES_AND_MODES, type ApprovalMode } from "./ApprovalsChooser";
 import { DELIVERY_MODES, modeWords, type DeliveryMode } from "@/lib/deliveryModes";
@@ -246,6 +247,10 @@ export function AgentSettingsPage({ bot }: { bot: Bot }) {
     };
   }, []);
 
+  // on a phone the groups are a strip, which follows the one being read
+  const strip = useRef<HTMLDivElement>(null);
+  const stripFade = useFadeScroll(strip, active);
+
   /** To a group, and the keyboard with it: the heading takes focus, so
    * Tab carries on from where the eye went. */
   const jump = (id: SectionId) => {
@@ -283,7 +288,7 @@ export function AgentSettingsPage({ bot }: { bot: Bot }) {
           <span className="min-w-0 truncate text-ui font-semibold text-foreground">{bot.name || t("settingsPanel.unnamed")}</span>
           <span className="shrink-0 text-body text-muted-foreground">{t("common.settings")}</span>
         </div>
-        <div className="flex gap-0.5 overflow-x-auto px-2 pb-2 [scrollbar-width:none] md:flex-1 md:flex-col md:overflow-y-auto md:pb-4 md:pt-1 [&::-webkit-scrollbar]:hidden">
+        <div ref={strip} style={stripFade} className="flex gap-0.5 overflow-x-auto px-2 pb-2 [scrollbar-width:none] md:flex-1 md:flex-col md:overflow-y-auto md:pb-4 md:pt-1 [&::-webkit-scrollbar]:hidden">
           {SECTIONS.map((section) => {
             const Icon = section.icon;
             const on = section.id === active;
@@ -899,7 +904,7 @@ function WorkingFolderCard({ bot }: { bot: Bot }) {
         htmlFor="agent-folder"
         info={t("settingsPanel.pickAProjectFolderOr")}
         description={t("settingsPanel.whereItsConversationsRunA")}
-        control={<Saved shown={saved} />}
+        mark={<Saved shown={saved} />}
       >
         <div className="mt-3 flex gap-2">
           <Input
@@ -1424,7 +1429,7 @@ function SkillsCard({ bot }: { bot: Bot }) {
                 <span className="min-w-0 flex-1 text-body leading-relaxed text-foreground">{skill}</span>
                 <button
                   onClick={() => setWritten(written.filter((_, j) => j !== i))}
-                  className="mt-0.5 shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity duration-150 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
+                  className="mt-0.5 shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity duration-150 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100"
                   title={t("settingsPanel.removeSkill")}
                   aria-label={t("settingsPanel.removeSkill")}
                 >

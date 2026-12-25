@@ -135,7 +135,7 @@ export function AboutYouPage({ workspace }: { workspace: MemberWorkspace }) {
         }}
       >
         <Input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={t("memberPages.addSomethingTheyShouldKnow")} aria-label={t("memberPages.aNoteAboutYou")} className="flex-1" />
-        <Button type="submit" disabled={!draft.trim()}>{t("common.add")}</Button>
+        <Button type="submit" className="h-9" disabled={!draft.trim()}>{t("common.add")}</Button>
       </form>
       {error && <p role="alert" className="-mt-5 mb-6 px-1 text-small text-destructive">{error}</p>}
       {!notes ? (

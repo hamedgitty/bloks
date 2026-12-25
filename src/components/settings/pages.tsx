@@ -59,7 +59,7 @@ export function AboutYouPage() {
         label={t("pages.whatEveryAgentKnowsAbout")}
         htmlFor="about-you"
         description={t("pages.aboutYouDescription", { computer: thisComputer() })}
-        control={<SavedMark on={justSaved} />}
+        mark={<SavedMark on={justSaved} />}
       >
         <Textarea
           id="about-you"

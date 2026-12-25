@@ -27,6 +27,7 @@ import { Sparkles } from "@/components/icons";
 import { Trash2 } from "@/components/icons";
 import { api, useStore, type PluginFocus, type Skill } from "@/state/store";
 import { useConnectors, type ToolkitCard } from "@/lib/useConnectors";
+import { useFadeScroll } from "@/lib/fadeScroll";
 import { detailsFor } from "@/lib/appDetails";
 import { tryPrompt } from "@/lib/tryPrompt";
 import { AddMcpServerDialog, BackLink, McpServerSettings, McpTargetLine, useMcpServers } from "./McpServers";
@@ -124,6 +125,10 @@ export function PluginSettings() {
   const [addingExtension, setAddingExtension] = useState(false);
   const extensions = useExtensions();
   const searchRef = useRef<HTMLInputElement>(null);
+  // wider than a phone in most languages, so the tabs scroll in their own
+  // row rather than pushing the whole page sideways
+  const tabs = useRef<HTMLDivElement>(null);
+  const tabsFade = useFadeScroll(tabs, list);
   const agents = state.bots.filter((b) => !b.hidden);
 
   // a page opened from elsewhere (Manage on an app) shows its own list
@@ -255,7 +260,7 @@ export function PluginSettings() {
       </header>
 
       <div className="mt-7 flex flex-wrap items-center justify-between gap-3">
-        <div role="tablist" className="flex items-center gap-1">
+        <div ref={tabs} style={tabsFade} role="tablist" className="flex max-w-full items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {(
             [
               ["apps", "pluginSettings.tab.apps"],
@@ -271,7 +276,7 @@ export function PluginSettings() {
               aria-selected={list === value}
               onClick={() => setList(value)}
               className={cn(
-                "flex h-8 items-center gap-1.5 rounded-lg px-3 text-ui font-medium transition-colors duration-150",
+                "flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-ui font-medium transition-colors duration-150 pointer-coarse:h-10",
                 list === value ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground",
               )}
             >

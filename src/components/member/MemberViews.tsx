@@ -170,12 +170,12 @@ export function AgentView({
       <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-3 border-b px-5 py-2 sm:h-14 sm:flex-nowrap sm:py-0">
         <AgentFace agent={agent} size={28} />
         <div className="flex min-w-0 flex-1 items-baseline gap-2">
-          <h1 className="truncate text-ui font-semibold text-foreground">{agent.name}</h1>
+          <h1 title={agent.name} className="truncate text-ui font-semibold text-foreground">{agent.name}</h1>
           {agent.title && <span className="truncate text-body text-muted-foreground">{agent.title}</span>}
           {agent.solo && <OnlyYou className="self-center" />}
         </div>
         {lanes.length > 1 && (
-          <Segmented aria-label={t("memberViews.conversation")} size="sm" value={lane} onChange={(v) => onLane(v)} options={lanes} className="w-full sm:w-[190px]" />
+          <Segmented aria-label={t("memberViews.conversation")} size="sm" value={lane} onChange={(v) => onLane(v)} options={lanes} className="max-sm:order-last max-sm:w-full sm:w-[190px]" />
         )}
         {lanes.length === 1 && !agent.solo && <span className="text-body text-muted-foreground">{lane === "team" ? t("memberViews.team") : t("memberViews.private")}</span>}
         {/* everyone gets the menu: Settings for whoever may change them,

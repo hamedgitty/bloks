@@ -17,18 +17,21 @@ export function MobileNav() {
   useEscape(() => setOpen(false), open);
 
   // Going somewhere is what the drawer was opened for, so it closes on
-  // arrival: a chat picked, a page opened from the rail.
-  const where = `${state.selectedId}|${state.page}|${state.appSettingsOpen}|${state.routinesOpen}|${state.settingsOpen}`;
+  // arrival: a chat picked, a page opened from the rail, the screen that
+  // makes an agent.
+  const where = `${state.selectedId}|${state.page}|${state.appSettingsOpen}|${state.routinesOpen}|${state.settingsOpen}|${state.newAgentOpen}`;
   useEffect(() => setOpen(false), [where]);
 
   const unread = state.bots.some((b) => !b.hidden && b.unread);
   return (
     <>
+      {/* centred on the 52px header of the page beside it, whose words
+          leave it room */}
       <button
         onClick={() => setOpen(true)}
         aria-label={unread ? t("mobileNav.openSidebarUnreadMessages") : t("mobileNav.openSidebar")}
         aria-expanded={open}
-        className="fixed left-3 top-[max(env(safe-area-inset-top),10px)] z-30 flex size-10 items-center justify-center rounded-full border bg-popover/95 text-muted-foreground shadow-md shadow-(color:--shadow-color) backdrop-blur-sm transition-[scale,color] duration-150 ease-out hover:text-foreground active:scale-[0.96] md:hidden"
+        className="fixed left-3 top-[max(env(safe-area-inset-top),6px)] z-30 flex size-10 items-center justify-center rounded-full border bg-popover/95 text-muted-foreground shadow-md shadow-(color:--shadow-color) backdrop-blur-sm transition-[scale,color] duration-150 ease-out hover:text-foreground active:scale-[0.96] md:hidden"
       >
         <Menu size={19} />
         {unread && <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-success ring-2 ring-popover" />}

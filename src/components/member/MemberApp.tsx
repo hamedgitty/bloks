@@ -311,7 +311,7 @@ export function MemberApp({ mode }: { mode: Exclude<AppMode, { mode: "owner" }> 
               <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-muted text-small font-semibold text-muted-foreground" aria-hidden>
                 #
               </span>
-              <span className="min-w-0 flex-1 truncate">{r.name}</span>
+              <span className="min-w-0 flex-1 truncate" title={r.name}>{r.name}</span>
               {r.role === "viewer" && <span className="text-caption text-muted-foreground">{t("memberApp.readOnly")}</span>}
             </Row>
           ))}
@@ -379,7 +379,7 @@ export function MemberApp({ mode }: { mode: Exclude<AppMode, { mode: "owner" }> 
             // workspace you are in, and what you are there
             <span className="flex h-7 min-w-0 items-center gap-1.5 pl-1 text-body font-medium text-foreground">
               <WorkspaceMark mark={workspace.workspace.mark} size={18} />
-              <span className="truncate">{workspace.workspace.name}</span>
+              <span className="truncate" title={workspace.workspace.name}>{workspace.workspace.name}</span>
               <span className="ml-1 shrink-0 rounded-full bg-muted px-2 py-px text-small font-normal text-muted-foreground">
                 {workspace.you.role === "admin" ? t("memberApp.admin") : t("memberApp.member")}
               </span>
@@ -388,7 +388,7 @@ export function MemberApp({ mode }: { mode: Exclude<AppMode, { mode: "owner" }> 
           {!connected && loaded && !paused && (
             <span className="ml-3 flex min-w-0 items-center gap-1.5 text-small text-muted-foreground" role="status">
               <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />
-              <span className="truncate">{t("memberApp.reaching", { owner })}</span>
+              <span className="truncate" title={t("memberApp.reaching", { owner })}>{t("memberApp.reaching", { owner })}</span>
             </span>
           )}
         </div>
@@ -527,7 +527,7 @@ function AgentRow({ agent, on, onOpen }: { agent: MemberAgent; on: boolean; onOp
         {agent.busy && <span className="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full bg-brand-ink ring-2 ring-sidebar" aria-label={t("memberApp.working")} />}
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate leading-tight">{agent.name}</span>
+        <span className="truncate leading-tight" title={agent.name}>{agent.name}</span>
         {agent.solo ? (
           <OnlyYou className="mt-0.5 self-start" />
         ) : (
