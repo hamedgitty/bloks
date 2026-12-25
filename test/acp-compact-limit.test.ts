@@ -25,8 +25,10 @@ const said = (sessionId: string, text: string) =>
   update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
 
 /** A CLI whose prompts wait for the test to answer them. */
-async function setup(t: TestContext, kind: "pi" | "devin" = "pi") {
-  const modes = kind === "devin" ? { modes: { currentModeId: "accept-edits", availableModes: [{ id: "accept-edits" }] } } : {};
+async function setup(t: TestContext, kind = "pi") {
+  const spec = ACP_SPECS.find((s) => s.kind === kind)!;
+  const mode = spec.permissionModes?.default;
+  const modes = mode ? { modes: { currentModeId: mode, availableModes: [{ id: mode }] } } : {};
   const frames: any[] = [];
   let stdout = new PassThrough();
   t.mock.method(childProcess, "spawn", () => {
@@ -46,7 +48,7 @@ async function setup(t: TestContext, kind: "pi" | "devin" = "pi") {
             queueMicrotask(() => {
               if (frame.method === "initialize") return send({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: 1, agentCapabilities: {} } });
               if (frame.method === "session/new") return send({ jsonrpc: "2.0", id: frame.id, result: { sessionId: "new-session", ...modes } });
-              if (frame.method === "session/load") {
+              if (frame.method === (spec.resumeMethod ?? "session/load")) {
                 send(update(frame.params.sessionId, { sessionUpdate: "available_commands_update", availableCommands: [{ name: "compact" }] }));
                 return send({ jsonrpc: "2.0", id: frame.id, result: modes });
               }
@@ -60,7 +62,6 @@ async function setup(t: TestContext, kind: "pi" | "devin" = "pi") {
   });
   t.mock.method(fs, "appendFileSync", () => {});
   syncBuiltinESMExports();
-  const spec = ACP_SPECS.find((s) => s.kind === kind)!;
   const instance = await acpDriver(spec).create({
     instanceId: kind, displayName: spec.name, enabled: true, environment: {},
     config: { cli: "fake-acp", fullAuto: false },
@@ -246,19 +247,33 @@ test("stopping while Devin compacts sends neither the prompt nor a handoff", asy
   assert.ok(h.events.some((e) => e.type === "turn.completed" && e.stopReason === "interrupted"));
 });
 
-test("Pi does not opt into in-session retry or act on Devin errors", async (t) => {
-  const h = await setup(t, "pi");
-  assert.equal(h.instance.adapter.capabilities.inSessionRetry, undefined);
-  await h.instance.adapter.sendTurn({
-    threadId: "lane", text: "do the work", takeRetry: () => assert.fail("unrelated engine claimed a retry"),
+// The normal ACP path finishes compaction on the prompt response.
+// No other driver should respond to Devin's private protocol.
+for (const spec of ACP_SPECS) {
+  if (spec.kind === "devin") continue;
+  test(`${spec.name} keeps synchronous compaction and ignores Devin's retry signal`, async (t) => {
+    const h = await setup(t, spec.kind);
+    assert.equal(h.instance.adapter.capabilities.inSessionRetry, undefined);
+    await h.instance.adapter.sendTurn({
+      threadId: "lane", text: "do the work", resumeCursor: "old-session", compactFirst: true,
+      takeRetry: () => assert.fail("unrelated engine claimed a retry"),
+    });
+    const prompts = () => h.frames.filter((f) => f.method === "session/prompt");
+    await h.until(() => prompts().length === 1);
+    assert.equal(prompts()[0]?.params.prompt[0].text, "/compact");
+    h.send(compaction("started"));
+    h.send({ jsonrpc: "2.0", id: prompts()[0].id, result: { stopReason: "end_turn" } });
+    await h.until(() => prompts().length === 2);
+    assert.equal(prompts()[1]?.params.prompt[0].text, "do the work");
+    assert.equal(prompts()[1].params.sessionId, "old-session");
+    assert.equal(h.events.filter((e) => e.type === "context.compacted").length, 1);
+    h.send({
+      jsonrpc: "2.0", id: prompts()[1].id,
+      error: { code: -32021, message: "Empty response",
+        data: { "cognition.ai/errorKind": "empty_response", "cognition.ai/retryable": true } },
+    });
+    await h.until(() => h.events.some((e) => e.type === "turn.completed"));
+    assert.ok(h.events.some((e) => e.type === "turn.completed" && !e.ok));
+    assert.equal(prompts().length, 2);
   });
-  await h.until(() => Boolean(h.prompt("new-session")));
-  h.send({
-    jsonrpc: "2.0", id: h.prompt("new-session").id,
-    error: { code: -32021, message: "Empty response",
-      data: { "cognition.ai/errorKind": "empty_response", "cognition.ai/retryable": true } },
-  });
-  await h.until(() => h.events.some((e) => e.type === "turn.completed"));
-  assert.ok(h.events.some((e) => e.type === "turn.completed" && !e.ok));
-  assert.equal(h.frames.filter((f) => f.method === "session/prompt").length, 1);
-});
+}
