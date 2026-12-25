@@ -43,7 +43,7 @@ import type {
 import { newEventId, newId } from "../contracts.ts";
 import { clampEffort, EFFORTS, isEffort, knownEfforts, type Effort } from "../effort.ts";
 import { outReason } from "../failover.ts";
-import { attachRpc, type RpcLink } from "../harness/jsonrpc-stdio.ts";
+import { attachRpc, RpcResponseError, type RpcLink } from "../harness/jsonrpc-stdio.ts";
 import { isNewer, versionOf } from "../engine-updates.ts";
 import { killTree, launchSpec, onPath, widenPath } from "../path.ts";
 import { antigravityPlanUsage } from "../plan-usage.ts";
@@ -61,6 +61,12 @@ import { TurnProcess } from "./turn-process.ts";
 import { screenServers } from "./screen-servers.ts";
 import { ALL_SCREENS, NO_SCREENS } from "../screens.ts";
 import { isolatedOpencodeEnv, isolatedOpencodePaths, seedOpencodeSignIns } from "../opencode-setup.ts";
+
+interface CompactionObserver {
+  notify(message: { method: string; params?: Record<string, unknown> }): void;
+  completed(): Promise<boolean>;
+  dispose(): void;
+}
 
 export interface AcpSpec {
   kind: string;
@@ -117,6 +123,10 @@ export interface AcpSpec {
   permissionModes?: { default: string; fullAuto?: string };
   /** RPC method used to reopen a prior session. Defaults to `session/load`. */
   resumeMethod?: "session/load" | "session/resume";
+  /** An agent that acknowledges /compact before the work finishes. */
+  observeCompaction?: (sessionId: string) => CompactionObserver;
+  /** A prompt the agent accepted and can continue in its live session. */
+  continuation?: (error: unknown) => { text: string; reason: string } | undefined;
   /** Hold turn completion and thread ownership until the process group is
    * confirmed dead (TurnProcess). */
   groupCleanup?: boolean;
@@ -1164,6 +1174,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
           }
         };
 
+        let compaction: CompactionObserver | undefined;
         const rpc = attachRpc({
           stdin: child.stdin,
           stdout: child.stdout,
@@ -1179,6 +1190,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
           onNotify: (msg) => {
             if (state.settled) return;
             if (msg.method === "session/update") handleUpdate(msg.params);
+            else compaction?.notify(msg);
           },
         });
 
@@ -1592,20 +1604,31 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
           state.compacting = true;
           let running = true;
           try {
-            const asked = rpc.request("session/prompt", { sessionId: id, prompt: [{ type: "text", text: "/compact" }] });
+            // Subscribe before writing. Notifications and the reply can
+            // arrive in the same read. Both share the compaction limit.
+            const observer = spec.observeCompaction?.(id);
+            compaction = observer;
+            const request = rpc.request("session/prompt", { sessionId: id, prompt: [{ type: "text", text: "/compact" }] });
+            const asked = observer ? request.then((done) => {
+              if ((done?.stopReason ?? "end_turn") !== "end_turn") return false;
+              return Promise.race([observer.completed(), settledSignal.then(() => false)]);
+            }) : request;
             asked.then(
               () => (running = false),
               () => (running = false),
             );
             const done: any = await within(asked, "compacting the conversation", spec.name, COMPACT_LIMIT_MS);
-            const reason = String(done?.stopReason ?? "end_turn");
-            if (reason !== "end_turn") return false;
+            if (observer) {
+              if (!done || state.stopping || state.settled) return false;
+            } else if (String(done?.stopReason ?? "end_turn") !== "end_turn") return false;
           } catch {
             // one past the limit is still running, on a session about to
             // be left; asked to stop, it spends nothing more there
             if (running) rpc.notify("session/cancel", { sessionId: id });
             return false;
           } finally {
+            compaction?.dispose();
+            compaction = undefined;
             state.compacting = false;
           }
           emit({ ...base(threadId, turnId), type: "context.compacted", trigger: "manual", before: null, after: null });
@@ -1763,6 +1786,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
             // without, or one whose compaction fails, gets a new session
             // told the bounded story instead of the old one at full size.
             if (session && turn.compactFirst && !(await compactSession(String(session.sessionId)))) {
+              if (spec.observeCompaction && state.settled) return;
               if (state.stopping) return settle(false, "interrupted");
               leftBehind.add(String(session.sessionId));
               session = null;
@@ -1895,9 +1919,19 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
               result = await pending;
               prepared?.settle("accepted");
             } catch (error) {
-              prepared?.settle("uncertain");
-              turn.preparation?.unavailable();
-              throw error;
+              const next = spec.continuation?.(error);
+              if (!next || state.stopping || state.settled || exited || asks.size ||
+                  prepared?.text || prepared?.images.length || !turn.takeRetry?.(next.reason)) {
+                prepared?.settle("uncertain");
+                turn.preparation?.unavailable();
+                throw error;
+              }
+              prepared?.settle("accepted");
+              // Tools from the first attempt cannot make silence an answer.
+              state.tools = 0;
+              result = await rpc.request("session/prompt", {
+                sessionId, prompt: [{ type: "text", text: next.text }],
+              });
             } finally {
               if (!turn.place && !state.stopping) void runPlanProbe(true);
             }
@@ -2056,7 +2090,12 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
           provider: spec.kind,
           // images: handed the turn's pictures, which go on only to an
           // agent whose initialize says it takes them (pictureBlocks)
-          capabilities: { sessionModelSwitch: "in-session", compactsFirst: true, images: true, ...(spec.efforts ? { efforts: spec.efforts } : {}), screens: spec.mcp === false ? NO_SCREENS : ALL_SCREENS },
+          capabilities: {
+            sessionModelSwitch: "in-session", compactsFirst: true, images: true,
+            ...(spec.continuation ? { inSessionRetry: true } : {}),
+            ...(spec.efforts ? { efforts: spec.efforts } : {}),
+            screens: spec.mcp === false ? NO_SCREENS : ALL_SCREENS,
+          },
           sendTurn,
           interruptTurn: async (threadId) => active.get(threadId)?.interrupt(),
           respondToRequest: async (threadId, requestId, decision) => {
@@ -2149,6 +2188,50 @@ export const ACP_SPECS: readonly AcpSpec[] = [
     models: {
       default: "auto",
       options: [{ id: "auto", label: "Auto" }],
+    },
+
+    // A retryable empty response can follow completed tools. Continue
+    // where they left off, without sending the request or pictures again.
+    continuation(error) {
+      if (!(error instanceof RpcResponseError) || error.code !== -32021 || !("data" in error)) return;
+      const data = error.data as Record<string, unknown> | null;
+      if (data?.["cognition.ai/errorKind"] !== "empty_response" || data["cognition.ai/retryable"] !== true) return;
+      return {
+        reason: "The model ended its turn without a response",
+        text: "Continue from where you stopped. Check what is already done before repeating any action.",
+      };
+    },
+
+    // The /compact response acknowledges the command. The work can
+    // start later, and a prompt before it finishes cancels it.
+    observeCompaction(sessionId) {
+      let heard = false;
+      let finish!: (ok: boolean) => void;
+      const result = new Promise<boolean>((resolve) => { finish = resolve; });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      return {
+        notify({ method, params }) {
+          if (method !== "_cognition.ai/compaction" || params?.sessionId !== sessionId) return;
+          const status = params.status;
+          if (typeof status !== "string" || !["started", "completed", "failed", "canceled", "cancelled"].includes(status)) return;
+          heard = true;
+          clearTimeout(timer);
+          if (status !== "started") finish(status === "completed");
+        },
+        completed() {
+          // Nothing to compact can be silent. Never report success on
+          // silence, or start the grace timer if we already heard back.
+          if (!heard) {
+            timer = setTimeout(() => finish(false), 2_000);
+            timer.unref();
+          }
+          return result;
+        },
+        dispose() {
+          clearTimeout(timer);
+          finish(false);
+        },
+      };
     },
   },
   {
