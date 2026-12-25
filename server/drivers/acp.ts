@@ -117,6 +117,9 @@ export interface AcpSpec {
   permissionModes?: { default: string; fullAuto?: string };
   /** RPC method used to reopen a prior session. Defaults to `session/load`. */
   resumeMethod?: "session/load" | "session/resume";
+  /** For an asynchronous /compact, the notification that reports its
+   * status (started, completed or failed) and sessionId. */
+  compactionMethod?: string;
   /** Hold turn completion and thread ownership until the process group is
    * confirmed dead (TurnProcess). */
   groupCleanup?: boolean;
@@ -1164,6 +1167,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
           }
         };
 
+        let onCompaction: ((params: any) => void) | undefined;
         const rpc = attachRpc({
           stdin: child.stdin,
           stdout: child.stdout,
@@ -1179,6 +1183,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
           onNotify: (msg) => {
             if (state.settled) return;
             if (msg.method === "session/update") handleUpdate(msg.params);
+            else if (msg.method === spec.compactionMethod) onCompaction?.(msg.params);
           },
         });
 
@@ -1591,21 +1596,50 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
           if (!state.commands?.has("compact") || state.settled || state.stopping) return false;
           state.compacting = true;
           let running = true;
+          let noStart: ReturnType<typeof setTimeout> | undefined;
           try {
+            // Devin answers end_turn before it starts compacting. Sending
+            // the next prompt then cancels it. Listen before writing, as
+            // several frames can arrive in one read.
+            let heard = false;
+            let finish!: (ok: boolean) => void;
+            const reported = spec.compactionMethod && new Promise<boolean>((resolve) => { finish = resolve; });
+            if (reported) {
+              onCompaction = (params) => {
+                if (params?.sessionId !== id) return;
+                const status = params.status;
+                if (!["started", "completed", "failed", "cancelled"].includes(status)) return;
+                heard = true;
+                clearTimeout(noStart);
+                if (status !== "started") finish(status === "completed");
+              };
+            }
             const asked = rpc.request("session/prompt", { sessionId: id, prompt: [{ type: "text", text: "/compact" }] });
-            asked.then(
+            const result = asked.then((done) => {
+              if ((done?.stopReason ?? "end_turn") !== "end_turn") return false;
+              if (!reported) return true;
+              // "Nothing to compact" has no notification. Give the start
+              // a moment after the acknowledgement, then use the handoff.
+              if (!heard && onCompaction) {
+                noStart = setTimeout(() => finish(false), COMMANDS_WAIT_MS);
+                noStart.unref?.();
+              }
+              return Promise.race([reported, settledSignal.then(() => false)]);
+            });
+            result.then(
               () => (running = false),
               () => (running = false),
             );
-            const done: any = await within(asked, "compacting the conversation", spec.name, COMPACT_LIMIT_MS);
-            const reason = String(done?.stopReason ?? "end_turn");
-            if (reason !== "end_turn") return false;
+            if (!(await within(result, "compacting the conversation", spec.name, COMPACT_LIMIT_MS))) return false;
+            if (state.stopping || state.settled) return false;
           } catch {
             // one past the limit is still running, on a session about to
             // be left; asked to stop, it spends nothing more there
             if (running) rpc.notify("session/cancel", { sessionId: id });
             return false;
           } finally {
+            clearTimeout(noStart);
+            onCompaction = undefined;
             state.compacting = false;
           }
           emit({ ...base(threadId, turnId), type: "context.compacted", trigger: "manual", before: null, after: null });
@@ -1763,6 +1797,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
             // without, or one whose compaction fails, gets a new session
             // told the bounded story instead of the old one at full size.
             if (session && turn.compactFirst && !(await compactSession(String(session.sessionId)))) {
+              if (state.settled) return;
               if (state.stopping) return settle(false, "interrupted");
               leftBehind.add(String(session.sessionId));
               session = null;
@@ -2118,6 +2153,7 @@ export const ACP_SPECS: readonly AcpSpec[] = [
     kind: "devin",
     name: "Devin",
     command: "devin",
+    compactionMethod: "_cognition.ai/compaction",
     args: ["acp"],
     install:
       process.platform === "win32"
