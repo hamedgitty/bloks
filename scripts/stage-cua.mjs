@@ -11,10 +11,14 @@
 //
 // The Mac build is universal, and the SDK picks its platform package by
 // process.arch, so an Intel Mac asks for darwin-x64 and Apple silicon for
-// darwin-arm64. Both packages hold the same universal binaries, byte for
-// byte, so one real copy ships and the other name is a relative symlink
-// to it: 50 MB saved, and whichever package pnpm skipped on this machine
-// comes from the registry at the same version.
+// darwin-arm64. Up to 0.73 both packages held the same universal binaries;
+// since 0.82 each holds its own chip's alone. Either way one real copy
+// ships, with the two chips' binaries joined into universal ones, and the
+// other name is a relative symlink to it. Joined rather than shipped side
+// by side, because the builder makes an app per chip and then merges them,
+// and it refuses a one-chip binary that is the same in both. Whichever
+// package pnpm skipped on this machine comes from the registry at the same
+// version, checked against pnpm-lock.yaml.
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
@@ -64,24 +68,57 @@ function stage(name, fromDir) {
 stage(ROOT, process.cwd());
 const version = JSON.parse(readFileSync(join(OUT, ROOT, "package.json"), "utf8")).version;
 
-const [REAL, ...ALIASES] = PLATFORMS;
-const realName = `${ROOT}-${REAL}`;
-const realTarget = join(OUT, realName);
-try {
-  cpSync(packageDir(realName, packageDir(ROOT, process.cwd())), realTarget, { recursive: true, dereference: true });
-} catch {
-  // not installed on this machine's architecture: fetch the same version
+/** Puts one platform's package at `target`: the installed one, or the same
+ * version from the registry where pnpm skipped it as another chip's. */
+function platformPackage(name, target) {
+  let installed;
+  try {
+    installed = packageDir(name, packageDir(ROOT, process.cwd()));
+  } catch {
+    // not installed on this machine's architecture
+  }
+  if (installed) return cpSync(installed, target, { recursive: true, dereference: true });
   const scratch = mkdtempSync(join(tmpdir(), "stage-cua-"));
-  const tarball = execFileSync("npm", ["pack", `${realName}@${version}`, "--silent", "--pack-destination", scratch], {
-    encoding: "utf8",
-  }).trim().split("\n").pop();
-  mkdirSync(realTarget, { recursive: true });
-  execFileSync("tar", ["-xzf", join(scratch, tarball), "-C", realTarget, "--strip-components=1"]);
-  rmSync(scratch, { recursive: true, force: true });
+  try {
+    const tarball = execFileSync("npm", ["pack", `${name}@${version}`, "--silent", "--pack-destination", scratch], {
+      encoding: "utf8",
+    }).trim().split("\n").pop();
+    const archive = join(scratch, tarball);
+    const lock = readFileSync("pnpm-lock.yaml", "utf8");
+    const locked = lock.split(`'${name}@${version}':`)[1]?.match(/^\s+resolution: \{integrity: (sha512-[^}]+)\}/)?.[1];
+    const actual = `sha512-${createHash("sha512").update(readFileSync(archive)).digest("base64")}`;
+    if (actual !== locked) throw new Error(`[stage-cua] ${tarball} is ${actual}, not the ${locked} in pnpm-lock.yaml`);
+    mkdirSync(target, { recursive: true });
+    execFileSync("tar", ["-xzf", archive, "-C", target, "--strip-components=1"]);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
-const lipo = execFileSync("lipo", ["-archs", join(realTarget, "libcua_driver_sdk.dylib")], { encoding: "utf8" });
-if (!/x86_64/.test(lipo) || !/arm64/.test(lipo)) {
-  throw new Error(`[stage-cua] ${realName} is no longer universal (${lipo.trim()}); ship each platform package`);
+
+const archsOf = (file) => execFileSync("lipo", ["-archs", file], { encoding: "utf8" }).trim().split(/\s+/);
+const isUniversal = (file) => ["x86_64", "arm64"].every((arch) => archsOf(file).includes(arch));
+
+const [REAL, ...ALIASES] = PLATFORMS;
+const realTarget = join(OUT, `${ROOT}-${REAL}`);
+platformPackage(`${ROOT}-${REAL}`, realTarget);
+const natives = (dir) => readdirSync(dir).filter((name) => /\.(node|dylib)$/.test(name)).sort();
+if (!natives(realTarget).every((name) => isUniversal(join(realTarget, name)))) {
+  const other = "stage/cua/other-chip";
+  platformPackage(`${ROOT}-${ALIASES[0]}`, other);
+  if (natives(other).join() !== natives(realTarget).join()) {
+    throw new Error(`[stage-cua] the two chips' packages differ: ${natives(realTarget)} and ${natives(other)}`);
+  }
+  for (const name of natives(realTarget)) {
+    const joined = join(other, `${name}.joined`);
+    execFileSync("lipo", ["-create", join(realTarget, name), join(other, name), "-output", joined]);
+    cpSync(joined, join(realTarget, name));
+  }
+  rmSync("stage/cua/other-chip", { recursive: true, force: true });
+}
+for (const name of natives(realTarget)) {
+  if (!isUniversal(join(realTarget, name))) {
+    throw new Error(`[stage-cua] ${name} is not universal (${archsOf(join(realTarget, name)).join(" ")})`);
+  }
 }
 for (const alias of ALIASES) symlinkSync(`${ROOT.split("/")[1]}-${REAL}`, join(OUT, `${ROOT}-${alias}`));
 
@@ -140,9 +177,8 @@ execFileSync("curl", [
 if (!/MIT License/.test(readFileSync("stage/cua-driver-LICENSE.md", "utf8"))) {
   throw new Error("[stage-cua] the cua-driver licence did not download as expected");
 }
-const binArchs = execFileSync("lipo", ["-archs", BINARY_OUT], { encoding: "utf8" });
-if (!/x86_64/.test(binArchs) || !/arm64/.test(binArchs)) {
-  throw new Error(`[stage-cua] the cua-driver binary is not universal (${binArchs.trim()})`);
+if (!isUniversal(BINARY_OUT)) {
+  throw new Error(`[stage-cua] the cua-driver binary is not universal (${archsOf(BINARY_OUT).join(" ")})`);
 }
 
 console.log(`[stage-cua] ${ROOT}@${version} staged with ${[...copied].length} packages and ${PLATFORMS.join(", ")}, and the cua-driver binary`);
