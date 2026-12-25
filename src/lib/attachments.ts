@@ -42,6 +42,8 @@ export type FileAttachment = {
   path: string;
   name: string;
   bytes: number;
+  /** What a member's message names it by, in place of the path. */
+  uploadId?: string;
 };
 
 export type ImageAttachment = {
@@ -51,6 +53,9 @@ export type ImageAttachment = {
   name: string;
   bytes: number;
   mime: string;
+  uploadId?: string;
+  /** Where its chip draws it from, when that is not by its name. */
+  url?: string;
 };
 
 export type Attachment = PasteAttachment | FileAttachment | ImageAttachment;
@@ -122,13 +127,30 @@ const ELSEWHERE: Destination = {
 
 type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
 
-let asked: Promise<Destination> | null = null;
+/**
+ * Where what is attached is sent, and how a message names it. The owner's
+ * place answers with a path. A member's answers with an id: a path is the
+ * owner's, never told to a member and never taken from one
+ * (server/member-attachments.ts).
+ */
+export interface AttachPlace {
+  base: string;
+  byId: boolean;
+}
+
+export const OWNER_PLACE: AttachPlace = { base: "/api/attachments", byId: false };
+export const MEMBER_PLACE: AttachPlace = { base: "/api/member/attachments", byId: true };
+
+/** What a place says it kept. */
+type Kept = { kind: "image"; id?: string; path?: string; mime: string; bytes: number } | { kind: "file"; id?: string; path?: string; name: string; bytes: number };
+
+const asked = new Map<string, Promise<Destination>>();
 
 /** Where this window's server is. Asked once a page, and again after a
  * failed ask; a fetcher of a test's own is asked every time. */
-export function destination(fetcher?: Fetcher): Promise<Destination> {
+export function destination(fetcher?: Fetcher, place: AttachPlace = OWNER_PLACE): Promise<Destination> {
   const ask = async (): Promise<Destination> => {
-    const response = await (fetcher ?? fetch)("/api/attachments/where");
+    const response = await (fetcher ?? fetch)(`${place.base}/where`);
     if (!response.ok) throw new Error(String(response.status));
     const said = (await response.json()) as Partial<Destination>;
     const size = (value: unknown, fallback: number) => (typeof value === "number" && value > 0 ? value : fallback);
@@ -144,11 +166,14 @@ export function destination(fetcher?: Fetcher): Promise<Destination> {
     };
   };
   if (fetcher) return ask().catch(() => ELSEWHERE);
-  asked ??= ask().catch(() => {
-    asked = null;
+  const known = asked.get(place.base);
+  if (known) return known;
+  const asking = ask().catch(() => {
+    asked.delete(place.base);
     return ELSEWHERE;
   });
-  return asked;
+  asked.set(place.base, asking);
+  return asking;
 }
 
 const IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
@@ -396,13 +421,13 @@ export async function sendInParts<Kept = { kind: "image"; path: string; mime: st
 /** A file the server cannot open where it lies, sent to it, with the path
  * it landed at. Refused in words, before anything is sent, when it is
  * bigger than the server takes. */
-export async function uploadFileAttachment(file: Sendable, fetcher?: Fetcher): Promise<FileAttachment | null> {
-  const where = await destination(fetcher);
+export async function uploadFileAttachment(file: Sendable, fetcher?: Fetcher, place: AttachPlace = OWNER_PLACE): Promise<FileAttachment | null> {
+  const where = await destination(fetcher, place);
   if (file.size > where.fileMaxBytes) {
     throw new Error(t("libAttachments.fileTooBig", { size: formatBytes(file.size), max: formatBytes(where.fileMaxBytes) }));
   }
-  const kept = await sendInParts(file, { fetcher, partBytes: where.partBytes });
-  return { kind: "file", id: newId(), path: kept.path, name: file.name || ("name" in kept ? kept.name : t("libAttachments.file")), bytes: kept.bytes };
+  const kept = await sendInParts<Kept>(file, { fetcher, partBytes: where.partBytes, base: `${place.base}/uploads` });
+  return { kind: "file", id: newId(), path: kept.path ?? "", ...(place.byId ? { uploadId: kept.id } : {}), name: file.name || ("name" in kept ? kept.name : t("libAttachments.file")), bytes: kept.bytes };
 }
 
 // ── pictures made to fit ───────────────────────────────────────────────
@@ -565,9 +590,10 @@ export async function uploadImageAttachment(
   tools: ImageTools = pageImageTools,
   /** Told once the picture is ready and starts going up, for its chip. */
   onUploading?: () => void,
+  place: AttachPlace = OWNER_PLACE,
 ): Promise<ImageAttachment | null> {
   if (!isImage(file) && !isHeic(file)) return null;
-  const where = await destination(fetcher);
+  const where = await destination(fetcher, place);
   let ready: File;
   if (!where.sameComputer) {
     // one that cannot be made smaller still goes as it is, in parts, which
@@ -578,12 +604,13 @@ export async function uploadImageAttachment(
     }
     try {
       onUploading?.();
-      const kept = await sendInParts(ready, { fetcher, partBytes: where.partBytes });
+      const kept = await sendInParts<Kept>(ready, { fetcher, partBytes: where.partBytes, base: `${place.base}/uploads` });
       if (kept.kind !== "image") throw new Error(t("libAttachments.notAnImage"));
-      return { kind: "image", id: newId(), path: kept.path, name: ready.name || t("libAttachments.pastedImage"), bytes: kept.bytes, mime: kept.mime };
+      return { kind: "image", id: newId(), path: kept.path ?? "", ...(place.byId ? { uploadId: kept.id, url: `${place.base}/${kept.id}` } : {}), name: ready.name || t("libAttachments.pastedImage"), bytes: kept.bytes, mime: kept.mime };
     } catch (error) {
       // a server older than this app still takes an image in one piece
-      if (!(error as { older?: boolean }).older) throw error;
+      // (there has never been one that takes a member's)
+      if (place.byId || !(error as { older?: boolean }).older) throw error;
     }
     // in one request, which such a server reads off Bloks Cloud's stream
     // only up to OLDER_SERVER_IMAGE_BYTES of picture

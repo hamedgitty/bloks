@@ -12,13 +12,10 @@
 import { track } from "@/lib/analytics";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type SetStateAction } from "react";
 import { Mic } from "@/components/icons";
-import { Plus } from "@/components/icons";
 import { Hand } from "@/components/icons";
 import { Archive } from "@/components/icons";
 import { CornerUpLeft } from "@/components/icons";
 import { Quote } from "@/components/icons";
-import { File as FileIcon } from "@/components/icons";
-import { FileImage } from "@/components/icons";
 import { Undo2 } from "@/components/icons";
 import { X } from "@/components/icons";
 import { FlaskConical } from "@/components/icons";
@@ -41,16 +38,10 @@ import { UsageNotice } from "./composer/UsageNotice";
 import { useDeliveryPreview, type DeliveryPreview } from "@/lib/delivery";
 import {
   composeOutgoing,
-  destination,
-  intakeFiles,
-  isLongPaste,
-  pasteAttachment,
-  uploadFileAttachment,
-  uploadImageAttachment,
   type Attachment,
 } from "@/lib/attachments";
-import { heldLine } from "@/lib/pendingImages";
-import { AttachmentChip, AttachmentChips, usePendingImages } from "./composer/Attachments";
+import { AttachmentChip, AttachmentChips } from "./composer/Attachments";
+import { AttachButton, DropTarget, useAttachIntake } from "./composer/intake";
 import { Button } from "@/components/ui/button";
 import { modKey } from "@/lib/thisComputer";
 import { edgeMask } from "@/lib/composerSize";
@@ -277,21 +268,15 @@ export function Composer({
   });
   const [recoveries, setRecoveries] = useState(() => readRecoveries(draftKey));
   const [blockedRecovery, setBlockedRecovery] = useState<string | null>(null);
-  /** Why something did not become a chip, said once, dismissible. */
-  const [attachNotice, setAttachNotice] = useState<string | null>(null);
-  // A picture is a chip from the moment it lands, and joins the draft
-  // once the server has it (lib/pendingImages).
-  const images = usePendingImages({
-    onReady: (ready) => setAttachments((current) => [...current, ...ready]),
-    onFailed: (name, error) => setAttachNotice(t("composer.imageFailed", { name, error })),
+  const riding = useAttachIntake({
+    onAdd: (added) => setAttachments((current) => [...current, ...added]),
+    words: {
+      sendingFile: (name) => t("composer.sendingFile", { name }),
+      sendingTheFile: () => t("composer.sendingTheFile"),
+      imageFailed: (name, error) => t("composer.imageFailed", { name, error }),
+    },
   });
-  // Send pressed while a picture still held it: the tray says why until
-  // nothing holds it any more.
-  const [sendHeld, setSendHeld] = useState(false);
-  const heldBy = heldLine(images.items);
-  useEffect(() => {
-    if (!heldBy) setSendHeld(false);
-  }, [heldBy]);
+  const { images } = riding;
   useEffect(() => {
     if (!prefill) return;
     // links the words were sent with come back as chips
@@ -381,7 +366,6 @@ export function Composer({
   };
   /** A wider approval mode that Touch ID was not given for. */
   const [modeRefused, setModeRefused] = useState(false);
-  const pickerRef = useRef<HTMLInputElement>(null);
 
   // The `/` list (#51): this agent's skills, fetched when the agent or
   // its attached skills change, and filtered as the word after a slash
@@ -482,67 +466,6 @@ export function Composer({
     });
   };
 
-  /** The one road in, whether the files came by picker, drop or paste. */
-  const intake = (files: File[]) => {
-    if (!files.length) return;
-    void intakeFiles(files, {
-      pathOf: (file) => window.bloks?.filePath?.(file) ?? "",
-      uploadImage: (file) => uploadImageAttachment(file),
-      // a path from here is no use to a server elsewhere: the file goes
-      uploadFile: (file) => uploadFileAttachment(file),
-      sameComputer: async () => (await destination()).sameComputer,
-      onSending: (file) => setAttachNotice(file.name ? t("composer.sendingFile", { name: file.name }) : t("composer.sendingTheFile")),
-      // each picture is its own chip at once, and settles by itself
-      onImage: (file) => images.add([file]),
-    }).then(({ attachments: added, refused }) => {
-      if (added.length) setAttachments((current) => [...current, ...added]);
-      // pictures alone have nothing to say here: each chip says its own
-      if (added.length || refused) setAttachNotice(refused);
-    });
-  };
-
-  // A file dropped anywhere in the window attaches here, not only one
-  // dropped on this box: aiming at the bottom edge is fiddly, and with a
-  // hidden Dock it brings the Dock up instead. A drop something else in
-  // the window already took (it called preventDefault) is left to it.
-  const intakeRef = useRef(intake);
-  intakeRef.current = intake;
-  const [dropping, setDropping] = useState(false);
-  useEffect(() => {
-    let depth = 0;
-    const hasFiles = (e: DragEvent) => Boolean(e.dataTransfer?.types.includes("Files"));
-    const enter = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
-      depth++;
-      setDropping(true);
-    };
-    const leave = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
-      depth = Math.max(0, depth - 1);
-      if (depth === 0) setDropping(false);
-    };
-    const over = (e: DragEvent) => {
-      if (hasFiles(e)) e.preventDefault();
-    };
-    const drop = (e: DragEvent) => {
-      depth = 0;
-      setDropping(false);
-      if (e.defaultPrevented || !e.dataTransfer?.files.length) return;
-      e.preventDefault();
-      intakeRef.current([...e.dataTransfer.files]);
-    };
-    window.addEventListener("dragenter", enter);
-    window.addEventListener("dragleave", leave);
-    window.addEventListener("dragover", over);
-    window.addEventListener("drop", drop);
-    return () => {
-      window.removeEventListener("dragenter", enter);
-      window.removeEventListener("dragleave", leave);
-      window.removeEventListener("dragover", over);
-      window.removeEventListener("drop", drop);
-    };
-  }, []);
-
   const send = (stopFirst = false) => {
     const { text, attachments } = latest.current;
     // These branches submit no message to sequence after Stop, but the
@@ -554,7 +477,7 @@ export function Composer({
     // of the message without a word. The message waits, the words stay,
     // and the tray says why. The modifier does not stop the turn either:
     // it was pressed to send, and nothing is sent.
-    if (heldLine(images.now())) return setSendHeld(true);
+    if (riding.holds()) return;
     if (rehearse) { stopOnly(); return void startRehearsal(); }
     if (!text.trim() && !attachments.length) { stopOnly(); return; }
     // `/goal` alone has nothing to aim at yet, so it opens the dialog
@@ -584,7 +507,7 @@ export function Composer({
     setDraft({ text: "", attachments: [] });
     setSlash(null);
     setMentioning(null);
-    setAttachNotice(null);
+    riding.clear();
     onClearReply?.();
   };
 
@@ -668,26 +591,7 @@ export function Composer({
   });
   const own: Array<Notice | null> = [
     unsentNotice,
-    attachNotice
-      ? {
-          id: "attach",
-          tone: "warn",
-          rank: RANK.feedback,
-          icon: <FileIcon size={14} />,
-          title: attachNotice,
-          onDismiss: () => setAttachNotice(null),
-        }
-      : null,
-    sendHeld && heldBy
-      ? {
-          id: "images-held",
-          tone: "info",
-          rank: RANK.feedback,
-          icon: <FileImage size={14} />,
-          title: heldBy,
-          onDismiss: () => setSendHeld(false),
-        }
-      : null,
+    ...riding.notices,
     dictation.notice,
     modeRefused
       ? {
@@ -866,24 +770,8 @@ export function Composer({
     <ComposerShell
       notices={notices}
       status={<UsageNotice bot={bot} />}
-      onDragOver={(e) => {
-        if (e.dataTransfer.types.includes("Files")) e.preventDefault();
-      }}
-      onDrop={(e) => {
-        if (!e.dataTransfer.files.length) return;
-        e.preventDefault();
-        intake([...e.dataTransfer.files]);
-      }}
-      overlay={
-        dropping && (
-          // the whole window is the target, so say so where the eye is
-          <div className="pointer-events-none fixed inset-2 z-50 flex animate-pop-in items-center justify-center rounded-2xl border-2 border-dashed border-brand/50 bg-background/70">
-            <span className="rounded-xl bg-popover px-3.5 py-2 text-body text-foreground shadow-lg shadow-(color:--shadow-color)">
-              {t("composer.dropToAttach", { name: bot.name })}
-            </span>
-          </div>
-        )
-      }
+      {...riding.box}
+      overlay={riding.dropping && <DropTarget label={t("composer.dropToAttach", { name: bot.name })} />}
       popover={
         slash && slashShown ? (
           <SlashMenu
@@ -906,23 +794,7 @@ export function Composer({
         ) : null
       }
       chips={chips || undefined}
-      lead={
-        <>
-          <input
-            ref={pickerRef}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              intake([...(e.target.files ?? [])]);
-              e.target.value = "";
-            }}
-          />
-          <BoxButton title={t("composer.attachAFileOrImage")} onClick={() => pickerRef.current?.click()}>
-            <Plus size={18} />
-          </BoxButton>
-        </>
-      }
+      lead={<AttachButton title={t("composer.attachAFileOrImage")} onFiles={riding.intake} />}
       trail={
         <>
           {/* Rehearse sits with the other ways of sending, quiet until
@@ -1021,21 +893,7 @@ export function Composer({
             setSlash(null);
             setMentioning(null);
           }}
-          onPaste={(e) => {
-            // images in the clipboard become chips; so does a paste long
-            // enough to bury the conversation
-            const files = [...e.clipboardData.files];
-            if (files.length) {
-              e.preventDefault();
-              intake(files);
-              return;
-            }
-            const pasted = e.clipboardData.getData("text/plain");
-            if (pasted && isLongPaste(pasted)) {
-              e.preventDefault();
-              setAttachments((cur) => [...cur, pasteAttachment(pasted)]);
-            }
-          }}
+          onPaste={riding.onPaste}
           onKeyDown={(e) => {
             // the `/` list takes the arrow keys, Enter, Tab and Escape
             // while it is open

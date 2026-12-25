@@ -19,6 +19,7 @@ import {
   formatBytes,
   intakeImage,
   uploadImageAttachment,
+  type AttachPlace,
   type Attachment,
 } from "@/lib/attachments";
 import {
@@ -65,7 +66,7 @@ export function AttachmentChip({
       ? t("composerAttachments.pastedText")
       : shown.name
     : (pending?.name ?? t("composerAttachments.image"));
-  const src = shown?.kind === "image" ? `/api/attachments/${attachmentBasename(shown.path)}` : !shown && pending ? pending.preview : "";
+  const src = shown?.kind === "image" ? (shown.url ?? `/api/attachments/${attachmentBasename(shown.path)}`) : !shown && pending ? pending.preview : "";
   const going = stage === "preparing" || stage === "uploading";
   return (
     <span
@@ -140,11 +141,11 @@ export function AttachmentChips({
 
 /** A picture uploaded for its chip, the way intakeFiles uploads one,
  * saying when it starts going up. */
-export function uploadPendingImage(file: File, onUploading: () => void): Promise<Attachment | null> {
+export function uploadPendingImage(file: File, onUploading: () => void, place?: AttachPlace): Promise<Attachment | null> {
   return intakeImage(file, {
     pathOf: (f) => window.bloks?.filePath?.(f) ?? "",
-    uploadImage: (f) => uploadImageAttachment(f, undefined, undefined, onUploading),
-    sameComputer: async () => (await destination()).sameComputer,
+    uploadImage: (f) => uploadImageAttachment(f, undefined, undefined, onUploading, place),
+    sameComputer: async () => (await destination(undefined, place)).sameComputer,
   });
 }
 

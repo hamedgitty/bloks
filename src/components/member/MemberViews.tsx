@@ -86,7 +86,10 @@ export function AgentView({
   onSent,
   nameOf,
   known,
+  attach = false,
 }: {
+  /** Whether this server takes what a member attaches. */
+  attach?: boolean;
   /** Anybody's name in the workspace, for "Seen by". */
   nameOf?: (id: string) => string;
   /** Everybody in the workspace, for telling this conversation's people
@@ -248,8 +251,9 @@ export function AgentView({
         autoFocusKey={`${agent.id}:${lane}`}
         placeholder={team ? t("memberViews.placeholder.team", { agent: agent.name }) : t("memberViews.placeholder.agent", { agent: agent.name })}
         notice={usageNotice(usage)}
-        onSend={async (text) => {
-          const sent = await memberApi.say(agent.id, lane, text);
+        attachTo={attach ? agent.name : undefined}
+        onSend={async (text, attachments) => {
+          const sent = await memberApi.say(agent.id, lane, text, attachments);
           setData((was) => (was ? { ...was, messages: withMessage(was.messages, sent.message) } : was));
           if (!sent.queued) setBusy(true);
           lastRead.clear();
@@ -267,7 +271,10 @@ export function RoomView({
   nameOf,
   known,
   admin = false,
+  attach = false,
 }: {
+  /** Whether this server takes what a member attaches. */
+  attach?: boolean;
   roomId: string;
   me: string;
   usage: MemberUsage | null;
@@ -426,8 +433,9 @@ export function RoomView({
         placeholder={data?.room.name ? t("memberViews.placeholder.room", { room: data.room.name }) : t("memberViews.placeholder.theRoom")}
         disabled={viewer ? t("memberViews.viewerOnly") : topic?.status === "closed" ? t("roomComposer.topicClosed", { name: topic.title }) : null}
         notice={usageNotice(usage)}
-        onSend={async (text) => {
-          const said = await memberApi.post(roomId, text, topic?.id);
+        attachTo={attach ? (data?.room.name ?? t("memberViews.room")) : undefined}
+        onSend={async (text, attachments) => {
+          const said = await memberApi.post(roomId, text, topic?.id, attachments);
           setData((was) => (was ? { ...was, messages: withMessage(was.messages, said.message) } : was));
         }}
       />

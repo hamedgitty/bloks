@@ -29,11 +29,12 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { pipeline } from "node:stream";
 
+import { MINTED_NAME } from "./attachment-tags.ts";
 import { DATA_DIR } from "./config.ts";
 import { PART_BYTES } from "./move-upload.ts";
-import { openInside, readHeld, streamHeld } from "./open-inside.ts";
+import { closeHeld, openInside, readHeld, streamHeld } from "./open-inside.ts";
 
-const ATTACHMENTS_DIR = join(DATA_DIR, "attachments");
+export const ATTACHMENTS_DIR = join(DATA_DIR, "attachments");
 
 export const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 
@@ -61,7 +62,7 @@ const MIME_FOR: Record<string, string> = {
 };
 
 /** A minted name and nothing else: uuid.ext, no separators, no input. */
-const SAFE_NAME = /^[0-9a-f-]{36}\.(png|jpg|gif|webp|ogg)$/;
+const SAFE_NAME = MINTED_NAME;
 
 export function extensionFor(contentType: string | undefined): string | null {
   return EXTENSION_FOR[(contentType ?? "").split(";")[0]!.trim().toLowerCase()] ?? null;
@@ -80,9 +81,9 @@ export function sniffImage(bytes: Uint8Array): string | null {
 }
 
 /** Writes bytes under a fresh name and answers with the path. */
-export function saveBytes(bytes: Uint8Array, extension: string): string {
-  mkdirSync(ATTACHMENTS_DIR, { recursive: true });
-  const path = join(ATTACHMENTS_DIR, `${randomUUID()}.${extension}`);
+export function saveBytes(bytes: Uint8Array, extension: string, dir = ATTACHMENTS_DIR): string {
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, `${randomUUID()}.${extension}`);
   writeFileSync(path, bytes);
   return path;
 }
@@ -143,19 +144,31 @@ export function saveAttachment(req: IncomingMessage, res: ServerResponse): void 
 /** Hands a saved attachment back for the transcript. Only names this
  * module could have minted are even looked for, and the file is opened
  * once, as a regular file inside the folder, and sent from that open
- * file, so a link put in its place is never followed out. */
-export function serveAttachment(name: string, res: ServerResponse): void {
-  const held = SAFE_NAME.test(name) ? openInside(ATTACHMENTS_DIR, [name]) : null;
+ * file, so a link put in its place is never followed out.
+ *
+ * `checked` is for a member, who may see it only while they may read the
+ * conversation it is in: their browser keeps it, but asks before each use,
+ * and is told to go on using it without the bytes going again. */
+export function serveAttachment(name: string, res: ServerResponse, opts: { dir?: string; checked?: { ifNoneMatch?: string } } = {}): void {
+  const held = SAFE_NAME.test(name) ? openInside(opts.dir ?? ATTACHMENTS_DIR, [name]) : null;
   if (!held) {
     res.writeHead(404, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: "no such attachment" }));
     return;
   }
+  // minted names never change contents, so the name says which bytes these are
+  const etag = `"${name}"`;
+  if (opts.checked && opts.checked.ifNoneMatch === etag) {
+    closeHeld(held);
+    res.writeHead(304, { etag, "cache-control": "private, no-cache" });
+    res.end();
+    return;
+  }
   res.writeHead(200, {
     "content-type": MIME_FOR[name.split(".").at(-1)!] ?? "application/octet-stream",
     "content-length": held.stat.size,
-    // minted names never change contents, so the browser may keep them
-    "cache-control": "private, max-age=31536000, immutable",
+    // and the browser may keep them
+    ...(opts.checked ? { etag, "cache-control": "private, no-cache" } : { "cache-control": "private, max-age=31536000, immutable" }),
   });
   pipeline(streamHeld(held), res, () => {});
 }
@@ -174,6 +187,18 @@ export const MAX_TURN_IMAGES = 8;
 export interface TurnImage {
   mime: string;
   data: string;
+}
+
+/** Which folder a picture's path means, and its name there. There are two
+ * kinds: the one every picture lands in, and a member's own, for what they
+ * attached where nobody else reads (server/member-attachments.ts). The
+ * path only chooses between them. */
+export function pictureAt(path: string): { dir: string; name: string } {
+  const parts = path.split(/[\\/]/);
+  const name = parts.at(-1) ?? "";
+  const [people, id, own] = parts.slice(-4, -1);
+  const members = people === "people" && own === "attachments" && /^[\w-]{1,64}$/.test(id ?? "");
+  return { dir: members ? join(DATA_DIR, "people", id!, "attachments") : ATTACHMENTS_DIR, name };
 }
 
 /** Whether these words attach a picture at all. */
@@ -196,10 +221,10 @@ export function attachedImages(text: string): TurnImage[] {
   const seen = new Set<string>();
   for (const [, path] of text.matchAll(IMAGE_TAG)) {
     if (images.length >= MAX_TURN_IMAGES) break;
-    const name = path!.split(/[\\/]/).at(-1) ?? "";
+    const { dir, name } = pictureAt(path!);
     if (!SAFE_NAME.test(name) || seen.has(name)) continue;
     seen.add(name);
-    const held = openInside(ATTACHMENTS_DIR, [name]);
+    const held = openInside(dir, [name]);
     const bytes = held ? readHeld(held, IMAGE_MAX_BYTES) : null;
     const mime = bytes ? sniffImage(bytes) : null;
     if (bytes && mime) images.push({ mime, data: bytes.toString("base64") });
@@ -272,9 +297,13 @@ export class AttachmentUploads {
   /** For a kind of file that is not an attachment, with a size of its
    * own: every upload is a file, whatever type it says it is. */
   private readonly maxBytes?: number;
+  private readonly imageDir: string;
+  private readonly maxUploads: number;
 
-  constructor(opts: { dir?: string; now?: () => number; maxBytes?: number } = {}) {
+  constructor(opts: { dir?: string; now?: () => number; maxBytes?: number; imageDir?: string; maxUploads?: number } = {}) {
     this.dir = opts.dir ?? ATTACHMENTS_DIR;
+    this.imageDir = opts.imageDir ?? ATTACHMENTS_DIR;
+    this.maxUploads = opts.maxUploads ?? MAX_UPLOADS;
     this.now = opts.now ?? Date.now;
     this.maxBytes = opts.maxBytes;
   }
@@ -294,7 +323,7 @@ export class AttachmentUploads {
     if (size > max) {
       throw new AttachmentError(image ? "images top out at 10 MB" : `files sent here top out at ${max / (1024 * 1024)} MB`, 413);
     }
-    if (this.uploads.size >= MAX_UPLOADS) throw new AttachmentError("Too many files are on their way at once. Try again when they have arrived.", 429);
+    if (this.uploads.size >= this.maxUploads) throw new AttachmentError("Too many files are on their way at once. Try again when they have arrived.", 429);
     mkdirSync(this.incoming, { recursive: true, mode: 0o700 });
     const id = randomUUID();
     const staging = join(this.incoming, id);
@@ -348,7 +377,7 @@ export class AttachmentUploads {
         const mime = sniffImage(bytes);
         const extension = extensionFor(mime ?? undefined);
         if (!mime || !extension) throw new AttachmentError("only png, jpeg, gif and webp images upload", 415);
-        return { kind: "image", path: saveBytes(bytes, extension), mime, bytes: upload.size };
+        return { kind: "image", path: saveBytes(bytes, extension, this.imageDir), mime, bytes: upload.size };
       }
       const folder = join(this.dir, id);
       mkdirSync(folder, { recursive: true, mode: 0o700 });

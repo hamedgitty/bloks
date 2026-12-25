@@ -63,13 +63,13 @@ export const memberApi = {
     call<{ agent: MemberAgent }>("/api/member/agents", { method: "POST", body: JSON.stringify(body) }),
   dropAgent: (id: string) => call<{ ok: true }>(`/api/member/agents/${id}`, { method: "DELETE" }),
   conversation: (id: string, lane: "team" | "private") => call<Conversation>(`/api/member/agents/${id}/${lane}/messages`),
-  say: (id: string, lane: "team" | "private", text: string) =>
-    call<{ message: MemberMessage; queued: boolean }>(`/api/member/agents/${id}/${lane}/messages`, { method: "POST", body: JSON.stringify({ text }) }),
+  say: (id: string, lane: "team" | "private", text: string, attachments: string[] = []) =>
+    call<{ message: MemberMessage; queued: boolean }>(`/api/member/agents/${id}/${lane}/messages`, { method: "POST", body: JSON.stringify({ text, ...(attachments.length ? { attachments } : {}) }) }),
   answer: (id: string, lane: "team" | "private", messageId: string, answer: string) =>
     call<{ ok: true }>(`/api/member/agents/${id}/${lane}/cards/${messageId}`, { method: "POST", body: JSON.stringify({ answer }) }),
   room: (id: string) => call<MemberRoom>(`/api/member/rooms/${id}`),
-  post: (id: string, text: string, topicId?: string | null) =>
-    call<{ message: MemberMessage }>(`/api/member/rooms/${id}/messages`, { method: "POST", body: JSON.stringify({ text, ...(topicId ? { topicId } : {}) }) }),
+  post: (id: string, text: string, topicId?: string | null, attachments: string[] = []) =>
+    call<{ message: MemberMessage }>(`/api/member/rooms/${id}/messages`, { method: "POST", body: JSON.stringify({ text, ...(topicId ? { topicId } : {}), ...(attachments.length ? { attachments } : {}) }) }),
   /** An admin's: open a topic, or close, reopen or change one. */
   openTopic: (id: string, body: { title: string; category?: string | null }) =>
     call<{ topic: unknown }>(`/api/member/rooms/${id}/topics`, { method: "POST", body: JSON.stringify(body) }),

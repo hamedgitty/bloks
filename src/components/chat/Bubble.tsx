@@ -89,6 +89,68 @@ function viaLabel(message: Message): string {
 }
 
 /**
+ * What a message carries, above its words: pictures as thumbnails, a
+ * recording that plays, and files by name. `srcOf` says where a picture's
+ * bytes are, by its name unless said; a member of the workspace is told
+ * for each one (src/components/member/MemberParts.tsx), and one they may
+ * not open is a name like any file.
+ */
+export function Attached({
+  images,
+  files,
+  voice,
+  srcOf = (path) => `/api/attachments/${attachmentBasename(path)}`,
+}: {
+  images: string[];
+  files: string[];
+  voice: string[];
+  srcOf?: (path: string) => string | null;
+}) {
+  const seen = images.filter(srcOf);
+  const named = [...images.filter((path) => !srcOf(path)), ...files];
+  return (
+    <>
+      {/* a voice message: what it was heard as is the text below, and the
+          recording stays playable, because a transcript can be wrong */}
+      {voice.filter(srcOf).map((path, i) => (
+        <div key={i} className="mb-1 flex flex-col gap-1">
+          <span className="flex items-center gap-1 text-small opacity-80">
+            <Mic size={12} />
+            {t("bubble.voiceMessageTranscribed")}
+          </span>
+          <audio controls preload="none" src={srcOf(path) ?? undefined} className="h-8 max-w-full" />
+        </div>
+      ))}
+      {seen.length > 0 && (
+        <div className="mb-1 flex flex-wrap gap-1.5">
+          {seen.map((path, i) => (
+            <img
+              key={i}
+              src={srcOf(path)!}
+              alt={t("bubble.attachedImage")}
+              className="max-h-[220px] max-w-full rounded-xl object-contain"
+            />
+          ))}
+        </div>
+      )}
+      {named.length > 0 && (
+        <div className="mb-1 flex flex-wrap gap-1">
+          {named.map((path, i) => (
+            <span
+              key={i}
+              title={path}
+              className="rounded-lg bg-foreground/[0.07] px-1.5 py-0.5 text-small"
+            >
+              {attachmentBasename(path)}
+            </span>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
  * A user bubble's text with its attachment tags lifted out: images come
  * back as thumbnails, files as small name chips, and what remains is
  * the sentence the user actually typed.
@@ -106,45 +168,10 @@ export function UserText({
   /** Drawn on the reader's accent bubble instead of a neutral surface. */
   onAccent?: boolean;
 }) {
-  const { display, images, files, voice } = splitAttachments(text);
+  const { display, ...attached } = splitAttachments(text);
   return (
     <>
-      {/* a voice message: what it was heard as is the text below, and the
-          recording stays playable, because a transcript can be wrong */}
-      {voice.map((path, i) => (
-        <div key={i} className="mb-1 flex flex-col gap-1">
-          <span className="flex items-center gap-1 text-small opacity-80">
-            <Mic size={12} />
-            {t("bubble.voiceMessageTranscribed")}
-          </span>
-          <audio controls preload="none" src={`/api/attachments/${attachmentBasename(path)}`} className="h-8 max-w-full" />
-        </div>
-      ))}
-      {images.length > 0 && (
-        <div className="mb-1 flex flex-wrap gap-1.5">
-          {images.map((path, i) => (
-            <img
-              key={i}
-              src={`/api/attachments/${attachmentBasename(path)}`}
-              alt={t("bubble.attachedImage")}
-              className="max-h-[220px] max-w-full rounded-xl object-contain"
-            />
-          ))}
-        </div>
-      )}
-      {files.length > 0 && (
-        <div className="mb-1 flex flex-wrap gap-1">
-          {files.map((path, i) => (
-            <span
-              key={i}
-              title={path}
-              className="rounded-lg bg-foreground/[0.07] px-1.5 py-0.5 text-small"
-            >
-              {attachmentBasename(path)}
-            </span>
-          ))}
-        </div>
-      )}
+      <Attached {...attached} />
       {/* each @ link the words carry is a chip that opens what it names, and
           in a room each @name draws as a mention pill */}
       {messageRuns(display).flatMap((run, i) =>

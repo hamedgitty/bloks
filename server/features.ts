@@ -191,4 +191,15 @@ export const FEATURES: readonly string[] = [
   // strings per question. Without it, a message answers the first
   // question only (server/harness/ask-questions.ts)
   "question-steps",
+  // a member of the workspace attaching pictures and files:
+  // /api/member/attachments/..., `attachments` (the ids given to their
+  // uploads) on a member's message, and `attachments` on the messages a
+  // member reads. Also in `features` on GET /api/member/workspace, which
+  // is where a member's app looks: this list is the owner's
+  // (server/member-attachments.ts)
+  "member-attachments",
 ];
+
+/** What a member's app is told this server does for members, on
+ * GET /api/member/workspace. A server from before this says nothing. */
+export const MEMBER_FEATURES: readonly string[] = ["member-attachments"];

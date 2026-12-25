@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request, type IncomingMessage } from "node:http";
 import { createServer as createTcpServer, connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -537,7 +537,7 @@ function missingFileTurns(t: TestContext) {
     for (const name of named) delete process.env[name];
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   });
-  const begin = (env: Record<string, string>, network = false) =>
+  const begin = (env: Record<string, string>, network = false, sent: { texts: string[]; mayAttach?: (path: string) => boolean } = { texts: ["Quietly."] }) =>
     places.begin({
       bot: { id: "b1", name: "Scout" },
       laneId: "lane1",
@@ -546,7 +546,7 @@ function missingFileTurns(t: TestContext) {
       home: fake.home,
       env: { BLOKS_URL: "http://127.0.0.1:9", ...env },
       tokens: ["blk_turn"],
-      texts: ["Quietly."],
+      ...sent,
     });
   // nothing of the turn is left open: no gate to it, no run kept for it
   const closed = () => {
@@ -554,7 +554,7 @@ function missingFileTurns(t: TestContext) {
     assert.equal(places.running("b1"), 0);
     assert.equal(places.runOf("lane1"), null);
   };
-  return { lineFile, cliFile, started, begin, closed, gate, places };
+  return { fake, lineFile, cliFile, started, begin, closed, gate, places };
 }
 
 const LINE_STARTED = /\/line\.mjs \d+ \d+$/;
@@ -576,6 +576,25 @@ test("a missing line fails a network-off turn before anything starts there, and 
   await places.end("lane1", null);
   closed();
   await gone;
+});
+
+test("a turn somebody else asked for sends only the files that were attached", async (t) => {
+  const { fake, begin, places } = missingFileTurns(t);
+  const attached = join(fake.home, "attached.txt");
+  const owners = join(fake.home, "owners.txt");
+  writeFileSync(attached, "sent on purpose");
+  writeFileSync(owners, "never attached");
+  const words = `<attached-file path="${attached}" /> <attached-file path="${owners}" />`;
+  // an agent can be asked to write any path, so its words are not enough
+  const { texts, run } = await begin({}, true, { texts: [words], mayAttach: (path) => path === attached });
+  assert.match(texts[0], /<attached-file path="[^"]*1-attached\.txt" \/>/);
+  assert.ok(texts[0].includes(`<attached-file path="${owners}" />`), "left as words");
+  assert.ok(run);
+  await places.end("lane1", null);
+  // the owner's own turn sends whatever the owner's words name
+  const own = await begin({}, true, { texts: [words] });
+  assert.match(own.texts[0], /2-owners\.txt/);
+  await places.end("lane1", null);
 });
 
 test("a missing command line fails a turn that would carry it before anything starts there", async (t) => {

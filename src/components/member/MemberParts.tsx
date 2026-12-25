@@ -7,7 +7,7 @@
 // writes, and answers what is theirs to answer, so that is what is here,
 // in the same type, spacing and voice as the owner's chat.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUp, Loader2, Lock, AlertTriangle, X } from "@/components/icons";
+import { ArrowUp, File as FileIcon, Loader2, Lock, AlertTriangle, X } from "@/components/icons";
 import { BlokAvatar } from "@/components/Avatar";
 import { Markdownish, withRoomMentions } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,10 @@ import { cardState, speaker, type MemberCard, type MemberMessage } from "@/lib/m
 import { receiptsAt, runs, senderOf, type Said } from "@/lib/participants";
 import { useReadPosition, useReads } from "@/lib/readReceipts";
 import { GroupMessage, PersonAvatar, SeenBy } from "@/components/chat/Group";
-import { QuietCheckIns, richText } from "@/components/chat/Bubble";
+import { Attached, QuietCheckIns, richText } from "@/components/chat/Bubble";
+import { AttachmentChips } from "@/components/composer/Attachments";
+import { AttachButton, DropTarget, useAttachIntake } from "@/components/composer/intake";
+import { attachmentBasename, composeOutgoing, MEMBER_PLACE, splitAttachments, type Attachment } from "@/lib/attachments";
 import { MessageGuard } from "@/components/chat/MessageGuard";
 import { NewLine } from "@/components/chat/NewLine";
 import { formatTime } from "@/state/store";
@@ -259,7 +262,7 @@ function Line({
           <>
             {m.onBehalf && <div className="mb-1 text-caption text-muted-foreground">{t("memberParts.onBehalf", { name: m.onBehalf.name })}</div>}
             {human ? (
-              withRoomMentions(m.text ?? "", mentions, "", { onAccent: mine, keyPrefix: `mm-${m.id}` })
+              <SaidWords message={m} words={(text) => withRoomMentions(text, mentions, "", { onAccent: mine, keyPrefix: `mm-${m.id}` })} />
             ) : (
               <Markdownish text={m.text ?? ""} mentions={mentions} />
             )}
@@ -277,7 +280,7 @@ function Line({
       return (
         <div className={cn("flex flex-col items-end", fresh && "animate-send-in")}>
           <div className="max-w-[82%] whitespace-pre-wrap rounded-2xl bg-secondary px-4 py-2.5 text-lead text-foreground [overflow-wrap:anywhere] sm:max-w-[68%]">
-            {m.text}
+            <SaidWords message={m} />
           </div>
           {m.queued && <span className="mt-1 px-1 text-caption text-muted-foreground">{t("memberParts.waitingForTheReplyBefore")}</span>}
         </div>
@@ -295,7 +298,7 @@ function Line({
               <span className="text-caption tabular-nums text-muted-foreground">{formatTime(m.at)}</span>
             </span>
           )}
-          <div className="whitespace-pre-wrap rounded-2xl border bg-card px-4 py-2.5 text-lead text-foreground [overflow-wrap:anywhere]">{m.text}</div>
+          <div className="whitespace-pre-wrap rounded-2xl border bg-card px-4 py-2.5 text-lead text-foreground [overflow-wrap:anywhere]"><SaidWords message={m} /></div>
         </div>
       </div>
     );
@@ -343,6 +346,19 @@ function Line({
     );
   }
   return null;
+}
+
+/** What a person said: what they attached, then their words. A picture is
+ * asked for by the message it is in, at the address the server gave. */
+function SaidWords({ message: m, words = (text) => text }: { message: MemberMessage; words?: (text: string) => React.ReactNode }) {
+  const { display, ...attached } = splitAttachments(m.text ?? "");
+  const srcOf = (path: string) => m.attachments?.find((a) => a.url && a.name === attachmentBasename(path))?.url ?? null;
+  return (
+    <>
+      <Attached {...attached} srcOf={srcOf} />
+      {words(display)}
+    </>
+  );
 }
 
 function Quiet({ children }: { children: React.ReactNode }) {
@@ -426,16 +442,22 @@ export function MemberComposer({
   notice,
   onSend,
   autoFocusKey,
+  attachTo,
 }: {
   placeholder: string;
   /** Why nothing can be sent here, said in place of the box. */
   disabled?: string | null;
   notice?: { level: "stop" | "warn"; text: string } | null;
-  onSend: (text: string) => Promise<void>;
+  /** The words, and the ids of what is attached to them. */
+  onSend: (text: string, attachments: string[]) => Promise<void>;
   /** Changes when the conversation does, so the box takes the keys. */
   autoFocusKey?: string;
+  /** Who a file dropped here goes to, by name. Absent where nothing can
+   * be attached: the server is older, or this is a guest. */
+  attachTo?: string;
 }) {
   const [text, setText] = useState("");
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hidden, setHidden] = useState<string | null>(null);
@@ -460,14 +482,35 @@ export function MemberComposer({
   }, [text, placeholder]);
 
   const stopped = notice?.level === "stop";
+  // the owner's own way in, to the place that keeps a member's files
+  // (server/member-attachments.ts)
+  const canAttach = attachTo !== undefined && !stopped && !disabled;
+  const riding = useAttachIntake({
+    onAdd: (added) => setAttachments((current) => [...current, ...added]),
+    words: {
+      sendingFile: (name) => t("composer.sendingFile", { name }),
+      sendingTheFile: () => t("composer.sendingTheFile"),
+      imageFailed: (name, error) => t("composer.imageFailed", { name, error }),
+    },
+    place: MEMBER_PLACE,
+    off: !canAttach,
+  });
+  const something = Boolean(text.trim()) || attachments.length > 0 || riding.images.items.length > 0;
   const send = async () => {
-    const words = text.trim();
-    if (!words || sending || stopped || disabled) return;
+    if (!something || sending || stopped || disabled) return;
+    // it waits for a picture still on its way rather than going without
+    if (riding.holds()) return;
+    // a long paste is words, folded back in; the rest goes by its id
+    const words = composeOutgoing(text, attachments.filter((a) => a.kind === "paste"));
+    const ids = attachments.flatMap((a) => (a.kind !== "paste" && a.uploadId ? [a.uploadId] : []));
     setSending(true);
     setError(null);
     try {
-      await onSend(words);
+      await onSend(words, ids);
       setText("");
+      // only what went: one added meanwhile is for the next message
+      setAttachments((current) => current.filter((a) => !attachments.includes(a)));
+      riding.clear();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -485,7 +528,8 @@ export function MemberComposer({
   }
   const showNotice = notice && notice.text !== hidden;
   return (
-    <div className="mx-auto w-full max-w-[760px] px-6 pb-5">
+    <div className="mx-auto w-full max-w-[760px] px-6 pb-5" {...riding.box}>
+      {riding.dropping && <DropTarget label={t("composer.dropToAttach", { name: attachTo ?? "" })} />}
       <div className="rounded-2xl border bg-background shadow-xs transition-[border-color] duration-150 focus-within:border-ring/50">
         {showNotice && (
           <div className="px-2 pt-2">
@@ -500,13 +544,31 @@ export function MemberComposer({
             </div>
           </div>
         )}
-        <div className="flex items-end gap-2 py-2 pl-4 pr-2">
+        {riding.notices.map((n) => (
+          <div key={n.id} className="px-2 pt-2">
+            <div role="status" className="flex items-start gap-2 rounded-xl bg-muted px-3 py-2.5 text-body text-foreground">
+              <FileIcon size={14} className={cn("mt-0.5 shrink-0", n.tone === "warn" ? "text-warning" : "text-muted-foreground")} />
+              <span className="min-w-0 flex-1 text-pretty [overflow-wrap:anywhere]">{n.title}</span>
+              <button type="button" aria-label={t("common.dismiss")} onClick={n.onDismiss} className="rounded p-0.5 text-muted-foreground hover:text-foreground">
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+        ))}
+        {(attachments.length > 0 || riding.images.items.length > 0) && (
+          <div className="flex flex-wrap gap-1.5 px-3 pt-3">
+            <AttachmentChips attachments={attachments} images={riding.images} onRemove={(id) => setAttachments((current) => current.filter((a) => a.id !== id))} />
+          </div>
+        )}
+        <div className={cn("flex items-end gap-2 py-2 pr-2", attachTo === undefined ? "pl-4" : "gap-1 pl-2")}>
+          {attachTo !== undefined && <AttachButton title={t("composer.attachAFileOrImage")} onFiles={riding.intake} disabled={stopped} />}
           <textarea
             ref={box}
             rows={1}
             value={text}
             disabled={stopped}
             onChange={(e) => setText(e.target.value)}
+            onPaste={riding.onPaste}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
@@ -520,7 +582,7 @@ export function MemberComposer({
           <Button
             size="icon"
             aria-label={t("memberParts.send")}
-            disabled={!text.trim() || sending || stopped}
+            disabled={!something || sending || stopped}
             onClick={() => void send()}
             className="size-8 shrink-0 rounded-full"
           >

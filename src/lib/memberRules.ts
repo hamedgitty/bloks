@@ -26,7 +26,15 @@ export interface MemberWorkspace {
   members: Array<{ id: string; name: string; role: MemberRole }>;
   solo: { count: number; max: number };
   engines: Array<{ id: string; name: string }>;
+  /** What this server does for a member that one before it did not, by
+   * name (server/features.ts). Absent from a server that says nothing. */
+  features?: string[];
 }
+
+/** Whether a member may attach here: their server takes what they send
+ * (server/member-attachments.ts). A guest of some rooms has no workspace
+ * to say so, and attaches nothing. */
+export const mayAttach = (workspace: MemberWorkspace | null | undefined): boolean => Boolean(workspace?.features?.includes("member-attachments"));
 
 export interface MemberAgent {
   id: string;
@@ -82,6 +90,9 @@ export interface MemberMessage {
   onBehalf?: { by: string; name: string };
   secret?: { label: string; status?: string };
   artifact?: { name: string };
+  /** What is attached, by name, with where a picture's bytes are when it
+   * may be opened here. */
+  attachments?: Array<{ kind: "image" | "file" | "voice"; name: string; url?: string }>;
   /** Said in one of the room's topics. */
   topicId?: string;
 }
@@ -181,6 +192,7 @@ export function modeFrom(
         members: ws.members ?? [],
         solo: ws.solo ?? { count: 0, max: 0 },
         engines: ws.engines ?? [],
+        ...(Array.isArray(ws.features) ? { features: ws.features } : {}),
         ...(typeof ws.paused === "string" ? { paused: ws.paused } : {}),
       },
     };

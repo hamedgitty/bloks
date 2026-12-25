@@ -10,7 +10,7 @@ import { CLOUD_KEY, licenceFrom, licenceToUse } from "./licence.ts";
 import "./pending-restore.ts";
 import { codexTextFor, itemProgress, isProgressText, type CodexText } from "./codex-text.ts";
 import { SaidOnce, desktopNotice, noticeKey, unreadCount as desktopUnreadCount } from "./desktop-notice.ts";
-import { closeSync, createReadStream, createWriteStream, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, unlinkSync, watch, writeFileSync, writeSync, renameSync } from "node:fs";
+import { closeSync, createReadStream, createWriteStream, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, unlinkSync, watch, writeFileSync, writeSync, renameSync } from "node:fs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect as netConnect } from "node:net";
@@ -50,7 +50,7 @@ import { installCommand } from "./engine-commands.ts";
 import { isolatedOpencodeEnv, isolatedOpencodeSignInCommand } from "./opencode-setup.ts";
 import { ENGINE_SETUP, checkEnginePath, engineSetupView, installEngine, openInTerminal, openSignIn, runSetupScript, updateEngine, type InstallResult } from "./engine-setup.ts";
 import { ENGINE_PACKAGES, engineUpdates } from "./engine-updates.ts";
-import { FEATURES } from "./features.ts";
+import { FEATURES, MEMBER_FEATURES } from "./features.ts";
 import { ReplyNotifications, settledFrame, settledReply } from "./reply-notifications.ts";
 import { TextPreview } from "./text-preview.ts";
 import { belongs, heldByRequest, QUIET_ACCEPTED, quietKind, quietRefused, SteerHolds, writer, type OpenAsk, type QuietGate, type QuietRefusal } from "./quiet-finish.ts";
@@ -120,6 +120,8 @@ import { type WakePreview, RAW_PARTS_MAX_BYTES, RelayLink, relayDeviceFor, relay
 import * as people from "./people.ts";
 import { mayApprove, memberCan, memberFrame, memberMessage, type MemberAction, type MemberView, type Standing as PersonStanding } from "./member-access.ts";
 import * as access from "./access.ts";
+import { asWords, attachedPaths, attachedTo, namesOnly, withAttached } from "./attachment-tags.ts";
+import { MEMBER_ATTACHMENTS, MemberAttachments } from "./member-attachments.ts";
 import { appsKey, Personal, secretName, secretNameRefusal } from "./personal.ts";
 import { asWho, createMembers, savedMarkDefault, setIdentityMark, workspaceIdentity } from "./members.ts";
 import { instanceName, mayAnnounce, stopAnnouncing, syncAnnouncement, workspaceTag } from "./announce.ts";
@@ -1380,6 +1382,8 @@ const connectionAudit = new AuditLog(join(DATA_DIR, "connections-audit.jsonl"));
  * they saved, used by the turns they ask for in their own private
  * conversations and nowhere else (server/personal.ts). */
 const personal = new Personal(DATA_DIR);
+/** What members attach, each person's under their own folder. */
+const memberAttachments = new MemberAttachments(DATA_DIR);
 
 // ── connections and local CLI plugins (GitHub 386, 387) ──
 
@@ -7618,7 +7622,7 @@ function roomLine(blokId: string, speakerId: string): (m: Message) => string {
       if (!m.author) return `${hostName()} (owner)`;
       const who = people.person(m.author);
       const role = who ? people.roleIn(who.id, blokId) : null;
-      return who ? `${who.name} (${role ?? "former member"})` : "A former member";
+      return who ? `${asWords(who.name)} (${role ?? "former member"})` : "A former member";
     }
     const from = m.from ? store.bot(m.from) : null;
     return from ? (from.id === speakerId ? `${from.name} (you)` : from.name) : "Agent";
@@ -7685,6 +7689,34 @@ function heldQuote(ref: ReplyRef | undefined, threads: readonly string[]): Reply
   if (said && quoteIn(said, ref.quote)) return ref;
   const { quote: _quote, ...rest } = ref;
   return rest;
+}
+
+/** What a member answers or quotes, as words: the app sends all three
+ * parts, and they reach the engine in front of the message. */
+function plainReply(ref: ReplyRef | undefined): ReplyRef | undefined {
+  return ref && { ...ref, author: asWords(ref.author), excerpt: asWords(ref.excerpt), ...(ref.quote ? { quote: asWords(ref.quote) } : {}) };
+}
+
+/** Whether a file named in a turn was attached: it is where attachments
+ * land, or the owner attached it by its path in this conversation. An
+ * agent's own words can name any path, and somebody who is not the owner
+ * can ask an agent to write one. */
+function reallyAttached(path: string, threadId: string): boolean {
+  const real = (file: string) => {
+    try {
+      return realpathSync(file);
+    } catch {
+      return null;
+    }
+  };
+  const at = real(path);
+  if (!at) return false;
+  const inside = (dir: string) => {
+    const root = real(dir);
+    return root !== null && at.startsWith(root + sep);
+  };
+  if (inside(attachments.ATTACHMENTS_DIR)) return true;
+  return store.messagesFor(threadId).some((m) => attachedTo(m, undefined).length > 0 && attachedPaths(m.text ?? "").includes(path));
 }
 
 /** Every conversation of an agent, where a message it is answering lives. */
@@ -10150,6 +10182,9 @@ async function startClaimedTurn(
             env,
             tokens: [credential?.token ?? "", replyCredential?.token ?? ""],
             texts: [sending.text, sending.handoff ?? ""],
+            // a turn somebody else asked for sends only what was attached
+            // here, whoever's words name a file
+            ...(requester === "owner" ? {} : { mayAttach: (path: string) => reallyAttached(path, roomId) }),
           });
           sending.place = begun.run;
           sending.cwd = begun.run.cwd;
@@ -12846,6 +12881,7 @@ function viewOf(personId: string, id: string): MemberView | null {
       role: reach.role,
       approvals: approvalsShared(blok),
       thread: "room",
+      threadId: id,
       admin: who.kind === "member" && who.role === "admin",
     };
   }
@@ -12864,6 +12900,7 @@ function viewOf(personId: string, id: string): MemberView | null {
     role: how === "write" ? "collaborator" : "viewer",
     approvals: false,
     thread: found.bot.solo ? "solo" : found.task.team ? "team" : "private",
+    threadId: id,
     admin: who.kind === "member" && who.role === "admin",
   };
 }
@@ -12977,10 +13014,12 @@ function nobodysHint(name: string, ownerOpened: boolean): string {
 }
 
 /** The folders a member's private turn may not read or change, asked or
- * not: every agent's own workspace, and every other person's folder. Its
- * own desk is under the member's folder, which stays open to it. */
+ * not: every agent's own workspace, every other person's folder, and what
+ * was attached in everybody else's conversations. Its own desk is under
+ * the member's folder, which stays open to it, and so is what the member
+ * attached here. */
 function deskDenials(personId: string): string[] {
-  return [join(DATA_DIR, "workspaces"), ...people.people().filter((p) => p.id !== personId).map((p) => join(DATA_DIR, "people", p.id))];
+  return [join(DATA_DIR, "workspaces"), attachments.ATTACHMENTS_DIR, ...people.people().filter((p) => p.id !== personId).map((p) => join(DATA_DIR, "people", p.id))];
 }
 
 /** A lane private to one person: a member's private conversation, or any
@@ -13333,7 +13372,13 @@ interface RoomAuthor {
   /** Exactly whom it wakes, chosen by whoever moved it, rather than the
    * room's own rule for who answers. */
   reach?: string[];
+  /** The files a member sent with it, put in place once the message is
+   * really being written. */
+  attached?: () => AttachedFile[];
 }
+
+/** A file a member attached, where it is on this computer. */
+type AttachedFile = { kind: "image" | "file"; path: string };
 
 async function postToRoom(blok: BlokRecord, text: string, author: RoomAuthor) {
   return enqueueRoomPost(blok, text, author).completion;
@@ -13344,6 +13389,11 @@ function enqueueRoomPost(blok: BlokRecord, text: string, author: RoomAuthor) {
     throw Object.assign(new Error("this room has no agents"), { status: 409 });
   }
   const previous = roomPosting.get(blok.id);
+  // Whatever somebody else typed is words, wherever they typed it (the
+  // app, a card, a chat channel): only the files they really sent are
+  // attached. A message moved into a topic was settled when it was said.
+  const files = author.existing ? [] : (author.attached?.() ?? []);
+  if (author.personId && !author.existing) text = withAttached(asWords(text), files);
   const message = author.existing ?? store.appendMessage(blok.id, {
     role: author.botId ? "bot" : "user",
     ...(author.botId ? { from: author.botId } : {}),
@@ -13351,6 +13401,7 @@ function enqueueRoomPost(blok: BlokRecord, text: string, author: RoomAuthor) {
     ...(author.via ? { via: author.via } : {}),
     kind: "text",
     text,
+    ...(files.length ? { attached: true as const } : {}),
     ...(previous ? { queued: true, queuedAt: Date.now() } : {}),
     ...(author.replyTo ? { replyTo: author.replyTo } : {}),
     ...(author.topicId ? { topicId: author.topicId } : {}),
@@ -14501,6 +14552,7 @@ const workspacePeople = createMembers({
     lastRead.forgetPerson(personId);
     // their apps and keys go with their folder; nothing of them is kept here
     personal.forget(personId);
+    memberAttachments.forget(personId);
   },
   setAccess: (botId, value) => {
     const bot = store.patchBot(botId, { access: value });
@@ -21179,7 +21231,8 @@ function mirrorToChat(payload: unknown) {
       say(outbound(link.platform, { kind: "agent", name: bot?.name ?? "Agent" }, m.text));
     } else {
       const name = m.author ? (people.person(m.author)?.name ?? "Someone") : hostName();
-      say(outbound(link.platform, { kind: "person", name }, m.text));
+      // what is attached is said by name: where it is here is the owner's
+      say(outbound(link.platform, { kind: "person", name }, namesOnly(m.text)));
     }
     return;
   }
@@ -23231,23 +23284,30 @@ function memberSays(
   bot: BotRecord,
   lane: TaskRecord,
   person: { id: string; name: string },
-  text: string,
-  replyTo?: ReplyRef,
+  typed: string,
+  answering?: ReplyRef,
+  attached?: () => AttachedFile[],
 ): { message: Message; queued: boolean } | { status: number; error: string; code?: string } {
   const stopped = workspacePeople.limitRefusal(person.id);
   if (stopped) return { status: 402, error: stopped, code: "limit" };
   if (bot.archivedAt) return { status: 409, error: `${bot.name} is archived.` };
   const busy = Boolean(lane.busy) || Boolean(steerQueues.get(lane.id)?.items.length) || memberWaiting.has(lane.id);
+  // what they typed is words, whatever it is shaped like; the files are
+  // the ones this server took from them
+  const files = attached?.() ?? [];
+  const text = withAttached(asWords(typed), files);
+  const replyTo = plainReply(answering);
   const message = store.appendMessage(lane.id, {
     role: "user",
     kind: "text",
     text,
     author: person.id,
+    ...(files.length ? { attached: true as const } : {}),
     ...(replyTo ? { replyTo } : {}),
     ...(busy ? { queued: true, queuedAt: Date.now() } : {}),
   });
   broadcast({ kind: "message", threadId: lane.id, message });
-  const said = withReply(lane.team ? `[${person.name}] ${text}` : text, replyTo);
+  const said = withReply(lane.team ? `[${asWords(person.name)}] ${text}` : text, replyTo);
   if (busy) {
     const list = memberWaiting.get(lane.id) ?? [];
     list.push({ personId: person.id, messageId: message.id, text: said, botId: bot.id });
@@ -23423,6 +23483,7 @@ function memberPosts(
   text: string,
   replyTo?: ReplyRef,
   topicId?: string,
+  attached?: () => AttachedFile[],
 ): { message: Message; blok: BlokRecord } | { status: number; error: string; code?: string } {
   let blok = bloks.get(roomId);
   if (!blok) return { status: 404, error: "no such room" };
@@ -23432,9 +23493,15 @@ function memberPosts(
   }
   const stopped = person.limited ? workspacePeople.limitRefusal(person.id) : null;
   if (stopped) return { status: 402, error: stopped, code: "limit" };
-  if (!blok.sharing) blok = bloks.share(blok.id, {}) ?? blok;
+  if (!blok.sharing) {
+    // still open to everyone: a room that never said who is in it is, and
+    // read as shared alone it would be nobody's, whoever just spoke included
+    const audience = audienceOf(blok);
+    bloks.share(blok.id, {});
+    blok = bloks.setAudience(blok.id, audience) ?? blok;
+  }
   // a human message starts a fresh chain: whoever it wakes is at no hops
-  const { message } = enqueueRoomPost(blok, text, { personId: person.id, hops: 0, replyTo, ...(topicId ? { topicId } : {}) });
+  const { message } = enqueueRoomPost(blok, text, { personId: person.id, hops: 0, replyTo: plainReply(replyTo), attached, ...(topicId ? { topicId } : {}) });
   return { message, blok };
 }
 
@@ -24925,6 +24992,19 @@ function noteTurnRefused(laneId: string, e: unknown) {
   broadcast({ kind: "message", threadId: laneId, message: notice });
 }
 
+/** The ids a member's message says it carries, once each is known to be
+ * theirs, or null when it has been refused. The whole message is refused,
+ * with a code an app can act on: the words are still in their composer. */
+function takeAttached(res: ServerResponse, personId: string, ids: unknown): string[] | null {
+  try {
+    return memberAttachments.take(personId, ids);
+  } catch (e) {
+    if (!(e instanceof attachments.AttachmentError)) throw e;
+    json(res, e.status, { error: e.message, ...(e.status === 404 ? { code: "attachment_gone" } : {}) });
+    return null;
+  }
+}
+
 /** The people in a room, as anyone in it sees them: in a room open to
  * everyone, every member of the workspace and the room's own guests. */
 function roomPeople(blok: BlokRecord) {
@@ -25097,14 +25177,19 @@ async function serveMember(
 
     case "post": {
       const body = await readBody(req);
-      const text = clamp(body.text, 8_000);
-      if (!text) return json(res, 400, { error: "say something first" });
+      const text = clamp(body.text, 8_000) ?? "";
+      // somebody in this room only has nothing of their own here to attach
+      if (!who.role && Array.isArray(body.attachments) && body.attachments.length) return json(res, 403, { error: "not available to room guests" });
+      const files = who.role ? takeAttached(res, personId, body.attachments) : [];
+      if (!files) return;
+      if (!text && !files.length) return json(res, 400, { error: "say something first" });
       const posted = memberPosts(
         action.roomId,
         { id: personId, limited: Boolean(who.role) },
         text,
         heldQuote(replyRef(body.replyTo), [action.roomId]),
         typeof body.topicId === "string" && body.topicId ? body.topicId : undefined,
+        () => memberAttachments.place(personId, files, true),
       );
       if ("error" in posted) return json(res, posted.status, { error: posted.error, ...(posted.code ? { code: posted.code } : {}) });
       const view = viewOf(personId, posted.blok.id)!;
@@ -25213,7 +25298,52 @@ async function serveMember(
         // what making a solo agent allows: how many, and on which engines
         solo: { count: workspacePeople.soloCount(personId), max: limit.maxSolo },
         engines: memberEngines(personId),
+        features: MEMBER_FEATURES,
       });
+    }
+
+    // what a member attaches: the owner's own limits and checks, and an
+    // id where the owner's app is given a path (server/member-attachments.ts)
+    case "attachWhere":
+      return json(res, 200, {
+        // never the path: even on the owner's own computer, a member's
+        // file is one they send
+        sameComputer: false,
+        throughCloud: relayDeviceFor(req) !== null,
+        partBytes: attachments.UPLOAD_PART_BYTES,
+        fileMaxBytes: attachments.FILE_MAX_BYTES,
+        imageMaxBytes: attachments.IMAGE_MAX_BYTES,
+        maxPerMessage: MEMBER_ATTACHMENTS,
+      });
+    case "attachStart":
+    case "attachPart":
+    case "attachFinish":
+    case "attachCancel":
+      try {
+        if (action.kind === "attachStart") return json(res, 201, memberAttachments.start(personId, await readBody(req)));
+        if (action.kind === "attachFinish") return json(res, 200, memberAttachments.finish(personId, action.uploadId));
+        if (action.kind === "attachCancel") return json(res, 200, { ok: memberAttachments.cancel(personId, action.uploadId) });
+        return json(res, 200, memberAttachments.put(personId, action.uploadId, action.part, await readBytes(req, attachments.UPLOAD_PART_BYTES)));
+      } catch (e) {
+        if (e instanceof attachments.AttachmentError) return json(res, e.status, { error: e.message });
+        throw e;
+      }
+    case "attachPreview": {
+      const mine = memberAttachments.waitingImage(personId, action.uploadId);
+      if (!mine) return json(res, 404, { error: "no such attachment" });
+      return attachments.serveAttachment(mine.name, res, { dir: mine.dir, checked: { ifNoneMatch: req.headers["if-none-match"] } });
+    }
+    case "attachment": {
+      // Asked for by the message it is in, so what they may see is what
+      // they may read, now: out of the room, before their time in it, or
+      // taken back, it is not there. Only a name in tags this server can
+      // believe is looked for (server/attachment-tags.ts).
+      const view = viewOf(personId, action.threadId);
+      const message = view ? store.messagesFor(action.threadId).find((m) => m.id === action.messageId) : undefined;
+      const shown = message && view ? memberMessage(message, view)?.attachments?.some((a) => a.url && a.name === action.name) : false;
+      const path = shown ? attachedPaths(message!.text ?? "").find((p) => attachments.pictureAt(p).name === action.name) : undefined;
+      if (!path) return json(res, 404, { error: "no such attachment" });
+      return attachments.serveAttachment(action.name, res, { dir: attachments.pictureAt(path).dir, checked: { ifNoneMatch: req.headers["if-none-match"] } });
     }
 
     case "dropAgent": {
@@ -25316,9 +25446,11 @@ async function serveMember(
 
       if (action.kind === "say") {
         const body = await readBody(req);
-        const text = clamp(body.text, 8_000);
-        if (!text) return json(res, 400, { error: "say something first" });
-        const said = memberSays(bot, lane, { id: personId, name: who.name }, text);
+        const text = clamp(body.text, 8_000) ?? "";
+        const files = takeAttached(res, personId, body.attachments);
+        if (!files) return;
+        if (!text && !files.length) return json(res, 400, { error: "say something first" });
+        const said = memberSays(bot, lane, { id: personId, name: who.name }, text, undefined, () => memberAttachments.place(personId, files, view.thread === "team"));
         if ("error" in said) return json(res, said.status, { error: said.error, ...(said.code ? { code: said.code } : {}) });
         // writing in a conversation is having read it (server/last-read.ts)
         lastRead.readToEnd(lane.id, personId, placeOrder(lane.id, (m) => memberMessage(m, view) !== null).map((m) => m.id));
@@ -26214,6 +26346,7 @@ const attachmentUploads = new attachments.AttachmentUploads();
 setInterval(() => {
   moveUploads.clear(true);
   attachmentUploads.sweep();
+  memberAttachments.sweep();
   transferUploads.sweep();
 }, 60 * 60_000).unref?.();
 
@@ -38115,7 +38248,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     }
     m = path.match(/^\/api\/attachments\/([\w.-]+)$/);
     if (m && method === "GET") {
-      attachments.serveAttachment(m[1], res);
+      // a picture in a member's private conversation is in their folder,
+      // and the owner's to see only while those conversations are
+      const theirs = invites.joiningSettings().privateReadable ? memberAttachments.folderWith(m[1], people.people().map((p) => p.id)) : undefined;
+      attachments.serveAttachment(m[1], res, theirs ? { dir: theirs } : {});
       return;
     }
 

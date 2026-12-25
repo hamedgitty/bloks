@@ -888,6 +888,31 @@ conversation. An admin's device also reaches the people routes:
 invites, requests to join, roles, limits and access. The join password
 and the approval switch stay the owner's.
 
+What a member attaches (`server/member-attachments.ts`, feature
+`member-attachments`, also in `features` on `GET /api/member/workspace`)
+is always sent, in the owner's parts and under the owner's limits, and
+answered with an id, never a path: `GET /api/member/attachments/where`,
+`POST .../uploads`, `PUT .../uploads/:id/:part`,
+`POST .../uploads/:id/finish`, `DELETE .../uploads/:id`, and
+`GET /api/member/attachments/:id` for the picture in their own composer
+until it is sent. A message names its files by those ids (`attachments`),
+which are good for a day and only from the person they were given to; an
+unknown one refuses the whole message with a 404 and the code
+`attachment_gone`. The server writes the tags the engines read, after
+making anything shaped like one in the member's words, quote or name
+plain words (`server/attachment-tags.ts`), and marks the message
+`attached`, which is how a tag it wrote is told from one somebody typed.
+Files are kept in `people/<id>/attachments`; one said in a team
+conversation or a room is copied to the common `attachments/`, since the
+others there keep it when its sender goes. A member reads a message with
+paths cut to names and with `attachments` (`kind`, `name`, and for a
+picture `url`), and the picture is asked for by the message it is in:
+`GET /api/member/threads/:id/messages/:messageId/attachments/:name`
+checks that they may read that message now, and is a 404 otherwise. A
+file that is not a picture is shown by name and not served, as it is to
+the owner. A turn anybody but the owner asked for sends a workplace only
+files that were really attached. A guest of a room attaches nothing.
+
 ### Invites and joining
 
 One invite is one person (`server/invites.ts`): a code, a QR and a link

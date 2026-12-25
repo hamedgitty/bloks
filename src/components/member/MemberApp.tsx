@@ -23,6 +23,7 @@ import {
   agentGroups,
   defaultLane,
   firstPlace,
+  mayAttach,
   memberApi,
   memberPages,
   startMemberStream,
@@ -421,9 +422,10 @@ export function MemberApp({ mode }: { mode: Exclude<AppMode, { mode: "owner" }> 
                 onSent={refreshUsage}
                 nameOf={nameOf}
                 known={known}
+                attach={mayAttach(workspace)}
               />
             ) : place.kind === "room" ? (
-              <RoomView key={place.id} roomId={place.id} me={me} usage={usage} nameOf={nameOf} known={known} admin={workspace?.you.role === "admin"} />
+              <RoomView key={place.id} roomId={place.id} me={me} usage={usage} nameOf={nameOf} known={known} admin={workspace?.you.role === "admin"} attach={mayAttach(workspace)} />
             ) : place.kind === "page" && workspace ? (
               place.page === "usage" ? (
                 <UsagePage usage={usage} workspace={workspace} />

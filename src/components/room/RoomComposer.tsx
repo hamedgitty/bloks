@@ -14,10 +14,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type SetStateAction } from "react";
 import { CornerUpLeft } from "@/components/icons";
 import { Quote } from "@/components/icons";
-import { File as FileIcon } from "@/components/icons";
-import { FileImage } from "@/components/icons";
 import { Mic } from "@/components/icons";
-import { Plus } from "@/components/icons";
 import { Undo2 } from "@/components/icons";
 import { X } from "@/components/icons";
 import { api, useStore, type Blok, type Bot, type Message } from "@/state/store";
@@ -30,17 +27,11 @@ import { useQueuedNotice } from "@/components/WaitingStrip";
 import { useUnsentNotice } from "@/components/chat/HeldSends";
 import {
   composeOutgoing,
-  destination,
-  intakeFiles,
-  isLongPaste,
-  pasteAttachment,
-  uploadFileAttachment,
-  uploadImageAttachment,
   type Attachment,
 } from "@/lib/attachments";
-import { heldLine } from "@/lib/pendingImages";
 import { mentionRuns } from "@/lib/roomMentions";
-import { AttachmentChips, usePendingImages } from "@/components/composer/Attachments";
+import { AttachmentChips } from "@/components/composer/Attachments";
+import { AttachButton, DropTarget, useAttachIntake } from "@/components/composer/intake";
 import {
   acceptDraft,
   boxFor,
@@ -218,19 +209,16 @@ export function RoomComposer({
     setDraft({ ...latest.current, attachments: typeof next === "function" ? next(latest.current.attachments) : next });
   const [recoveries, setRecoveries] = useState(() => readRecoveries(draftKey));
   const [blockedRecovery, setBlockedRecovery] = useState<string | null>(null);
-  const [attachNotice, setAttachNotice] = useState<string | null>(null);
-  // a picture is a chip from the moment it lands, as in a chat
-  const images = usePendingImages({
-    onReady: (ready) => setAttachments((current) => [...current, ...ready]),
-    onFailed: (name, error) => setAttachNotice(t("roomComposer.imageFailed", { name, error })),
+  const riding = useAttachIntake({
+    onAdd: (added) => setAttachments((current) => [...current, ...added]),
+    words: {
+      sendingFile: (name) => t("roomComposer.sendingFile", { name }),
+      sendingTheFile: () => t("roomComposer.sendingTheFile"),
+      imageFailed: (name, error) => t("roomComposer.imageFailed", { name, error }),
+    },
   });
-  const [sendHeld, setSendHeld] = useState(false);
-  const heldBy = heldLine(images.items);
-  useEffect(() => {
-    if (!heldBy) setSendHeld(false);
-  }, [heldBy]);
+  const { images } = riding;
   const inputRef = useAutoSize(text);
-  const pickerRef = useRef<HTMLInputElement>(null);
   const mounted = useRef(true);
 
   // a send that failed comes back to the box on screen for this room
@@ -333,64 +321,6 @@ export function RoomComposer({
     if (replyTo) inputRef.current?.focus();
   }, [replyTo]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ── files ──
-  /** The one road in, whether the files came by picker, drop or paste. */
-  const intake = (files: File[]) => {
-    if (!files.length) return;
-    void intakeFiles(files, {
-      pathOf: (file) => window.bloks?.filePath?.(file) ?? "",
-      uploadImage: (file) => uploadImageAttachment(file),
-      // a path from here is no use to a server elsewhere: the file goes
-      uploadFile: (file) => uploadFileAttachment(file),
-      sameComputer: async () => (await destination()).sameComputer,
-      onSending: (file) => setAttachNotice(file.name ? t("roomComposer.sendingFile", { name: file.name }) : t("roomComposer.sendingTheFile")),
-      onImage: (file) => images.add([file]),
-    }).then(({ attachments: added, refused }) => {
-      if (added.length) setAttachments((current) => [...current, ...added]);
-      if (added.length || refused) setAttachNotice(refused);
-    });
-  };
-  // A file dropped anywhere in the window attaches here, as in a chat:
-  // aiming at the bottom edge is fiddly. A drop something else in the
-  // window already took is left to it.
-  const intakeRef = useRef(intake);
-  intakeRef.current = intake;
-  const [dropping, setDropping] = useState(false);
-  useEffect(() => {
-    let depth = 0;
-    const hasFiles = (e: DragEvent) => Boolean(e.dataTransfer?.types.includes("Files"));
-    const enter = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
-      depth++;
-      setDropping(true);
-    };
-    const leave = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
-      depth = Math.max(0, depth - 1);
-      if (depth === 0) setDropping(false);
-    };
-    const over = (e: DragEvent) => {
-      if (hasFiles(e)) e.preventDefault();
-    };
-    const drop = (e: DragEvent) => {
-      depth = 0;
-      setDropping(false);
-      if (e.defaultPrevented || !e.dataTransfer?.files.length) return;
-      e.preventDefault();
-      intakeRef.current([...e.dataTransfer.files]);
-    };
-    window.addEventListener("dragenter", enter);
-    window.addEventListener("dragleave", leave);
-    window.addEventListener("dragover", over);
-    window.addEventListener("drop", drop);
-    return () => {
-      window.removeEventListener("dragenter", enter);
-      window.removeEventListener("dragleave", leave);
-      window.removeEventListener("dragover", over);
-      window.removeEventListener("drop", drop);
-    };
-  }, []);
-
   const dictation = useDictation(text, (next) => setText(next));
 
   // ── stopping ──
@@ -412,7 +342,7 @@ export function RoomComposer({
     if (topic?.closed) return;
     // the message waits for a picture still on its way, as in a chat,
     // rather than going without it
-    if (heldLine(images.now())) return setSendHeld(true);
+    if (riding.holds()) return;
     if (!text.trim() && !attachments.length) {
       if (stopFirst) stopAll();
       return;
@@ -430,7 +360,7 @@ export function RoomComposer({
     // empty now, before a quick refusal can hand the words back
     setDraft({ text: "", attachments: [] });
     setMentionAt(null);
-    setAttachNotice(null);
+    riding.clear();
     onClearReply();
     onSent?.();
   };
@@ -477,26 +407,7 @@ export function RoomComposer({
     queuedNotice,
     unsentNotice,
     dictation.notice,
-    attachNotice
-      ? {
-          id: "attach",
-          tone: "warn",
-          rank: RANK.feedback,
-          icon: <FileIcon size={14} />,
-          title: attachNotice,
-          onDismiss: () => setAttachNotice(null),
-        }
-      : null,
-    sendHeld && heldBy
-      ? {
-          id: "images-held",
-          tone: "info",
-          rank: RANK.feedback,
-          icon: <FileImage size={14} />,
-          title: heldBy,
-          onDismiss: () => setSendHeld(false),
-        }
-      : null,
+    ...riding.notices,
     ...recoveries.map(
       (item): Notice => ({
         id: `unsent:${item.id}`,
@@ -557,23 +468,8 @@ export function RoomComposer({
   return (
     <ComposerShell
       notices={notices}
-      onDragOver={(e) => {
-        if (e.dataTransfer.types.includes("Files")) e.preventDefault();
-      }}
-      onDrop={(e) => {
-        if (!e.dataTransfer.files.length) return;
-        e.preventDefault();
-        intake([...e.dataTransfer.files]);
-      }}
-      overlay={
-        dropping && (
-          <div className="pointer-events-none fixed inset-2 z-50 flex animate-pop-in items-center justify-center rounded-2xl border-2 border-dashed border-brand/50 bg-background/70">
-            <span className="rounded-xl bg-popover px-3.5 py-2 text-body text-foreground shadow-lg shadow-(color:--shadow-color)">
-              {t("roomComposer.dropToShare", { name: blok.name })}
-            </span>
-          </div>
-        )
-      }
+      {...riding.box}
+      overlay={riding.dropping && <DropTarget label={t("roomComposer.dropToShare", { name: blok.name })} />}
       popover={
         matches.length > 0 && (
           <div className="animate-pop-in origin-bottom overflow-hidden rounded-xl border bg-popover shadow-lg shadow-(color:--shadow-color)">
@@ -611,23 +507,7 @@ export function RoomComposer({
         )
       }
       chips={chips || undefined}
-      lead={
-        <>
-          <input
-            ref={pickerRef}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              intake([...(e.target.files ?? [])]);
-              e.target.value = "";
-            }}
-          />
-          <BoxButton title={t("roomComposer.attachAFileOrImage")} onClick={() => pickerRef.current?.click()}>
-            <Plus size={18} />
-          </BoxButton>
-        </>
-      }
+      lead={<AttachButton title={t("roomComposer.attachAFileOrImage")} onFiles={riding.intake} />}
       trail={
         <>
           <BoxButton
@@ -698,19 +578,7 @@ export function RoomComposer({
             readMention(e.target);
           }}
           onBlur={() => setMentionAt(null)}
-          onPaste={(e) => {
-            const files = [...e.clipboardData.files];
-            if (files.length) {
-              e.preventDefault();
-              intake(files);
-              return;
-            }
-            const pasted = e.clipboardData.getData("text/plain");
-            if (pasted && isLongPaste(pasted)) {
-              e.preventDefault();
-              setAttachments((cur) => [...cur, pasteAttachment(pasted)]);
-            }
-          }}
+          onPaste={riding.onPaste}
           onKeyDown={(e) => {
             if (matches.length > 0) {
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {

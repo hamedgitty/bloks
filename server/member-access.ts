@@ -25,6 +25,7 @@
 // room they are in, and only after it has been passed through
 // memberFrame(), which strips what belongs to the owner: tool arguments,
 // screenshots of the owner's screen, file paths, the buttons on approvals.
+import { attachedTo, namesOnly, type ShownAttachment } from "./attachment-tags.ts";
 import { TOPIC_REFUSALS } from "./room-topics.ts";
 import type { MemberRole, WorkspaceRole } from "./people.ts";
 import type { Message } from "./store.ts";
@@ -79,9 +80,23 @@ export type MemberAction =
   // an admin's own app watchers (server/app-watch.ts), whose turns go to
   // a team conversation they are on; and the events an app offers
   | { kind: "appWatchers"; method: string; watcherId?: string }
-  | { kind: "appTriggers"; toolkit: string };
+  | { kind: "appTriggers"; toolkit: string }
+  // what they attach (server/member-attachments.ts): where a file goes,
+  // its parts, the picture they have not sent yet, and a picture in a
+  // conversation they can read, asked for by the message it is in
+  | { kind: "attachWhere" }
+  | { kind: "attachStart" }
+  | { kind: "attachPart"; uploadId: string; part: number }
+  | { kind: "attachFinish"; uploadId: string }
+  | { kind: "attachCancel"; uploadId: string }
+  | { kind: "attachPreview"; uploadId: string }
+  | { kind: "attachment"; threadId: string; messageId: string; name: string };
 
 const ID = "([A-Za-z0-9_-]{1,64})";
+/** An upload's id, and a name the server gave a picture: nothing a member
+ * could write as a path fits either. */
+const UPLOAD = "([0-9a-f-]{36})";
+const PICTURE = "([0-9a-f-]{36}\\.(?:png|jpg|gif|webp|ogg))";
 
 /** The whole member surface. Order does not matter; each pattern is
  * anchored and exact. */
@@ -213,6 +228,17 @@ const ROUTES: Array<{ method: string; pattern: RegExp; action: (m: RegExpMatchAr
     action: (m: RegExpMatchArray) => ({ kind: "appWatchers" as const, method, watcherId: m[1] }),
   })),
   { method: "GET", pattern: new RegExp(`^/api/member/app-triggers/${ID}$`), action: (m) => ({ kind: "appTriggers", toolkit: m[1] }) },
+  { method: "GET", pattern: /^\/api\/member\/attachments\/where$/, action: () => ({ kind: "attachWhere" }) },
+  { method: "POST", pattern: /^\/api\/member\/attachments\/uploads$/, action: () => ({ kind: "attachStart" }) },
+  { method: "PUT", pattern: new RegExp(`^/api/member/attachments/uploads/${UPLOAD}/(\\d{1,6})$`), action: (m) => ({ kind: "attachPart", uploadId: m[1], part: Number(m[2]) }) },
+  { method: "POST", pattern: new RegExp(`^/api/member/attachments/uploads/${UPLOAD}/finish$`), action: (m) => ({ kind: "attachFinish", uploadId: m[1] }) },
+  { method: "DELETE", pattern: new RegExp(`^/api/member/attachments/uploads/${UPLOAD}$`), action: (m) => ({ kind: "attachCancel", uploadId: m[1] }) },
+  { method: "GET", pattern: new RegExp(`^/api/member/attachments/${UPLOAD}$`), action: (m) => ({ kind: "attachPreview", uploadId: m[1] }) },
+  {
+    method: "GET",
+    pattern: new RegExp(`^/api/member/threads/${ID}/messages/${ID}/attachments/${PICTURE}$`),
+    action: (m) => ({ kind: "attachment", threadId: m[1], messageId: m[2], name: m[3] }),
+  },
 ];
 
 export type Verdict = { ok: true; action: MemberAction } | { ok: false; status: number; error: string };
@@ -240,6 +266,7 @@ export function memberCan(
     "workspace", "agents", "newAgent", "usage", "dropAgent", "agentSettings", "leaveWorkspace", "conversation", "say", "reply",
     "notes", "note", "noteKeep", "noteDrop", "people", "admin", "appWatchers", "appTriggers",
     "connections", "appsKey", "apps", "app", "secret", "memories", "forgetMemory", "welcomed",
+    "attachWhere", "attachStart", "attachPart", "attachFinish", "attachCancel", "attachPreview", "attachment",
   ];
   if (workspaceWide.includes(action.kind) && !workspaceRole) return { ok: false, status: 403, error: "not available to room guests" };
   if (action.kind === "admin" && workspaceRole !== "admin") {
@@ -289,6 +316,9 @@ export interface MemberView {
   thread?: "room" | "team" | "private" | "solo";
   /** The member is an admin, who answers approvals as the owner would. */
   admin?: boolean;
+  /** Which room or conversation this is, for the address of a picture in
+   * it. Absent for a guest, who is shown its name. */
+  threadId?: string;
 }
 
 /** Whether this member may answer this approval. In the workspace's own
@@ -329,6 +359,9 @@ export function toolKind(name: string): string {
   return "Used a tool";
 }
 
+/** A message as it crosses to a member, with what is attached to it. */
+export type MemberMessage = Message & { attachments?: ShownAttachment[] };
+
 /** Whether a member should see this message at all. */
 export function visibleTo(message: Pick<Message, "at">, view: MemberView): boolean {
   return view.history === "all" || message.at >= view.joinedAt;
@@ -341,21 +374,32 @@ export function visibleTo(message: Pick<Message, "at">, view: MemberView): boole
  * connector sign in, a secret prompt's field) are withheld or reduced to a
  * line saying something happened.
  */
-export function memberMessage(message: Message, view: MemberView): Message | null {
+export function memberMessage(message: Message, view: MemberView): MemberMessage | null {
   if (!visibleTo(message, view)) return null;
   switch (message.kind) {
     case "text": {
       // what the owner's words linked with @ held is the owner's: a page
       // of their browser, a conversation of theirs (server/mentions.ts)
-      const { mentionContext: _mentionContext, ...words } = message;
-      return words;
+      const { mentionContext: _mentionContext, attached: _attached, ...words } = message;
+      const attachments = attachedTo(message, view.threadId);
+      // where a file is on the owner's computer is the owner's too: its
+      // name is all that travels, in the words and in what they answer
+      return {
+        ...words,
+        ...(words.text ? { text: namesOnly(words.text) } : {}),
+        ...(words.replyTo
+          ? { replyTo: { ...words.replyTo, excerpt: namesOnly(words.replyTo.excerpt), ...(words.replyTo.quote ? { quote: namesOnly(words.replyTo.quote) } : {}) } }
+          : {}),
+        ...(attachments.length ? { attachments } : {}),
+      };
     }
     case "component":
       return message;
     case "notice": {
       // picking up a cut-off turn is the owner's to press
       const { carryOn: _carryOn, ...notice } = message;
-      return notice;
+      // it may repeat how a message began ("moved their message into ...")
+      return notice.text ? { ...notice, text: namesOnly(notice.text) } : notice;
     }
     case "activity": {
       if (!message.tool) return null;

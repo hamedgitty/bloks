@@ -459,6 +459,9 @@ export class Workplaces {
     env: Record<string, string>;
     tokens: string[];
     texts: string[];
+    /** Which of the files the words name may be sent there. Every one, for
+     * the owner; for anybody else, what was really attached. */
+    mayAttach?: (path: string) => boolean;
   }): Promise<{ run: PlaceRun; env: Record<string, string>; texts: string[]; outbox: string }> {
     const { place, home } = input;
     const { id: runId, sentinel } = newRun();
@@ -506,7 +509,7 @@ export class Workplaces {
 
     let texts = input.texts;
     try {
-      texts = await this.sendAttachments(active, input.texts);
+      texts = await this.sendAttachments(active, input.texts, input.mayAttach);
     } catch (error) {
       await this.end(input.laneId, null).catch(() => {});
       throw error;
@@ -633,7 +636,7 @@ export class Workplaces {
 
   /** Files the person attached, sent there for this turn, and the words
    * pointing at them there instead of here. */
-  private async sendAttachments(active: ActiveRun, texts: string[]): Promise<string[]> {
+  private async sendAttachments(active: ActiveRun, texts: string[], mayAttach: (path: string) => boolean = () => true): Promise<string[]> {
     const tag = /<attached-(image|file)\s+path="([^"]*)"\s*\/>/g;
     const paths = new Set<string>();
     for (const text of texts) for (const [, , path] of text.matchAll(tag)) if (path) paths.add(path);
@@ -642,6 +645,7 @@ export class Workplaces {
     let n = 0;
     for (const raw of paths) {
       const local = unescapeAttr(raw);
+      if (!mayAttach(local)) continue;
       let size = -1;
       try {
         const info = statSync(local);

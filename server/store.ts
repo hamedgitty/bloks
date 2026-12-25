@@ -295,6 +295,11 @@ export interface Message {
    * server/people.ts. Absent means the owner, which is every message
    * written before rooms could be shared. */
   author?: string;
+  /** Server-written, on a member's message: the attachment tags in its
+   * words were put there by this server for files that member uploaded
+   * (server/member-attachments.ts), not typed. Never read from a client
+   * body, and not sent to one. */
+  attached?: true;
   /** An agent's message in somebody's private conversation that the
    * owner or an admin asked it to send from a team conversation or a
    * room: who asked ("owner" or a person id), and their name then. */
