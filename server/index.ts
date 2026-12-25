@@ -7341,8 +7341,18 @@ function carryOn(
       })
       .finally(() => { queueStarts.delete(turn.laneId); drainSteer(turn.laneId); });
   };
+  // The turn that was cut off keeps its lane until its card of changes is
+  // made, and a large folder takes longer over that than any delay chosen
+  // here. Started before then, the pickup was refused as already running,
+  // and that refusal went out as the answer. So it waits for the lane, as
+  // long as a queued message waits for the same card.
+  const startWhenFree = (until: number) => {
+    const lane = store.bot(turn.botId)?.tasks.find((task) => task.id === turn.laneId);
+    if ((lane?.busy || claimedLanes.has(turn.laneId)) && Date.now() < until) return void setTimeout(startWhenFree, 100, until);
+    start();
+  };
   queueStarts.add(turn.laneId);
-  if (delay) setTimeout(start, delay);
+  if (delay) setTimeout(() => startWhenFree(Date.now() + CARD_WAIT_MS), delay);
   else start();
 }
 

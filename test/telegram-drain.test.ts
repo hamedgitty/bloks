@@ -100,7 +100,7 @@ async function provider(t: TestContext) {
   return { state, port: (server.address() as any).port as number };
 }
 
-async function fixture(t: TestContext, nativeScript?: string) {
+async function fixture(t: TestContext, nativeScript?: string, more: Record<string, string> = {}) {
   const dataRoot = mkdtempSync(join(tmpdir(), "bloks-telegram-drain-"));
   const tg = await telegramStub(t);
   const engine = await provider(t);
@@ -144,6 +144,7 @@ setTimeout(() => process.exit(0), 50);
     OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "", ELEVENLABS_API_KEY: "",
     // a failed turn is asked again after this wait (GitHub 284)
     BLOKS_RETRY_WAIT_MS: "200",
+    ...more,
   };
   let h = await startHarness(env);
   const bot = await agentOn(h, engine.port, "Planning");
@@ -429,6 +430,24 @@ test("an engine rebuild keeps the return for the pickup instead of its first set
   await f.h.json("/api/providers/grok/connect", { method: "POST", body: JSON.stringify({ key: "test-key-2", url: `http://127.0.0.1:${f.engine.port}` }) });
   assert.ok(await waitFor(() => f.tg.answers().length === 1));
   assert.equal(f.tg.answers()[0].text, "AFTER_REBUILD");
+});
+
+// The card of what a turn changed photographs the folder, and the lane is
+// busy until it has: longer than the pickup's own delay in a large one. The
+// refusal that met went out as the answer. Git is where the time goes, so
+// here it is slow from the moment the engine is rebuilt.
+test("a pickup waits for a folder that is slow to photograph, and is never refused as already running", { skip: process.platform === "win32" }, async (t) => {
+  const bin = mkdtempSync(join(tmpdir(), "bloks-slow-git-"));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  writeFileSync(join(bin, "git"), `#!/bin/sh\n[ -e "${bin}/slow" ] && /bin/sleep 3\nexit 1\n`, { mode: 0o755 });
+  const f = await fixture(t, undefined, { PATH: bin });
+  await f.queue(); await f.h.json("/api/maintenance/drain", { method: "DELETE" });
+  assert.ok(await waitFor(() => f.engine.state.calls.length === 1));
+  f.engine.state.immediate = true; f.engine.state.text = "AFTER_REBUILD";
+  writeFileSync(join(bin, "slow"), "");
+  await f.h.json("/api/providers/grok/connect", { method: "POST", body: JSON.stringify({ key: "test-key-2", url: `http://127.0.0.1:${f.engine.port}` }) });
+  assert.ok(await waitFor(() => f.tg.answers().length >= 1, 20_000));
+  assert.deepEqual(f.tg.answers().map((said) => said.text), ["AFTER_REBUILD"]);
 });
 
 test("a consuming turn that cannot start sends the ordinary refusal once", async (t) => {
