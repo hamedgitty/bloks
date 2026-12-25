@@ -248,6 +248,9 @@ export interface SendTurnInput {
   /** Internal callbacks for personal words admitted while this turn is
    * being prepared. Never supplied by a client. */
   preparation?: TurnPreparation;
+  /** Spend the lane's one retry on a continuation of a prompt the
+   * engine accepted. Only the harness can grant it. */
+  takeEmptyResponseRetry?: () => boolean;
   /** The pictures `text` attaches, read back as bytes, for an engine that
    * takes pictures rather than paths (capabilities.images). The words
    * still name each one. Set only for such an engine. */

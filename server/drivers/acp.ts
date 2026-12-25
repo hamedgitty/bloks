@@ -43,7 +43,7 @@ import type {
 import { newEventId, newId } from "../contracts.ts";
 import { clampEffort, EFFORTS, isEffort, knownEfforts, type Effort } from "../effort.ts";
 import { outReason } from "../failover.ts";
-import { attachRpc, type RpcLink } from "../harness/jsonrpc-stdio.ts";
+import { attachRpc, RpcResponseError, type RpcLink } from "../harness/jsonrpc-stdio.ts";
 import { isNewer, versionOf } from "../engine-updates.ts";
 import { killTree, launchSpec, onPath, widenPath } from "../path.ts";
 import { antigravityPlanUsage } from "../plan-usage.ts";
@@ -1895,9 +1895,27 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
               result = await pending;
               prepared?.settle("accepted");
             } catch (error) {
-              prepared?.settle("uncertain");
-              turn.preparation?.unavailable();
-              throw error;
+              // Only this structured error says the prompt was accepted
+              // but the model produced no answer. Tools may have run, so
+              // continue in place without resending the request or images.
+              const data = error instanceof RpcResponseError && error.code === -32021 && "data" in error
+                ? error.data as Record<string, unknown> | null
+                : null;
+              const retry = spec.kind === "devin" && data?.["cognition.ai/errorKind"] === "empty_response" &&
+                data["cognition.ai/retryable"] === true && !state.stopping && !state.settled && !exited &&
+                !asks.size && !prepared?.text && !prepared?.images.length && turn.takeEmptyResponseRetry?.();
+              if (!retry) {
+                prepared?.settle("uncertain");
+                turn.preparation?.unavailable();
+                throw error;
+              }
+              prepared?.settle("accepted");
+              // Earlier tools cannot turn a silent continuation into an answer.
+              state.tools = 0;
+              result = await rpc.request("session/prompt", {
+                sessionId,
+                prompt: [{ type: "text", text: "Continue from where you stopped. Check what is already done before repeating any action." }],
+              });
             } finally {
               if (!turn.place && !state.stopping) void runPlanProbe(true);
             }

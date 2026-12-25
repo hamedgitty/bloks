@@ -10171,6 +10171,22 @@ async function startClaimedTurn(
           return;
         }
       }
+      // Devin can keep working in the live session after a retryable
+      // empty reply. Use the ordinary retry for this, so a second failure
+      // goes to the backup without asking the original question again.
+      const original = turnAsked.get(task.id);
+      if (instance.driverKind === "devin" && original?.byYou && !blok && !command && !personSource && !ownTry && !goesOn) {
+        sending.takeEmptyResponseRetry = () => {
+          const current = store.bot(bot.id);
+          if (!current || current.archivedAt || wheel.heldBy(bot.id) || drain.on || pausedOn(current, selection)) return false;
+          if (turnAsked.get(task.id) !== original || recoveries.has(task.id) || deskRetries.has(task.id) || deskTurns.has(task.id)) return false;
+          recoveries.set(task.id, {
+            asked: original, stage: "retry",
+            tried: [{ selection, at: Date.now(), said: "The model ended its turn without a response" }],
+          });
+          return true;
+        };
+      }
       // What an idle compaction sends again later, so its request starts
       // with the same tools and system prompt as this one and reads the
       // cache this turn leaves. Not the words, the transcript, or the
