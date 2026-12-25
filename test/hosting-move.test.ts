@@ -145,8 +145,10 @@ async function supervised(dir: string, env: Record<string, string> = {}) {
       if (paused || stopped || (await alive())) continue;
       await h.stop().catch(() => {});
       if (stopped) break;
-      h = await startHarness({ HOME: dir, ...env });
+      // counted before the start, not after: a move can be done with the new
+      // server before this has finished waiting for it
       restarts++;
+      h = await startHarness({ HOME: dir, ...env });
       trace(`supervisor: ${env.BLOKS_HOSTED ? "hosted" : "mac"} back on ${h.url}`);
     }
   })();
