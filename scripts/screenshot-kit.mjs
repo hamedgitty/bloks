@@ -123,7 +123,7 @@ process.stdin.on("data", (chunk) => {
       started = true;
       const content = frame.message?.content;
       const text = typeof content === "string" ? content : Array.isArray(content) ? content.map((b) => b.text ?? "").join("\n") : "";
-      run(text).catch((e) => { process.stderr.write(String(e?.stack ?? e)); process.exit(1); });
+      run(text, frame.uuid).catch((e) => { process.stderr.write(String(e?.stack ?? e)); process.exit(1); });
     }
   }
 });
@@ -145,11 +145,16 @@ async function whoami(headers) {
   return r.json();
 }
 
-async function run(prompt) {
+// Claude Code says which message it started on and finished, and the app
+// ends the turn on that, not on the result alone.
+const lifecycle = (id, state) => { if (id) out({ type: "command_lifecycle", session_id: session, command_uuid: id, state }); };
+
+async function run(prompt, asked) {
   const scenes = JSON.parse(readFileSync(join(process.env.HOME, "stand-in.json"), "utf8"));
   const headers = { authorization: "Bearer " + process.env.BLOKS_TOKEN, "content-type": "application/json" };
   const me = await whoami(headers).catch(() => ({}));
   const scene = scenes.find((s) => new RegExp(s.match, "i").test(prompt) && (!s.agent || s.agent === me.name)) ?? { text: "Done." };
+  lifecycle(asked, "started");
   out({ type: "system", subtype: "init", session_id: session, model: flag("--model") ?? "claude-sonnet-5", tools: [] });
   for (const [path, body] of Object.entries(scene.files ?? {})) {
     if (body === null) rmSync(path, { force: true });
@@ -165,7 +170,8 @@ async function run(prompt) {
   const usage = { input_tokens: scene.input ?? 18400, output_tokens: scene.output ?? 960 };
   out({ type: "assistant", session_id: session, message: { role: "assistant", content: [{ type: "text", text: scene.text }], usage } });
   if (scene.limits) out({ type: "rate_limit_event", rate_limit_info: scene.limits });
-  out({ type: "result", subtype: "success", is_error: false, num_turns: 1, duration_ms: 2400, duration_api_ms: 2100, session_id: session, total_cost_usd: runningTotal(scene.cost ?? 0.04), usage, result: scene.text });
+  out({ type: "result", subtype: "success", is_error: false, num_turns: 1, duration_ms: 2400, duration_api_ms: 2100, session_id: session, total_cost_usd: runningTotal(scene.cost ?? 0.04), usage, result: scene.text, ...(asked ? { user_message_uuid: asked } : {}) });
+  lifecycle(asked, "completed");
 }
 `;
 
@@ -434,7 +440,14 @@ export async function launchDesktop({ home, workspaces, ports, services, ownerNa
       /* storage refused; the intro shows */
     }
   });
-  const page = await app.firstWindow({ timeout: 120_000 });
+  await app.firstWindow({ timeout: 120_000 });
+  // The overlay at the notch is a window too, and either may come first.
+  const main = () => app.windows().find((w) => /^https?:/.test(w.url()) && !new URL(w.url()).searchParams.has("notch"));
+  for (let i = 0; !main(); i++) {
+    if (i > 400) throw new Error("the app's own window did not open");
+    await wait(150);
+  }
+  const page = main();
   await app.evaluate(({ BrowserWindow }, s) => {
     for (const win of BrowserWindow.getAllWindows()) win.setContentSize(s.width, s.height);
   }, size);
