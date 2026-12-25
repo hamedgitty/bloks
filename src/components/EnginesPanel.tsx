@@ -24,6 +24,7 @@ import { EngineAccounts } from "./EngineAccounts";
 import { OpenCodeSetupControl } from "./OpenCodeSetup";
 import { EngineOutdatedActions, EnginePathControl, EngineSetupActions, EngineUpdateNote } from "./EngineSetup";
 import { TeamSignInNotice } from "./TeamSignInNotice";
+import { CodeWords } from "./CodeWords";
 import { t, type MessageKey } from "@/lib/i18n";
 
 const AUTH_NOTE: Record<ProviderRow["auth"], MessageKey> = {
@@ -165,7 +166,7 @@ function EngineRow({ provider }: { provider: ProviderRow }) {
             {off
               ? t("enginesPanel.switchedOff")
               : down
-                ? (instance!.snapshot.reason ?? t("enginesPanel.unavailable"))
+                ? <CodeWords text={instance!.snapshot.reason ?? t("enginesPanel.unavailable")} />
                 : provider.needsSignIn
                   ? t("enginesPanel.installedNotSignedIn")
                   : provider.connected

@@ -32,6 +32,7 @@ import { Settings2 as SettingsIcon } from "@/components/icons";
 import { Search } from "@/components/icons";
 import { useStore, type Bot, type InstanceInfo, type ModelSelection } from "@/state/store";
 import { ProviderMark } from "./ProviderIcons";
+import { CodeWords } from "./CodeWords";
 import { EngineUpdateNote } from "./EngineSetup";
 import { InfoTip } from "@/components/ui/info-tip";
 import { cn } from "@/lib/cn";
@@ -465,7 +466,7 @@ export function ModelPicker({
                   </div>
                   {off ? (
                     <div className="px-2 pb-1.5 pl-[30px] text-caption leading-snug text-muted-foreground">
-                      {instance.snapshot.reason ?? t("modelPicker.notAvailable")}
+                      <CodeWords text={instance.snapshot.reason ?? t("modelPicker.notAvailable")} />
                     </div>
                   ) : closed ? null : (
                     <>

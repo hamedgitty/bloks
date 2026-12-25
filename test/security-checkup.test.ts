@@ -73,7 +73,9 @@ describe("what the checkup says", () => {
     const f = find(facts, "remote");
     assert.equal(f.level, "look");
     assert.match(f.summary, /Pairing is on, through Bloks Cloud too, and 2 devices of yours can reach this Mac\./);
-    assert.match(f.summary, /1 more device belongs|1 more device belong/);
+    assert.match(f.summary, / 1 more device belongs to people in your shared rooms/);
+    const several = { ...facts, remote: { enabled: true, relay: false, devices: 0, memberDevices: 3 } };
+    assert.match(find(several, "remote").summary, /and no device of yours can reach this Mac\. 3 more devices belong to people/);
     assert.deepEqual(f.fix, { kind: "page", page: "devices", label: "Review devices" });
     assert.match(find(quiet(), "remote").summary, /Pairing is off/);
     assert.match(find({ ...quiet(), platform: "win32" }, "remote").summary, /this PC/);

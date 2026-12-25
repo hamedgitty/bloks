@@ -23,6 +23,10 @@ export interface ChartLine {
   colour: string;
 }
 
+/** The room two dates need between their marks: the last one is drawn back
+ * from the edge, so it takes its whole width where the others take half. */
+const DATE_ROOM = 76;
+
 const PAD = { top: 12, right: 10, bottom: 26, left: 46 };
 
 /** How wide the chart's box is, measured once it is on screen. */
@@ -119,7 +123,7 @@ export function UsageChart({
             {days.map((d, i) =>
               i % every === 0 || i === days.length - 1 ? (
                 // the last label is drawn alone when the one before it would crowd it
-                i !== days.length - 1 && days.length - 1 - i < every * 0.6 ? null : (
+                i !== days.length - 1 && x(days.length - 1) - x(i) < DATE_ROOM ? null : (
                   <text
                     key={d.date}
                     x={x(i)}

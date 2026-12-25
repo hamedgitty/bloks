@@ -129,8 +129,8 @@ export function checkup(facts: SecurityFacts): Finding[] {
     title: "Phone and remote access",
     level: r.enabled ? "look" : "ok",
     summary: r.enabled
-      ? `Pairing is on${r.relay ? ", through Bloks Cloud too" : ""}, and ${count(r.devices, "device")} of yours can reach ${here}.` +
-        (r.memberDevices ? ` ${count(r.memberDevices, "more device", "more devices")} belong to people in your shared rooms and reach only those rooms.` : "")
+      ? `Pairing is on${r.relay ? ", through Bloks Cloud too" : ""}, and ${r.devices ? count(r.devices, "device") : "no device"} of yours can reach ${here}.` +
+        (r.memberDevices ? ` ${count(r.memberDevices, "more device belongs", "more devices belong")} to people in your shared rooms and reach only those rooms.` : "")
       : `Pairing is off, so no other device can reach Bloks on ${here}.`,
     why: "A paired device can do anything you can do here, so every one of them should be yours and still in your hands.",
     ...(r.enabled ? { fix: { kind: "page", page: "devices", label: "Review devices" } as Fix } : {}),
