@@ -60,6 +60,8 @@ function useLive<T extends { messages: MemberMessage[] }>(
           const message = frame.message as MemberMessage;
           set((was) => (was ? { ...was, messages: withMessage(was.messages, message, frame.moved === true) } : was));
         }
+        // the owner cleared it for everyone, while it was open here
+        if (frame.kind === "member.cleared" && frame.threadId === threadId) set((was) => (was ? { ...was, messages: [] } : was));
         if (frame.kind === "member.lane" && frame.threadId === threadId) onBusy?.(frame.busy === true);
         const event = frame.event as { type?: string; threadId?: string } | undefined;
         if (frame.kind === "runtime" && event?.threadId === threadId) {

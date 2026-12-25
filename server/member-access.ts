@@ -407,8 +407,9 @@ export function memberMessage(message: Message, view: MemberView): Message | nul
 // room.topics: the room's topics after one was opened, closed or changed,
 // the same list the member's own read of the room carries
 const ROOM_FRAMES = new Set(["room.people", "room.sharing", "room.typing", "room.activity", "room.offline", "room.topics"]);
-/** Frames about one member's own conversation, keyed by its lane. */
-const LANE_FRAMES = new Set(["member.lane"]);
+/** Frames about a conversation a member may read, keyed by its lane: one
+ * is at work or done, or the owner cleared the team's (GitHub 607). */
+const LANE_FRAMES = new Set(["member.lane", "member.cleared"]);
 /** The workspace's own news every member hears: who is in it, which way
  * the privacy setting is, that an agent's or a room's list changed (ids
  * only, so the app asks again what it may now see), that an agent's

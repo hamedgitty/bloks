@@ -1539,9 +1539,11 @@ export function ChatView({ bot }: { bot: Bot }) {
         onNew={() => dispatch({ type: "newTask", botId: bot.id })}
         onClose={closeLane}
         onClear={(taskId) => {
+          // the team's is one conversation for everyone on the agent's list
+          const team = bot.tasks?.some((task) => task.id === taskId && task.team);
           void confirm({
-            title: t("chatView.clearThis"),
-            body: t("chatView.messagesDeleted"),
+            title: team ? t("chatView.clearTeam") : t("chatView.clearThis"),
+            body: team ? t("chatView.teamMessagesDeleted", { name: bot.name }) : t("chatView.messagesDeleted"),
             confirmLabel: t("common.clear"),
             destructive: true,
           }).then((yes) => yes && dispatch({ type: "clearTask", botId: bot.id, taskId }));

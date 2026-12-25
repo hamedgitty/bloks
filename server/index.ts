@@ -31480,6 +31480,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
 
       const fresh = store.bot(m[1])!;
 
+      // everyone else in it is looking at the same conversation, so theirs
+      // empties the same moment (memberFrame says who may hear it)
+      if (store.laneKind(m[2])) broadcast({ kind: "member.cleared", threadId: m[2] });
+
       // every window showing it empties too, not just this one
       broadcast({ kind: "bot", bot: { ...clientBot(fresh), ...(fresh.activeTaskId === m[2] ? { messages: [] } : {}) } });
       return json(res, 200, { bot: { ...clientBot(fresh), ...laneFor(fresh.activeTaskId) }, seq: frameSeq });

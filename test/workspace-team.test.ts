@@ -11,6 +11,7 @@
 // owner's tabs that the owner cannot close out from under them.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { request as httpRequest } from "node:http";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -166,8 +167,19 @@ test("the owner cannot close the team conversation, and clearing it leaves it th
   assert.equal(again.threadId, threadId, "Sam opens the same conversation, not a new one");
   assert.ok(again.messages.some((m: any) => m.text === "hello team"));
 
-  // cleared, it is emptied for everyone but is still the one Team they share
+  // cleared, it is emptied for everyone but is still the one Team they
+  // share, and Sam's open window is told so the same moment (GitHub 607)
+  let told = "";
+  const sams = httpRequest({ host: "127.0.0.1", port: new URL(h.url).port, path: "/api/events", headers: { host: "192.168.1.20", authorization: `Bearer ${sam.deviceToken}` } });
+  t.after(() => sams.destroy());
+  await new Promise<void>((heard, failed) => {
+    sams.on("error", failed);
+    sams.on("response", (res) => res.on("data", (part) => ((told += part), heard())));
+    sams.end();
+  });
   assert.equal((await h.fetch(`/api/bots/${chief.id}/tasks/${threadId}/clear`, { method: "POST" })).status, 200);
+  for (let i = 0; i < 100 && !told.includes("member.cleared"); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.match(told, new RegExp(`"kind":"member.cleared","threadId":"${threadId}"`));
   const cleared = await team(sam);
   assert.equal(cleared.threadId, threadId);
   assert.equal(cleared.messages.some((m: any) => m.text === "hello team"), false);

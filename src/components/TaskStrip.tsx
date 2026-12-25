@@ -240,8 +240,8 @@ export function TaskStrip({
     >
       {tasks.map((task, index) => {
         const active = task.id === activeId;
-        // General, the first, is cleared rather than closed
-        const isGeneral = index === 0;
+        // General, the first, is cleared rather than closed, and so is Team
+        const cleared = index === 0 || Boolean(task.team);
         const parted = !active && index !== activeIndex - 1 && index !== tasks.length - 1;
         const total = (task.usage?.input ?? 0) + (task.usage?.output ?? 0);
         const usage = formatTokens(total)
@@ -273,7 +273,7 @@ export function TaskStrip({
             tabIndex={active || (activeIndex < 0 && index === 0) ? 0 : -1}
             onClick={() => onSelect(task.id)}
             // the middle button does what its × does, where it has one
-            {...middleClickCloses(task.team || task.state === "working" ? undefined : () => (isGeneral ? onClear : onClose)(task.id))}
+            {...middleClickCloses(task.state === "working" ? undefined : () => (cleared ? onClear : onClose)(task.id))}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") return (e.preventDefault(), onSelect(task.id));
               const tabs = [...(e.currentTarget.parentElement?.querySelectorAll<HTMLElement>("[role=tab]") ?? [])];
@@ -311,38 +311,34 @@ export function TaskStrip({
                 server refuses), so its × says so instead of trying; the
                 sidebar's menu says the same. */}
             {/* The team conversation is everyone's on the agent's list, so
-                it has no ×: closing it would end it for all of them, and
-                nothing here could bring it back (GitHub 567). The space
-                stays, so its title sits as every other tab's does. */}
-            {task.team ? (
-              <span aria-hidden className="size-5 shrink-0" />
-            ) : (
-              <button
-                tabIndex={-1}
-                // not the disabled attribute: a working one still answers
-                // the pointer, so its tooltip can say to stop it first
-                aria-disabled={task.state === "working" || undefined}
-                aria-label={isGeneral ? t("taskStrip.clearNamed", { title: task.title }) : t("taskStrip.closeNamed", { title: task.title })}
-                title={
-                  task.state === "working"
-                    ? t("taskStrip.stopItBeforeClosing")
-                    : isGeneral
-                      ? t("taskStrip.clearThisConversation")
-                      : t("taskStrip.closeThisConversation")
-                }
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (task.state === "working") return;
-                  (isGeneral ? onClear : onClose)(task.id);
-                }}
-                className={cn(
-                  "flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[opacity,background-color] duration-150 hover:bg-accent hover:text-foreground aria-disabled:opacity-30 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground pointer-coarse:opacity-100",
-                  active ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
-                )}
-              >
-                <X size={12} />
-              </button>
-            )}
+                it is never closed, which would end it for all of them
+                (GitHub 567). Like General it is cleared instead, and the
+                question before that says whose messages go (GitHub 607). */}
+            <button
+              tabIndex={-1}
+              // not the disabled attribute: a working one still answers
+              // the pointer, so its tooltip can say to stop it first
+              aria-disabled={task.state === "working" || undefined}
+              aria-label={cleared ? t("taskStrip.clearNamed", { title: task.title }) : t("taskStrip.closeNamed", { title: task.title })}
+              title={
+                task.state === "working"
+                  ? t("taskStrip.stopItBeforeClosing")
+                  : cleared
+                    ? t("taskStrip.clearThisConversation")
+                    : t("taskStrip.closeThisConversation")
+              }
+              onClick={(e) => {
+                e.stopPropagation();
+                if (task.state === "working") return;
+                (cleared ? onClear : onClose)(task.id);
+              }}
+              className={cn(
+                "flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[opacity,background-color] duration-150 hover:bg-accent hover:text-foreground aria-disabled:opacity-30 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground pointer-coarse:opacity-100",
+                active ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
+              )}
+            >
+              <X size={12} />
+            </button>
             {parted && (
               <span aria-hidden className="pointer-events-none absolute right-0 top-1/2 h-4 w-px -translate-y-1/2 bg-border transition-opacity duration-150 group-hover/tab:opacity-0" />
             )}

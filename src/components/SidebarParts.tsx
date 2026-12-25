@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { BellDot } from "@/components/icons";
 import { ClipboardCopy } from "@/components/icons";
+import { Eraser } from "@/components/icons";
 import { Pencil } from "@/components/icons";
 import { X } from "@/components/icons";
 import { ChevronRight } from "@/components/icons";
@@ -134,11 +135,23 @@ function LaneMenu({
         })}
       <div className="mx-2 my-1 h-px bg-border" />
       {/* the team conversation is everyone's on the agent's list, so the
-          server never closes it, and the menu says so rather than offer */}
-      {lane.team ? (
-        <div className="px-2.5 py-1.5 text-small text-muted-foreground">{t("sidebarParts.sharedStaysOpen")}</div>
-      ) : busy ? (
+          server never closes it. It is cleared instead, once the question
+          has said whose messages go (GitHub 607) */}
+      {busy ? (
         <div className="px-2.5 py-1.5 text-small text-muted-foreground">{t("sidebarParts.stopItBeforeClosing")}</div>
+      ) : lane.team ? (
+        item(
+          <Eraser size={15} />,
+          t("sidebar.clearConversation"),
+          () =>
+            void confirm({
+              title: t("chatView.clearTeam"),
+              body: t("chatView.teamMessagesDeleted", { name: bot.name }),
+              confirmLabel: t("common.clear"),
+              destructive: true,
+            }).then((yes) => yes && dispatch({ type: "clearTask", botId: bot.id, taskId: lane.id })),
+          true,
+        )
       ) : (
         item(
           <X size={15} />,
