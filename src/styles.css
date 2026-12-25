@@ -327,6 +327,10 @@
       0 0 0 4px var(--ring);
     border-radius: inherit;
   }
+  /* A hint longer than its field ends in an ellipsis, not mid letter. */
+  input:placeholder-shown {
+    text-overflow: ellipsis;
+  }
   /* Text fields never take the global ring. A bare field shows focus
      through its own component border, and a field inside a styled
      wrapper (the composer pill, the search bar) lets the wrapper's
@@ -1181,6 +1185,33 @@
   .notch-pulse::after,
   .notch-attend {
     animation: none;
+  }
+}
+
+/* A finger needs about forty pixels, and many controls are drawn smaller
+   so a desktop stays dense. On a touch screen these reach past what is
+   drawn, by an invisible edge, so nothing moves and nothing looks
+   different. `-y` grows only up and down, for controls that sit side by
+   side and would otherwise take each other's taps. The element has to be
+   positioned already; never inside a strip that scrolls, which would
+   count the edge as more to scroll to. */
+@utility touch-target {
+  @media (pointer: coarse) {
+    &::after {
+      content: "";
+      position: absolute;
+      inset: min(0px, calc((100% - 40px) / 2));
+    }
+  }
+}
+@utility touch-target-y {
+  @media (pointer: coarse) {
+    &::after {
+      content: "";
+      position: absolute;
+      inset-inline: 0;
+      inset-block: min(0px, calc((100% - 40px) / 2));
+    }
   }
 }
 

@@ -19,10 +19,31 @@ function Tooltip({ ...props }: React.ComponentProps<typeof TooltipPrimitive.Root
   return <TooltipPrimitive.Root data-slot="tooltip" {...props} />;
 }
 
+/** Whether the last thing pressed was a key. The browser's own guess,
+ * :focus-visible, says yes for focus a menu hands back after a click. */
+let keyboard = false;
+if (typeof window !== "undefined") {
+  window.addEventListener("keydown", () => (keyboard = true), true);
+  window.addEventListener("pointerdown", () => (keyboard = false), true);
+}
+
+/** Focus shows a tooltip only when it is the keyboard's. A menu that closes
+ * hands focus back to its button, and the button's name then came up over
+ * whatever the menu had just opened and stayed there. */
 function TooltipTrigger({
+  onFocus,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Trigger>) {
-  return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />;
+  return (
+    <TooltipPrimitive.Trigger
+      data-slot="tooltip-trigger"
+      onFocus={(e) => {
+        onFocus?.(e);
+        if (!keyboard) e.preventDefault();
+      }}
+      {...props}
+    />
+  );
 }
 
 function TooltipContent({

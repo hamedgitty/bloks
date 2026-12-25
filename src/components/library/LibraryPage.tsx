@@ -315,9 +315,9 @@ function Shelves({
       >
         <span className="flex size-4 shrink-0 items-center justify-center">{icon}</span>
         <span className="min-w-0 flex-1 truncate">{label}</span>
-        {count !== undefined && <span className={cn("text-small tabular-nums text-muted-foreground", menu && "group-hover:opacity-0 group-focus-within:opacity-0")}>{count}</span>}
+        {count !== undefined && <span className={cn("text-small tabular-nums text-muted-foreground", menu && "group-hover:opacity-0 group-focus-within:opacity-0 pointer-coarse:opacity-0")}>{count}</span>}
       </button>
-      {menu && <span className="absolute right-0.5 top-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover:opacity-100">{menu}</span>}
+      {menu && <span className="absolute right-0.5 top-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">{menu}</span>}
     </li>
   );
   return (
@@ -667,9 +667,9 @@ function GridItem({ item, data, picked, onPick, actions }: { item: LibraryItem; 
         </span>
         <span className="mt-0.5 block truncate pr-2 text-small text-muted-foreground">{meta(item)}</span>
       </button>
-      <span className="absolute bottom-6 right-0 flex items-center">
-        <StarButton item={item} onStar={() => actions.star(item)} className={cn(!item.starred && "opacity-0 focus-visible:opacity-100 group-hover:opacity-100")} />
-        <ItemMenu item={item} data={data} actions={actions} className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100" />
+      <span className="absolute bottom-4 right-0 flex items-center">
+        <StarButton item={item} onStar={() => actions.star(item)} className={cn(!item.starred && "opacity-0 focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100")} />
+        <ItemMenu item={item} data={data} actions={actions} className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100" />
       </span>
     </li>
   );
@@ -723,8 +723,8 @@ function ListItems({ items, data, picked, onPick, actions }: { items: LibraryIte
           <span role="cell" className="text-right tabular-nums text-muted-foreground max-md:hidden">{item.kind === "file" ? sizeLabel(item.size) : ""}</span>
           <span role="cell" className="truncate text-muted-foreground max-md:hidden">{formatWhen(item.modifiedAt)}</span>
           <span role="cell" className="flex items-center justify-end">
-            <StarButton item={item} onStar={() => actions.star(item)} className={cn(!item.starred && "opacity-0 focus-visible:opacity-100 group-hover:opacity-100")} />
-            <ItemMenu item={item} data={data} actions={actions} className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100" />
+            <StarButton item={item} onStar={() => actions.star(item)} className={cn(!item.starred && "opacity-0 focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100")} />
+            <ItemMenu item={item} data={data} actions={actions} className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100" />
           </span>
         </div>
       ))}

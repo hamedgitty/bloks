@@ -1398,7 +1398,7 @@ export function ChatView({ bot }: { bot: Bot }) {
           <Tip label={t("chatView.options", { name: bot.name })}>
             <DropdownMenuTrigger
               aria-label={t("chatView.options", { name: bot.name })}
-              className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-[background-color,color,scale] duration-150 ease-out hover:bg-accent hover:text-foreground active:scale-[0.96] data-[state=open]:bg-accent data-[state=open]:text-foreground"
+              className="relative touch-target flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-[background-color,color,scale] duration-150 ease-out hover:bg-accent hover:text-foreground active:scale-[0.96] data-[state=open]:bg-accent data-[state=open]:text-foreground"
             >
               <ChevronDown size={15} />
             </DropdownMenuTrigger>

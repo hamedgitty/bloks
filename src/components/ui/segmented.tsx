@@ -96,7 +96,8 @@ export function Segmented<T extends string | undefined>({
             onClick={() => onChange(option.value)}
             className={cn(
               "relative flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium outline-none transition-colors duration-150",
-              size === "sm" ? "px-2.5 py-1 text-small" : "px-3 py-1.5 text-body",
+              // taller under a finger; the row scrolls, so the button itself grows
+              size === "sm" ? "px-2.5 py-1 text-small pointer-coarse:py-2" : "px-3 py-1.5 text-body pointer-coarse:py-2",
               on ? "text-foreground" : "text-muted-foreground hover:text-foreground",
               option.disabled && "cursor-not-allowed opacity-50 hover:text-muted-foreground",
             )}

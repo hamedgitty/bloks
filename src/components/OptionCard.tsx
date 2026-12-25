@@ -757,7 +757,7 @@ function CopyButton({ text }: { text: string }) {
           timer.current = setTimeout(() => setCopied(false), 1200);
         });
       }}
-      className="absolute right-1.5 top-1.5 rounded-md p-1 text-muted-foreground opacity-0 transition-[opacity,color] duration-150 hover:text-foreground focus-visible:opacity-100 group-hover/code:opacity-100"
+      className="absolute right-1.5 top-1.5 rounded-md p-1 text-muted-foreground opacity-0 transition-[opacity,color] duration-150 hover:text-foreground focus-visible:opacity-100 group-hover/code:opacity-100 pointer-coarse:opacity-100"
     >
       {copied ? <Check size={13} className="text-success" /> : <Copy size={13} />}
     </button>

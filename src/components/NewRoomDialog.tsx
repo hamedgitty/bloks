@@ -343,7 +343,7 @@ export function NewRoomDialog() {
                       onClick={() => removeSaved(team.id)}
                       title={t("newRoomDialog.removeFromLibrary")}
                       aria-label={t("newRoomDialog.removeTeamFromLibrary", { name: team.name })}
-                      className="absolute right-2 top-2 rounded-md p-1 text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-150 hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+                      className="absolute right-2 top-2 rounded-md p-1 text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-150 hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100"
                     >
                       <X size={13} />
                     </button>
@@ -490,7 +490,7 @@ export function MemberPicker({
   return (
     <>
       <div className={cn("mb-2.5 flex items-center justify-between gap-3 px-6", className)}>
-        <span className="text-body font-medium text-muted-foreground">
+        <span className="shrink-0 whitespace-nowrap text-body font-medium text-muted-foreground">
           {t("common.members")}
           <span className="ml-1.5 tabular-nums text-muted-foreground/80">
             {picked.length
@@ -499,7 +499,7 @@ export function MemberPicker({
           </span>
         </span>
         {agents.length > SEARCH_ABOVE && (
-          <label className="flex h-8 w-[200px] items-center gap-2 rounded-full border bg-card px-3 transition-colors duration-150 focus-within:border-ring/50">
+          <label className="flex h-8 w-[200px] min-w-0 items-center gap-2 rounded-full border bg-card px-3 transition-colors duration-150 focus-within:border-ring/50">
             <Search size={13} className="shrink-0 text-muted-foreground" />
             <input
               value={query}
@@ -686,7 +686,7 @@ export function RoomPreview({
                             on={false}
                             name={agent.name}
                             onPick={() => onLead(agent.id)}
-                            className="-my-1 -mr-1.5 size-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                            className="-my-1 -mr-1.5 size-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
                           />
                         </motion.div>
                       ))}

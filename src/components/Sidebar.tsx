@@ -453,7 +453,7 @@ function BotListItem({
           <AgentAvatar bot={bot} size={24} />
           {/* No pin on the row: the line under a list's last pin says what
               is held, and every name starts on the same edge. */}
-          <span className="min-w-0 flex-1 truncate text-ui font-medium text-foreground">{bot.name}</span>
+          <span className="min-w-0 flex-1 truncate text-ui font-medium text-foreground" title={bot.name}>{bot.name}</span>
           {/* the trailing state steps aside for the + on hover, all of it,
               so the two never sit on top of each other */}
           <span className="flex shrink-0 items-center gap-1.5 transition-opacity duration-150 group-hover/agent:opacity-0">
@@ -470,7 +470,8 @@ function BotListItem({
             {general && <LaneMark state={general.state} unread={general.unread} />}
           </span>
         </button>
-        {/* a new conversation, from the agent it is with */}
+        {/* a new conversation, from the agent it is with; not on a touch
+            screen, where it never showed and a tap on the time started one */}
         <button
           onClick={() => {
             dispatch({ type: "select", id: bot.id });
@@ -478,7 +479,7 @@ function BotListItem({
           }}
           title={t("sidebar.newConversationWith", { name: bot.name })}
           aria-label={t("sidebar.newConversationWith", { name: bot.name })}
-          className="absolute right-1.5 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-150 hover:bg-background hover:text-foreground focus-visible:opacity-100 group-hover/agent:opacity-100"
+          className="absolute right-1.5 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-150 hover:bg-background hover:text-foreground focus-visible:opacity-100 group-hover/agent:opacity-100 pointer-coarse:hidden"
         >
           <Plus size={14} />
         </button>
@@ -506,7 +507,7 @@ function BotListItem({
       <AgentAvatar bot={bot} size={42} />
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-2">
-          <span className="min-w-0 truncate text-ui font-medium text-foreground">{bot.name}</span>
+          <span className="min-w-0 truncate text-ui font-medium text-foreground" title={bot.name}>{bot.name}</span>
           {heardAt !== undefined && (
             <span className="shrink-0 text-small tabular-nums text-muted-foreground">
               {formatWhen(heardAt)}
@@ -619,7 +620,7 @@ function BareAgentRow({
         }}
         title={t("sidebar.newConversationWith", { name: bot.name })}
         aria-label={t("sidebar.newConversationWith", { name: bot.name })}
-        className="absolute right-1 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-150 hover:bg-background hover:text-foreground focus-visible:opacity-100 group-hover/agent:opacity-100"
+        className="absolute right-1 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-150 hover:bg-background hover:text-foreground focus-visible:opacity-100 group-hover/agent:opacity-100 pointer-coarse:hidden"
       >
         <Plus size={14} />
       </button>
@@ -712,7 +713,7 @@ function RoomListItem({
         <div className="flex items-baseline justify-between gap-2">
           <span className="flex min-w-0 items-center gap-1.5 truncate text-ui font-medium text-foreground">
             <Users size={11} className="shrink-0 text-muted-foreground" />
-            <span className="truncate">{blok.name}</span>
+            <span className="truncate" title={blok.name}>{blok.name}</span>
           </span>
           {last && (
             <span className="shrink-0 text-small tabular-nums text-muted-foreground">
@@ -1205,8 +1206,9 @@ export function Sidebar({ drawer = false }: { drawer?: boolean } = {}) {
                     {t("sidebar.rooms")}
                     <button
                       onClick={() => dispatch({ type: "toggleNewRoom", open: true })}
-                      className="rounded p-0.5 transition-colors hover:text-foreground"
+                      className="relative touch-target rounded p-0.5 transition-colors hover:text-foreground"
                       title={t("sidebar.newRoom")}
+                      aria-label={t("sidebar.newRoom")}
                     >
                       <Plus size={12} />
                     </button>
@@ -1228,7 +1230,7 @@ export function Sidebar({ drawer = false }: { drawer?: boolean } = {}) {
                       <Segmented
                         aria-label={t("sidebar.agentFilter.label")}
                         size="sm"
-                        className="shrink-0 [&_button]:px-2 [&_button]:py-0.5 [&_button]:text-caption"
+                        className="shrink-0 [&_button]:px-2 [&_button]:py-0.5 [&_button]:text-caption pointer-coarse:[&_button]:py-1.5"
                         value={agentFilter}
                         onChange={setAgentFilter}
                         options={[
@@ -1241,9 +1243,10 @@ export function Sidebar({ drawer = false }: { drawer?: boolean } = {}) {
                       onClick={() => setConversations(!conversations)}
                       aria-pressed={conversations}
                       className={cn(
-                        "rounded p-0.5 transition-colors hover:text-foreground",
+                        "relative touch-target rounded p-0.5 transition-colors hover:text-foreground",
                         conversations && "text-foreground",
                       )}
+                      aria-label={t("sidebar.showConversations")}
                       title={conversations ? t("sidebar.hideConversations") : t("sidebar.showConversations")}
                     >
                       <ListTree size={12} />

@@ -134,7 +134,7 @@ export function FilesPanel({ placeKey, place, shown, botId }: { placeKey: string
                   onClick={() => dock.closeDoc(placeKey, doc.id)}
                   className={cn(
                     "absolute right-1 flex size-5 items-center justify-center rounded text-muted-foreground transition-[opacity,background-color,color] duration-150 hover:bg-foreground/10 hover:text-foreground",
-                    front ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+                    front ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100",
                   )}
                 >
                   <X size={12} />

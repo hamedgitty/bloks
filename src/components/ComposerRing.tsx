@@ -143,7 +143,7 @@ export function ComposerRing({ bot, open: held, onOpenChange }: { bot: Bot; open
         aria-haspopup="dialog"
         onClick={() => setOpen((v) => !v)}
         className={cn(
-          "flex size-7 items-center justify-center rounded-lg transition-[background-color,color,transform] duration-150 ease-out hover:bg-accent active:scale-95 aria-expanded:bg-accent",
+          "relative touch-target-y flex size-7 items-center justify-center rounded-lg transition-[background-color,color,transform] duration-150 ease-out hover:bg-accent active:scale-95 aria-expanded:bg-accent",
           near ? "text-warning" : "text-muted-foreground hover:text-foreground",
         )}
       >

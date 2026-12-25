@@ -200,7 +200,7 @@ const Verb = forwardRef<HTMLButtonElement, React.ComponentProps<"button"> & { la
       type="button"
       aria-label={label}
       className={cn(
-        "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground active:scale-95 data-[state=open]:bg-accent data-[state=open]:text-foreground motion-reduce:transition-none",
+        "relative touch-target-y flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground active:scale-95 data-[state=open]:bg-accent data-[state=open]:text-foreground motion-reduce:transition-none",
         className,
       )}
       {...rest}

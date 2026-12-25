@@ -336,7 +336,7 @@ export function SideDock({
           // the pointer is on them
           className={cn(
             "relative flex h-7.5 max-w-[180px] items-center gap-2 rounded-lg border px-2.5 text-ui outline-none transition-[background-color,border-color,color] duration-150",
-            isFront ? "border-border bg-accent text-foreground" : "border-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
+            isFront ? "border-border bg-accent text-foreground pointer-coarse:pr-8" : "border-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
           )}
         >
           <span className="flex shrink-0 [&_img]:size-[15px] [&_svg]:size-[15px]" aria-hidden>
@@ -358,8 +358,13 @@ export function SideDock({
           title={t("dock.closeTab", { name: label })}
           onClick={onClose}
           // only on the tab under the pointer, over the end of its words on
-          // the tab's own colour, so a short title never makes room for it
-          className="absolute right-1.5 flex size-5 items-center justify-center rounded-md bg-accent text-muted-foreground opacity-0 transition-[opacity,color] duration-150 hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+          // the tab's own colour, so a short title never makes room for it;
+          // a finger never hovers, so there the tab in front makes room and
+          // keeps it, and the others have none to hit unseen
+          className={cn(
+            "absolute right-1.5 flex size-5 items-center justify-center rounded-md bg-accent text-muted-foreground opacity-0 transition-[opacity,color] duration-150 hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100",
+            isFront ? "pointer-coarse:opacity-100" : "pointer-coarse:hidden",
+          )}
         >
           <X size={12} />
         </button>

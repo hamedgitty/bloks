@@ -333,7 +333,9 @@ export function TaskStrip({
                 (cleared ? onClear : onClose)(task.id);
               }}
               className={cn(
-                "flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[opacity,background-color] duration-150 hover:bg-accent hover:text-foreground aria-disabled:opacity-30 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground pointer-coarse:opacity-100",
+                // under a finger it reaches the tab's own edges and no further:
+                // past them the strip would have more to scroll to
+                "relative flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[opacity,background-color] duration-150 pointer-coarse:after:absolute pointer-coarse:after:-inset-1.5 pointer-coarse:after:content-[''] hover:bg-accent hover:text-foreground aria-disabled:opacity-30 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground pointer-coarse:opacity-100",
                 active ? "opacity-100" : "opacity-0 group-hover/tab:opacity-100",
               )}
             >
@@ -351,13 +353,13 @@ export function TaskStrip({
           onClick={onNew}
           aria-label={t("taskStrip.newConversation")}
           title={t("taskStrip.newConversationRunsAlongsideThis")}
-          className="mb-1 ml-1 flex size-7 shrink-0 items-center justify-center self-center rounded-full text-muted-foreground transition-[background-color,color,scale] duration-150 ease-out hover:bg-accent hover:text-foreground active:scale-[0.94]"
+          className="relative ml-1 flex size-7 shrink-0 items-center justify-center self-center rounded-full text-muted-foreground transition-[background-color,color,scale] duration-150 ease-out hover:bg-accent hover:text-foreground active:scale-[0.94] pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1 pointer-coarse:after:-inset-y-0.5 pointer-coarse:after:content-['']"
         >
           <Plus size={15} />
         </button>
       )}
 
-      <span className="mb-2 ml-auto shrink-0 self-center pl-3 text-caption text-muted-foreground/80">
+      <span className="ml-auto shrink-0 self-center pl-3 text-caption text-muted-foreground/80">
         {needsYou > 0
           ? t("taskStrip.waitingOnYou", { count: needsYou })
           : running > 0

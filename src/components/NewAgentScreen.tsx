@@ -1220,7 +1220,7 @@ function IdentityBeat({
                   />
                   <button
                     onClick={() => editPersona({ skills: persona.skills.filter((_, j) => j !== i) })}
-                    className="mt-1 shrink-0 rounded p-0.5 text-muted-foreground/60 opacity-0 transition-[opacity,color] duration-150 hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+                    className="mt-1 shrink-0 rounded p-0.5 text-muted-foreground/60 opacity-0 transition-[opacity,color] duration-150 hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100"
                     title={t("newAgentScreen.removeSkill")}
                     aria-label={t("newAgentScreen.removeSkill")}
                   >

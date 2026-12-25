@@ -316,7 +316,7 @@ export function WorkingLine({
                 type="button"
                 onClick={onStop}
                 title={escHint ? t("live.stopTheAgent") : t("live.stopTheAgentEscDoes")}
-                className="shrink-0 rounded-md transition-colors duration-150 hover:text-foreground"
+                className="relative touch-target shrink-0 rounded-md transition-colors duration-150 hover:text-foreground"
               >
                 {escHint ? t("live.escToStop") : t("common.stop")}
               </button>

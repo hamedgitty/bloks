@@ -139,7 +139,7 @@ export function BoxButton({
  * sits among, so the row reads as a line of facts and not a toolbar.
  */
 export const quietButton =
-  "flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-2 text-body text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out hover:bg-accent hover:text-foreground active:scale-[0.98] aria-expanded:bg-accent aria-expanded:text-foreground";
+  "relative touch-target-y flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-2 text-body text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out hover:bg-accent hover:text-foreground active:scale-[0.98] aria-expanded:bg-accent aria-expanded:text-foreground";
 
 /**
  * Closes a hand-made popover the way a Radix one closes: a press outside

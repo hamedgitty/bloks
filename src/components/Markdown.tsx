@@ -339,7 +339,7 @@ function useCodeWrap(): [boolean, () => void] {
 }
 
 const CODE_BUTTON =
-  "flex h-6 items-center gap-1 rounded-md px-1.5 transition-colors duration-150 hover:bg-foreground/[0.06] hover:text-foreground active:scale-95";
+  "relative touch-target-y flex h-6 items-center gap-1 rounded-md px-1.5 transition-colors duration-150 hover:bg-foreground/[0.06] hover:text-foreground active:scale-95";
 
 /**
  * Code a model wrote, as code: monospaced, kept exactly as written, and

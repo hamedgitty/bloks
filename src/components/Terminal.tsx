@@ -823,7 +823,7 @@ export function TerminalPanel({
                   onClick={() => void closeTab(tab.id)}
                   className={cn(
                     "absolute right-1 flex size-5 items-center justify-center rounded text-muted-foreground transition-[opacity,background-color,color] duration-150 hover:bg-foreground/10 hover:text-foreground",
-                    open ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+                    open ? "opacity-100" : "opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100",
                   )}
                 >
                   <X size={12} />

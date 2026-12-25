@@ -53,7 +53,8 @@ export function CanvasView({
   }, [canvas, data, onGone]);
 
   const [naming, setNaming] = useState<string | null>(null);
-  const [filesOpen, setFilesOpen] = useState(!compact);
+  // a phone has no room for both, so there the board comes first
+  const [filesOpen, setFilesOpen] = useState(() => !compact && window.innerWidth >= 768);
   const [viewing, setViewing] = useState<LibraryFile | null>(null);
   const board = useRef<CanvasBoardHandle | null>(null);
 
@@ -184,7 +185,9 @@ function FilesStrip({
       aria-label={t("canvas.filesLabel")}
       className={cn(
         "flex min-h-0 w-64 shrink-0 flex-col border-l bg-sidebar",
-        // in the side panel there is no room beside the board: over it
+        // on a phone and in the side panel there is no room beside the
+        // board: over it
+        "max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-10 max-md:shadow-lg max-md:shadow-(color:--shadow-color)",
         compact && "absolute inset-y-0 right-0 z-10 w-[min(16rem,85%)] shadow-lg shadow-(color:--shadow-color)",
       )}
     >
@@ -236,7 +239,7 @@ function FilesStrip({
                     type="button"
                     onClick={() => onAdd(dragged)}
                     aria-label={t("canvas.addNamed", { name: titleOf(file) })}
-                    className={cn(iconButton, "size-7 opacity-0 focus-visible:opacity-100 group-hover:opacity-100")}
+                    className={cn(iconButton, "size-7 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100")}
                   >
                     <Plus size={14} />
                   </button>
