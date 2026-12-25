@@ -147,10 +147,10 @@ const compaction = (status: string, sessionId = "old-session") => ({
   jsonrpc: "2.0", method: "_cognition.ai/compaction", params: { sessionId, status },
 });
 
-async function startDevinCompaction(t: TestContext) {
+async function startDevinCompaction(t: TestContext, takeRetry?: () => boolean) {
   const h = await setup(t, "devin");
   await h.instance.adapter.sendTurn({
-    threadId: "lane", text: "do the work", resumeCursor: "old-session", compactFirst: true, handoff: "HANDOFF do the work",
+    threadId: "lane", text: "do the work", resumeCursor: "old-session", compactFirst: true, handoff: "HANDOFF do the work", takeRetry,
   });
   await h.until(() => Boolean(h.prompt("old-session")));
   const asked = h.prompt("old-session");
@@ -183,11 +183,40 @@ test("Devin acknowledges /compact before starting it, and the next prompt would 
   assert.deepEqual(h.events.filter((e) => e.type === "content.delta").map((e) => e.delta), ["done"]);
 });
 
-for (const outcome of ["failed", "silent", "timeout"]) {
+test("a retryable empty answer after Devin compacts continues once in the same session", async (t) => {
+  let retries = 0;
+  const h = await startDevinCompaction(t, () => ++retries === 1);
+  assert.equal(h.instance.adapter.capabilities.inSessionRetry, true);
+  h.send(compaction("started"));
+  await setImmediate();
+  assert.equal(h.prompts().length, 1);
+  h.send(compaction("completed"));
+  await h.until(() => h.prompts().length === 2);
+  const prompt = h.prompts()[1];
+  assert.equal(prompt.params.prompt[0].text, "do the work");
+  h.send({
+    jsonrpc: "2.0", id: prompt.id,
+    error: { code: -32021, message: "Empty response",
+      data: { "cognition.ai/errorKind": "empty_response", "cognition.ai/retryable": true } },
+  });
+  await h.until(() => h.prompts().length === 3);
+  assert.equal(retries, 1);
+  const continuation = h.prompts()[2];
+  assert.equal(continuation.params.sessionId, "old-session");
+  assert.match(continuation.params.prompt[0].text, /^Continue/);
+  h.send(said("old-session", "done"));
+  h.send({ jsonrpc: "2.0", id: continuation.id, result: { stopReason: "end_turn" } });
+  await h.until(() => h.events.some((e) => e.type === "turn.completed"));
+  assert.ok(h.events.some((e) => e.type === "turn.completed" && e.ok));
+  assert.equal(h.events.filter((e) => e.type === "context.compacted").length, 1);
+  assert.ok(!h.events.some((e) => e.type === "runtime.error"));
+});
+
+for (const outcome of ["failed", "canceled", "cancelled", "silent", "timeout"]) {
   test(`Devin compaction (${outcome}) uses the handoff without reporting success`, async (t) => {
     const h = await startDevinCompaction(t);
     if (outcome !== "silent") h.send(compaction("started"));
-    if (outcome === "failed") h.send(compaction("failed"));
+    if (outcome !== "silent" && outcome !== "timeout") h.send(compaction(outcome));
     else t.mock.timers.tick(outcome === "silent" ? 3_000 : 10 * 60_000);
     await h.until(() => Boolean(h.prompt("new-session")));
     assert.deepEqual(h.prompts().map((p) => [p.params.sessionId, p.params.prompt[0].text]), [
@@ -215,4 +244,21 @@ test("stopping while Devin compacts sends neither the prompt nor a handoff", asy
   assert.equal(h.prompts().length, 1);
   assert.ok(!h.events.some((e) => e.type === "context.compacted"));
   assert.ok(h.events.some((e) => e.type === "turn.completed" && e.stopReason === "interrupted"));
+});
+
+test("Pi does not opt into in-session retry or act on Devin errors", async (t) => {
+  const h = await setup(t, "pi");
+  assert.equal(h.instance.adapter.capabilities.inSessionRetry, undefined);
+  await h.instance.adapter.sendTurn({
+    threadId: "lane", text: "do the work", takeRetry: () => assert.fail("unrelated engine claimed a retry"),
+  });
+  await h.until(() => Boolean(h.prompt("new-session")));
+  h.send({
+    jsonrpc: "2.0", id: h.prompt("new-session").id,
+    error: { code: -32021, message: "Empty response",
+      data: { "cognition.ai/errorKind": "empty_response", "cognition.ai/retryable": true } },
+  });
+  await h.until(() => h.events.some((e) => e.type === "turn.completed"));
+  assert.ok(h.events.some((e) => e.type === "turn.completed" && !e.ok));
+  assert.equal(h.frames.filter((f) => f.method === "session/prompt").length, 1);
 });

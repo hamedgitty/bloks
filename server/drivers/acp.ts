@@ -53,6 +53,7 @@ import { callSignature } from "../repeats.ts";
 import { appendNative } from "./native.ts";
 import { installCommand } from "../engine-commands.ts";
 import { describeEarlyExit, describeSpawnError } from "./spawn-error.ts";
+import { devin } from "./devin.ts";
 import { within } from "./deadline.ts";
 import { OWN_GROUP } from "../no-console.ts";
 import { EngineProcesses, signalGroup } from "./engine-processes.ts";
@@ -61,6 +62,12 @@ import { TurnProcess } from "./turn-process.ts";
 import { screenServers } from "./screen-servers.ts";
 import { ALL_SCREENS, NO_SCREENS } from "../screens.ts";
 import { isolatedOpencodeEnv, isolatedOpencodePaths, seedOpencodeSignIns } from "../opencode-setup.ts";
+
+interface CompactionObserver {
+  notify(message: { method: string; params?: Record<string, unknown> }): void;
+  completed(): Promise<boolean>;
+  dispose(): void;
+}
 
 export interface AcpSpec {
   kind: string;
@@ -117,9 +124,10 @@ export interface AcpSpec {
   permissionModes?: { default: string; fullAuto?: string };
   /** RPC method used to reopen a prior session. Defaults to `session/load`. */
   resumeMethod?: "session/load" | "session/resume";
-  /** For an asynchronous /compact, the notification that reports its
-   * status (started, completed or failed) and sessionId. */
-  compactionMethod?: string;
+  /** An agent that acknowledges /compact before the work finishes. */
+  observeCompaction?: (sessionId: string) => CompactionObserver;
+  /** A prompt the agent accepted and can continue in its live session. */
+  continuation?: (error: unknown) => { text: string; reason: string } | undefined;
   /** Hold turn completion and thread ownership until the process group is
    * confirmed dead (TurnProcess). */
   groupCleanup?: boolean;
@@ -1167,7 +1175,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
           }
         };
 
-        let onCompaction: ((params: any) => void) | undefined;
+        let compaction: CompactionObserver | undefined;
         const rpc = attachRpc({
           stdin: child.stdin,
           stdout: child.stdout,
@@ -1183,7 +1191,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
           onNotify: (msg) => {
             if (state.settled) return;
             if (msg.method === "session/update") handleUpdate(msg.params);
-            else if (msg.method === spec.compactionMethod) onCompaction?.(msg.params);
+            else compaction?.notify(msg);
           },
         });
 
@@ -1596,50 +1604,32 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
           if (!state.commands?.has("compact") || state.settled || state.stopping) return false;
           state.compacting = true;
           let running = true;
-          let noStart: ReturnType<typeof setTimeout> | undefined;
           try {
-            // Devin answers end_turn before it starts compacting. Sending
-            // the next prompt then cancels it. Listen before writing, as
-            // several frames can arrive in one read.
-            let heard = false;
-            let finish!: (ok: boolean) => void;
-            const reported = spec.compactionMethod && new Promise<boolean>((resolve) => { finish = resolve; });
-            if (reported) {
-              onCompaction = (params) => {
-                if (params?.sessionId !== id) return;
-                const status = params.status;
-                if (!["started", "completed", "failed", "cancelled"].includes(status)) return;
-                heard = true;
-                clearTimeout(noStart);
-                if (status !== "started") finish(status === "completed");
-              };
-            }
-            const asked = rpc.request("session/prompt", { sessionId: id, prompt: [{ type: "text", text: "/compact" }] });
-            const result = asked.then((done) => {
+            // Subscribe before writing. Notifications and the reply can
+            // arrive in the same read. Both share the compaction limit.
+            const observer = spec.observeCompaction?.(id);
+            compaction = observer;
+            const request = rpc.request("session/prompt", { sessionId: id, prompt: [{ type: "text", text: "/compact" }] });
+            const asked = observer ? request.then((done) => {
               if ((done?.stopReason ?? "end_turn") !== "end_turn") return false;
-              if (!reported) return true;
-              // "Nothing to compact" has no notification. Give the start
-              // a moment after the acknowledgement, then use the handoff.
-              if (!heard && onCompaction) {
-                noStart = setTimeout(() => finish(false), COMMANDS_WAIT_MS);
-                noStart.unref?.();
-              }
-              return Promise.race([reported, settledSignal.then(() => false)]);
-            });
-            result.then(
+              return Promise.race([observer.completed(), settledSignal.then(() => false)]);
+            }) : request;
+            asked.then(
               () => (running = false),
               () => (running = false),
             );
-            if (!(await within(result, "compacting the conversation", spec.name, COMPACT_LIMIT_MS))) return false;
-            if (state.stopping || state.settled) return false;
+            const done: any = await within(asked, "compacting the conversation", spec.name, COMPACT_LIMIT_MS);
+            if (observer) {
+              if (!done || state.stopping || state.settled) return false;
+            } else if (String(done?.stopReason ?? "end_turn") !== "end_turn") return false;
           } catch {
             // one past the limit is still running, on a session about to
             // be left; asked to stop, it spends nothing more there
             if (running) rpc.notify("session/cancel", { sessionId: id });
             return false;
           } finally {
-            clearTimeout(noStart);
-            onCompaction = undefined;
+            compaction?.dispose();
+            compaction = undefined;
             state.compacting = false;
           }
           emit({ ...base(threadId, turnId), type: "context.compacted", trigger: "manual", before: null, after: null });
@@ -1930,9 +1920,19 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
               result = await pending;
               prepared?.settle("accepted");
             } catch (error) {
-              prepared?.settle("uncertain");
-              turn.preparation?.unavailable();
-              throw error;
+              const next = spec.continuation?.(error);
+              if (!next || state.stopping || state.settled || exited || asks.size ||
+                  prepared?.text || prepared?.images.length || !turn.takeRetry?.(next.reason)) {
+                prepared?.settle("uncertain");
+                turn.preparation?.unavailable();
+                throw error;
+              }
+              prepared?.settle("accepted");
+              // Tools from the first attempt cannot make silence an answer.
+              state.tools = 0;
+              result = await rpc.request("session/prompt", {
+                sessionId, prompt: [{ type: "text", text: next.text }],
+              });
             } finally {
               if (!turn.place && !state.stopping) void runPlanProbe(true);
             }
@@ -2091,7 +2091,12 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
           provider: spec.kind,
           // images: handed the turn's pictures, which go on only to an
           // agent whose initialize says it takes them (pictureBlocks)
-          capabilities: { sessionModelSwitch: "in-session", compactsFirst: true, images: true, ...(spec.efforts ? { efforts: spec.efforts } : {}), screens: spec.mcp === false ? NO_SCREENS : ALL_SCREENS },
+          capabilities: {
+            sessionModelSwitch: "in-session", compactsFirst: true, images: true,
+            ...(spec.continuation ? { inSessionRetry: true } : {}),
+            ...(spec.efforts ? { efforts: spec.efforts } : {}),
+            screens: spec.mcp === false ? NO_SCREENS : ALL_SCREENS,
+          },
           sendTurn,
           interruptTurn: async (threadId) => active.get(threadId)?.interrupt(),
           respondToRequest: async (threadId, requestId, decision) => {
@@ -2149,44 +2154,7 @@ export const ACP_SPECS: readonly AcpSpec[] = [
       options: [{ id: "auto", label: "Auto" }],
     },
   },
-  {
-    kind: "devin",
-    name: "Devin",
-    command: "devin",
-    compactionMethod: "_cognition.ai/compaction",
-    args: ["acp"],
-    install:
-      process.platform === "win32"
-        ? "irm https://static.devin.ai/cli/setup.ps1 | iex"
-        : "curl -fsSL https://cli.devin.ai/install.sh | bash",
-    signIn: "run `devin auth login` in a terminal",
-    // `devin acp` reads this before the login `devin auth login` stored
-    keyEnv: ["WINDSURF_API_KEY"],
-    // where that login lives on macOS/Linux and on Windows; one moved by
-    // XDG_DATA_HOME is for the CLI itself to report
-    authFiles: [".local/share/devin/credentials.toml", "AppData/Roaming/devin/credentials.toml"],
-    signInCheck: { args: ["auth", "status"], signedOut: /not logged in/i, signedIn: /logged in/i },
-    // "accept-edits" (its "Code" mode) is where a new ACP session starts;
-    // it asks before shell commands, like Claude Code's acceptEdits here
-    permissionModes: { default: "accept-edits", fullAuto: "bypass" },
-    effortOption: "thought_level",
-    // Devin's no-thinking level is Off here
-    effortValues: { off: "none" },
-    efforts: EFFORTS,
-    // Devin's anchor says Medium even when its separate selector is Max.
-    // Only the lead's words go; a Fusion sidekick keeps its level.
-    modelLabel: (label) => {
-      const split = label.indexOf(" + ");
-      const lead = split < 0 ? label : label.slice(0, split);
-      return lead.replace(/ (?:No Thinking|None|Low|Medium|High|XHigh|Max)(?: Thinking)?$/, "") + (split < 0 ? "" : label.slice(split));
-    },
-    // the account's plan and team settings decide its models
-    probeModels: true,
-    models: {
-      default: "auto",
-      options: [{ id: "auto", label: "Auto" }],
-    },
-  },
+  devin,
   {
     kind: "opencode",
     name: "OpenCode",

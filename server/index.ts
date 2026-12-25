@@ -10171,6 +10171,21 @@ async function startClaimedTurn(
           return;
         }
       }
+      // An adapter that continues a live turn spends the same retry as
+      // recoverTurn. A second failure goes straight to the backup.
+      if (instance.adapter.capabilities.inSessionRetry && !personSource && !ownTry && !goesOn) {
+        const original = turnAsked.get(task.id);
+        if (original?.byYou) sending.takeRetry = (reason) => {
+          const current = store.bot(bot.id);
+          if (!current || current.archivedAt || wheel.heldBy(bot.id) || drain.on || pausedOn(current, selection)) return false;
+          if (turnAsked.get(task.id) !== original || recoveries.has(task.id) || deskRetries.has(task.id) || deskTurns.has(task.id)) return false;
+          recoveries.set(task.id, {
+            asked: original, stage: "retry",
+            tried: [{ selection, at: Date.now(), said: reason }],
+          });
+          return true;
+        };
+      }
       // What an idle compaction sends again later, so its request starts
       // with the same tools and system prompt as this one and reads the
       // cache this turn leaves. Not the words, the transcript, or the
