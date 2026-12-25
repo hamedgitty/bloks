@@ -47,7 +47,9 @@ function everything(dir: string): string {
   let all = "";
   for (const name of readdirSync(dir)) {
     const path = join(dir, name);
-    const st = statSync(path);
+    // a file listed and then gone, a socket a turn just closed, holds nothing
+    const st = statSync(path, { throwIfNoEntry: false });
+    if (!st) continue;
     if (st.isDirectory()) all += everything(path);
     else if (st.isFile() && st.size < 5_000_000) all += readFileSync(path, "latin1");
   }
