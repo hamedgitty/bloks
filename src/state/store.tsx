@@ -1100,6 +1100,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             if (!isProgressText(event.codexText)) rawDispatch({ type: "streamDelta", threadId: event.threadId, delta: event.delta });
           } else if (event.type === "turn.started") {
             applyFrame({ type: "turnStarted", threadId: event.threadId, turnId: typeof event.turnId === "string" ? event.turnId : undefined });
+          } else if (event.type === "context.compacting" && typeof event.turnId === "string" && typeof event.active === "boolean") {
+            rawDispatch({ type: "turnCompacting", threadId: event.threadId, turnId: event.turnId, active: event.active });
           } else if (event.type === "turn.completed") {
             // The streamed text stays until its message lands and takes its
             // place: through the relay the message can come after the end

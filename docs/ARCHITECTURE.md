@@ -1560,6 +1560,10 @@ checks the `codex-speed` feature before offering the choice.
 
 ## Compactions
 
+While Oh My Pi reports automatic compaction for a live prompt, its direct
+chat shows Compaction on the working line. The line returns to the current
+step when the pass ends, the prompt continues, or the turn stops.
+
 Claude Code compacts its own session when it fills, and says so with a
 `compact_boundary` frame; the driver turns that into `context.compacted`,
 which leaves a one-line marker in the conversation. Its numbers are the

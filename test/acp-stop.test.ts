@@ -19,9 +19,9 @@ import { test, type TestContext } from "node:test";
 import type { RuntimeEvent } from "../server/contracts.ts";
 import { ACP_SPECS, acpDriver } from "../server/drivers/acp.ts";
 
-/** An OpenCode whose session/load and session/prompt wait for the test,
+/** An ACP agent whose session/load and session/prompt wait for the test,
  * and whose process can be made to exit as a kill would. */
-async function setup(t: TestContext, options: { fullAuto?: boolean; hold?: string[] } = {}) {
+async function setup(t: TestContext, options: { fullAuto?: boolean; hold?: string[]; kind?: "opencode" | "omp" } = {}) {
   const hold = new Set(["session/prompt", "session/load", ...(options.hold ?? [])]);
   const frames: any[] = [];
   let stdout = new PassThrough();
@@ -54,9 +54,9 @@ async function setup(t: TestContext, options: { fullAuto?: boolean; hold?: strin
   });
   t.mock.method(fs, "appendFileSync", () => {});
   syncBuiltinESMExports();
-  const spec = ACP_SPECS.find((s) => s.kind === "opencode")!;
+  const spec = ACP_SPECS.find((s) => s.kind === (options.kind ?? "opencode"))!;
   const instance = await acpDriver(spec).create({
-    instanceId: "opencode", displayName: "OpenCode", enabled: true, environment: {},
+    instanceId: spec.kind, displayName: spec.name, enabled: true, environment: {},
     config: { cli: "fake-opencode", fullAuto: options.fullAuto ?? false },
   });
   await instance.catalogReady;
@@ -71,7 +71,7 @@ async function setup(t: TestContext, options: { fullAuto?: boolean; hold?: strin
     t.mock.restoreAll();
     syncBuiltinESMExports();
   });
-  const send = (msg: unknown) => stdout.write(JSON.stringify(msg) + "\n");
+  const send = (...messages: unknown[]) => stdout.write(messages.map((msg) => JSON.stringify(msg)).join("\n") + "\n");
   const until = async (done: () => boolean) => {
     for (let i = 0; i < 200 && !done(); i++) await setImmediate();
   };
@@ -155,4 +155,85 @@ test("a stop while full access is being asked for is not a refusal of it", async
   assert.equal(h.ended()?.stopReason, "interrupted");
   assert.equal(h.asked("session/prompt"), undefined);
   assert.equal(h.errors().length, 0, "the stop read as the agent refusing full access");
+});
+
+const compactNotice = (phase: "start" | "end", sessionId: string) => ({
+  jsonrpc: "2.0", method: `_omp/compaction/${phase}`, params: { sessionId },
+});
+const compactionFlags = (events: RuntimeEvent[]) =>
+  events.flatMap((event) => event.type === "context.compacting" ? [event.active] : []);
+
+for (const resumed of [false, true]) {
+  test(`Oh My Pi shows compaction and still streams the reply in a ${resumed ? "resumed" : "fresh"} session`, async (t) => {
+    const h = await setup(t, { kind: "omp" });
+    const sessionId = resumed ? "old-session" : "new-session";
+    await h.instance.adapter.sendTurn({ threadId: "lane", text: "Reply with READY.", ...(resumed ? { resumeCursor: sessionId } : {}) });
+    if (resumed) {
+      await h.until(() => Boolean(h.asked("session/load")));
+      h.send(compactNotice("start", sessionId), { jsonrpc: "2.0", id: h.asked("session/load").id, result: {} });
+    }
+    await h.until(() => Boolean(h.asked("session/prompt")));
+    const prompt = h.asked("session/prompt");
+    h.send(compactNotice("start", "different-session"));
+    assert.deepEqual(compactionFlags(h.events), []);
+    h.send(compactNotice("start", sessionId), compactNotice("start", sessionId));
+    assert.deepEqual(compactionFlags(h.events), [true]);
+    assert.ok(!h.events.some((event) => event.type === "content.delta"));
+
+    if (!resumed) {
+      h.send(compactNotice("end", sessionId));
+      assert.deepEqual(compactionFlags(h.events), [true, false]);
+    }
+    // The resumed agent omits the end notice. Live text still clears the status.
+    h.send({
+      jsonrpc: "2.0", method: "session/update",
+      params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "READY" } } },
+    });
+    assert.deepEqual(compactionFlags(h.events), [true, false]);
+    assert.equal(h.ended(), undefined);
+    h.send({ jsonrpc: "2.0", id: prompt.id, result: { stopReason: "end_turn" } }, compactNotice("start", sessionId));
+    await h.until(() => Boolean(h.ended()));
+    assert.deepEqual(compactionFlags(h.events), [true, false]);
+    assert.deepEqual(h.events.flatMap((event) => event.type === "content.delta" ? [event.delta] : []), ["READY"]);
+    assert.equal(h.ended()?.ok, true);
+    assert.ok(!h.events.some((event) => event.type === "context.compacted" || event.type === "runtime.error"));
+  });
+}
+
+test("stopping Oh My Pi clears compaction and ignores later notifications", async (t) => {
+  const h = await setup(t, { kind: "omp" });
+  await h.instance.adapter.sendTurn({ threadId: "lane", text: "Reply with READY." });
+  await h.until(() => Boolean(h.asked("session/prompt")));
+  const prompt = h.asked("session/prompt");
+  h.send(compactNotice("start", "new-session"));
+  const stopping = h.instance.adapter.interruptTurn("lane");
+  assert.deepEqual(h.asked("session/cancel")?.params, { sessionId: "new-session" });
+  assert.deepEqual(compactionFlags(h.events), [true, false]);
+  h.send(compactNotice("start", "new-session"), { jsonrpc: "2.0", id: prompt.id, result: { stopReason: "cancelled" } });
+  await h.until(() => Boolean(h.ended()));
+  t.mock.timers.tick(3_000);
+  await stopping;
+  assert.deepEqual(compactionFlags(h.events), [true, false]);
+  assert.equal(h.ended()?.stopReason, "interrupted");
+});
+
+test("a new thought or tool clears a compaction without an end notice", async (t) => {
+  const h = await setup(t, { kind: "omp" });
+  const sessionId = "new-session";
+  await h.instance.adapter.sendTurn({ threadId: "lane", text: "Reply with READY." });
+  await h.until(() => Boolean(h.asked("session/prompt")));
+  const prompt = h.asked("session/prompt");
+  h.send(compactNotice("start", sessionId), {
+    jsonrpc: "2.0", method: "session/update",
+    params: { sessionId, update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Thinking" } } },
+  });
+  assert.deepEqual(compactionFlags(h.events), [true, false]);
+  h.send(compactNotice("start", sessionId), {
+    jsonrpc: "2.0", method: "session/update",
+    params: { sessionId, update: { sessionUpdate: "tool_call", toolCallId: "read-fixture", title: "Read a file", status: "in_progress" } },
+  });
+  assert.deepEqual(compactionFlags(h.events), [true, false, true, false]);
+  assert.equal(h.ended(), undefined);
+  h.send({ jsonrpc: "2.0", id: prompt.id, result: { stopReason: "end_turn" } });
+  await h.until(() => Boolean(h.ended()));
 });

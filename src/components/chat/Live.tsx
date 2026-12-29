@@ -184,6 +184,7 @@ export function WorkingLine({
   streaming,
   messages,
   provisioning,
+  compacting,
   speed,
   onStop,
   onOpenTrace,
@@ -194,6 +195,7 @@ export function WorkingLine({
   messages: readonly Message[];
   /** The agent's computer is being set up, which comes before any work. */
   provisioning?: boolean;
+  compacting?: boolean;
   speed?: CodexSpeedStatus;
   onStop: () => void;
   /** Opens this turn's timeline beside the chat; the step and its clock
@@ -221,7 +223,7 @@ export function WorkingLine({
     return () => clearTimeout(timer);
   }, [holding, arrived]);
 
-  const shown = Boolean(provisioning) || workingLineOwed(working, streaming, last, Date.now() - arrived.at);
+  const shown = Boolean(provisioning || (working && compacting)) || workingLineOwed(working, streaming, last, Date.now() - arrived.at);
   const escHint = useEscStops(el, shown && working, now);
 
   // the step: only a call from this turn, so one a crash left open in an
@@ -233,9 +235,11 @@ export function WorkingLine({
   const call = runningCall(messages.slice(start));
   const step = provisioning
     ? t("live.settingUp")
-    : streaming
-      ? t("live.writing")
-      : ((call?.tool && stepWords(call.tool)) ?? t("live.working"));
+    : compacting
+      ? t("traceParts.kind.compaction")
+      : streaming
+        ? t("live.writing")
+        : ((call?.tool && stepWords(call.tool)) ?? t("live.working"));
   const fast = working && showsSpeedStatus(speed) ? speed : undefined;
   const opens = Boolean(onOpenTrace && working && !provisioning);
   const Opener = opens ? "button" : "span";

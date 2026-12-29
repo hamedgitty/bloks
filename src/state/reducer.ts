@@ -1078,6 +1078,7 @@ export interface AppState {
   /** The turn last seen starting in each thread, by its id, so the end of
    * an earlier one heard late does not end the one running now. */
   liveTurns: Record<string, string>;
+  compacting: Record<string, string>;
   /** Agents whose open conversation changed with no transcript to show
    * for it, as when a lane is opened on another device: the lane, by
    * agent, whose messages the store is asking for. */
@@ -1190,6 +1191,7 @@ export type Action =
   | { type: "streamDelta"; threadId: string; delta: string }
   | { type: "streamClear"; threadId: string; onlyIfSettled?: boolean }
   | { type: "turnStarted"; threadId: string; turnId?: string }
+  | { type: "turnCompacting"; threadId: string; turnId: string; active: boolean }
   | { type: "turnSettled"; threadId: string; turnId?: string }
   /** The event stream came back without the frames it missed (hello
    * with resumed: false), so what it was in the middle of is stale. */
@@ -1368,7 +1370,7 @@ export function reducer(state: AppState, action: Action): AppState {
       // the agents right. A reply landing a second time would otherwise
       // clear the next turn's words as they stream.
       const caught = action.after.reduce(reducer, listed);
-      return { ...caught, streaming: state.streaming, settledTurns: state.settledTurns, liveTurns: state.liveTurns };
+      return { ...caught, streaming: state.streaming, settledTurns: state.settledTurns, liveTurns: state.liveTurns, compacting: state.compacting };
     }
     case "earlierLoaded": {
       const prepend = <T extends { messages: Message[]; olderMessages?: number }>(t: T): T => {
@@ -1693,22 +1695,40 @@ export function reducer(state: AppState, action: Action): AppState {
       const { [action.threadId]: _, ...rest } = state.streaming;
       return { ...state, streaming: rest };
     }
+    case "turnCompacting": {
+      const { threadId, turnId, active } = action;
+      const compactingTurn = state.compacting[threadId];
+      const knownTurn = state.liveTurns[threadId] ?? compactingTurn;
+      if (state.settledTurns[threadId] || (knownTurn && knownTurn !== turnId) || !!compactingTurn === active) return state;
+      if (active) {
+        // A window can attach during a turn. In that case the server's
+        // working lane is known before this window has seen a turn ID.
+        if (!knownTurn && !state.bots.some((bot) => bot.tasks
+          ? bot.tasks.some((task) => task.id === threadId && task.state === "working")
+          : bot.threadId === threadId && bot.busy)) return state;
+        return { ...state, compacting: { ...state.compacting, [threadId]: turnId } };
+      }
+      const { [threadId]: _, ...compacting } = state.compacting;
+      return { ...state, compacting };
+    }
     case "turnStarted": {
       const { [action.threadId]: _, ...settledTurns } = state.settledTurns;
       // a turn with no id of its own leaves nothing to tell its end from
       // an earlier one's, so whatever ends next ends it
       const { [action.threadId]: _earlier, ...others } = state.liveTurns;
       const liveTurns = action.turnId ? { ...others, [action.threadId]: action.turnId } : others;
-      return laneTurn({ ...state, settledTurns, liveTurns }, action.threadId, true);
+      const { [action.threadId]: _compacting, ...compacting } = state.compacting;
+      return laneTurn({ ...state, settledTurns, liveTurns, compacting }, action.threadId, true);
     }
     case "turnSettled": {
       // An earlier turn's end, heard after a newer one began, ends nothing:
       // the newer one is still running. One with no id (an engine rebuilt
       // under it) ends whatever runs.
-      const live = state.liveTurns[action.threadId];
+      const live = state.liveTurns[action.threadId] ?? state.compacting[action.threadId];
       if (action.turnId && live && live !== action.turnId) return state;
       const { [action.threadId]: _, ...liveTurns } = state.liveTurns;
-      return laneTurn({ ...state, settledTurns: { ...state.settledTurns, [action.threadId]: true }, liveTurns }, action.threadId, false);
+      const { [action.threadId]: _compacting, ...compacting } = state.compacting;
+      return laneTurn({ ...state, settledTurns: { ...state.settledTurns, [action.threadId]: true }, liveTurns, compacting }, action.threadId, false);
     }
     case "streamRestarted":
       // Whatever was streaming when the line dropped finished or moved on
@@ -1717,7 +1737,7 @@ export function reducer(state: AppState, action: Action): AppState {
       // next turn's words were added to the end of it. A computer being
       // set up may have finished unseen too. Cleared here rather than in
       // hydrate, which also follows an archive, mid-turn for everyone else.
-      return { ...state, streaming: {}, settledTurns: {}, liveTurns: {}, provisioning: {} };
+      return { ...state, streaming: {}, settledTurns: {}, liveTurns: {}, compacting: {}, provisioning: {} };
     case "screenFrame":
       return {
         ...state,
@@ -1952,6 +1972,7 @@ export const initialState: AppState = {
   streaming: {},
   settledTurns: {},
   liveTurns: {},
+  compacting: {},
   laneLoads: {},
   screens: {},
   roomPeople: {},

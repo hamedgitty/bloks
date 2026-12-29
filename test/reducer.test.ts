@@ -257,6 +257,45 @@ test("a stream that comes back without what it missed drops the half-said reply"
   assert.equal(state.streaming["t-a"], "Next", "the next turn's words joined the old partial");
 });
 
+test("compaction belongs to the live turn and clears when it is replaced or settled", () => {
+  const threadId = "t-a";
+  const active = { type: "turnCompacting", threadId, turnId: "first", active: true } as const;
+  let state = withState({ bots: [bot("a"), bot("b")] });
+  state = reducer(state, { type: "turnStarted", threadId, turnId: "first" });
+  state = reducer(state, active);
+  assert.deepEqual(state.compacting, { [threadId]: "first" });
+  assert.equal(reducer(state, { ...active, threadId: "t-b" }), state);
+  assert.equal(reducer(state, { ...active, turnId: "earlier", active: false }), state);
+
+  const finishedPass = reducer(state, { ...active, active: false });
+  assert.deepEqual(finishedPass.compacting, {});
+  assert.equal(finishedPass.liveTurns[threadId], "first");
+  const replaced = reducer(state, { type: "turnStarted", threadId, turnId: "second" });
+  assert.deepEqual(replaced.compacting, {});
+  const settled = reducer(state, { type: "turnSettled", threadId, turnId: "first" });
+  assert.deepEqual(settled.compacting, {});
+  assert.equal(reducer(settled, active), settled);
+  assert.deepEqual(reducer(state, { type: "streamRestarted" }).compacting, {});
+});
+
+test("a working lane hydrated mid-turn can show a later compaction", () => {
+  const threadId = "t-a";
+  const active = { type: "turnCompacting", threadId, turnId: "running", active: true } as const;
+  const before = withState({ bots: [bot("a", { busy: true }), bot("b")] });
+  const reset = reducer(before, { type: "streamRestarted" });
+  const hydrated = reducer(reset, { type: "hydrate", bots: before.bots });
+  assert.equal(reducer(hydrated, { ...active, threadId: "t-b" }), hydrated);
+  const showing = reducer(hydrated, active);
+  assert.deepEqual(showing.compacting, { [threadId]: "running" });
+  assert.equal(reducer(showing, { ...active, turnId: "earlier", active: false }), showing);
+  assert.equal(reducer(showing, { type: "turnSettled", threadId, turnId: "earlier" }), showing);
+  const after = reducer(showing, { type: "hydrate", bots: before.bots, after: [
+    { type: "turnStarted", threadId, turnId: "earlier" },
+  ] });
+  assert.deepEqual(after.compacting, showing.compacting);
+  assert.deepEqual(reducer(after, { ...active, active: false }).compacting, {});
+});
+
 test("the reducer never mutates the state it was given", () => {
   const before = withState({ bots: [bot("a")] });
   const snapshot = JSON.stringify(before);

@@ -1167,11 +1167,30 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
           }
         };
 
+        let livePromptId: number | null = null;
+        let nativeCompacting = false;
+        const setNativeCompacting = (active: boolean) => {
+          if (nativeCompacting === active) return;
+          nativeCompacting = active;
+          emit({ ...base(threadId, turnId), type: "context.compacting", active });
+        };
+        const endNativeCompaction = () => {
+          livePromptId = null;
+          setNativeCompacting(false);
+        };
+
         const rpc = attachRpc({
           stdin: child.stdin,
           stdout: child.stdout,
           onFrame: (msg, dir) => {
             if (dir === "in" && !state.settled) lastSign = Date.now();
+            if (spec.kind === "omp") {
+              if (dir === "out" && state.live && msg.method === "session/prompt") livePromptId = msg.id;
+              // A notification can follow the reply in the same stdout chunk,
+              // before the awaiting turn gets a chance to settle.
+              if (dir === "in" && livePromptId !== null && msg.id === livePromptId &&
+                  (msg.result !== undefined || msg.error !== undefined)) endNativeCompaction();
+            }
             appendNative(threadId, { dir, source: `${spec.kind}.acp`, msg: dir === "out" ? withoutPictures(msg) : msg }, undefined, hiddenTokens);
           },
           onRequest: (msg) => {
@@ -1183,6 +1202,10 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
           onNotify: (msg) => {
             if (state.settled) return;
             if (msg.method === "session/update") handleUpdate(msg.params);
+            else if (livePromptId !== null && !state.stopping && sessionId && msg.params?.sessionId === sessionId) {
+              if (msg.method === "_omp/compaction/start") setNativeCompacting(true);
+              if (msg.method === "_omp/compaction/end") setNativeCompacting(false);
+            }
           },
         });
 
@@ -1215,6 +1238,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
           if (state.settled) return settleDone;
           if (interruptDone) return interruptDone;
           state.stopping = true;
+          endNativeCompaction();
           for (const finish of [...asks.values()]) finish("deny", "Bloks: the turn was stopped", "turn-ended");
           const cancelling = cancellingSession();
           if (cancelling && !exited) rpc.notify("session/cancel", { sessionId: cancelling });
@@ -1306,6 +1330,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
         const settle = (ok: boolean, stopReason: string | null, graceful = false): Promise<void> => {
           if (state.settled) return settleDone;
           state.settled = true;
+          endNativeCompaction();
           settleStarted?.();
           if (watch) clearInterval(watch);
           for (const finish of [...asks.values()]) finish("deny", "Bloks: the turn ended", "turn-ended");
@@ -1531,14 +1556,17 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
               const text = update.content?.type === "text" ? String(update.content.text ?? "") : "";
               if (!text) break;
               if (spec.statusText?.test(text.trim())) break;
+              setNativeCompacting(false);
               state.text += text;
               emit({ ...base(threadId, turnId), type: "content.delta", streamKind: "assistant_text", delta: text });
               break;
             }
             case "agent_thought_chunk":
+              setNativeCompacting(false);
               emit({ ...base(threadId, turnId), type: "item.updated", itemType: "reasoning", tokens: null });
               break;
             case "tool_call":
+              setNativeCompacting(false);
               handleToolCall(update);
               break;
             case "tool_call_update":

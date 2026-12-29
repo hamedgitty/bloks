@@ -1692,6 +1692,7 @@ export function ChatView({ bot }: { bot: Bot }) {
             streaming={streaming}
             messages={said}
             provisioning={provisioning}
+            compacting={working && !openLane?.room && !!state.compacting[laneId]}
             speed={openLane?.codexDispatch}
             onStop={() => dispatch({ type: "interrupt", botId: bot.id })}
             onOpenTrace={() => openTrace({})}

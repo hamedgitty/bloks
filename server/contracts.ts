@@ -100,6 +100,7 @@ export type RuntimeEvent = RuntimeEventBase &
     | { type: "commands.updated"; cwd: string | null; catalog: import("./agent-commands.ts").ClaudeCatalog }
     | { type: "session.exited"; reason?: string }
     | { type: "turn.started" }
+    | { type: "context.compacting"; active: boolean }
     /** The Codex speed a turn is running at, said once its thread is open. */
     | { type: "codex.speed"; choice: import("./codex-speed.ts").CodexSpeedChoice; configuredTier: string | null; actualTier: null }
     | {
