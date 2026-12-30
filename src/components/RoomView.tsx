@@ -95,8 +95,8 @@ import { RoomRename } from "./room/RoomRename";
 import { RoomAgentsDialog } from "./room/RoomAgentsDialog";
 import { formatList, t } from "@/lib/i18n";
 import { FileText, Globe, PanelRight } from "@/components/icons";
-import { SideDock, type DockPane } from "./dock/SideDock";
-import { MiniDock } from "./dock/MiniDock";
+import type { DockPane } from "./dock/SideDock";
+import { RoomDock } from "./room/RoomDock";
 import { useExtensionsPane } from "./extensions/ExtensionDock";
 import { FilesPanel } from "./dock/FilesPanel";
 import { createPortal } from "react-dom";
@@ -104,7 +104,7 @@ import { useTitlebarSlot } from "@/lib/titlebarSlot";
 import { DockHostContext, type DockHost } from "./dock/context";
 import { DockedBrowser, MiniBrowser, MiniViewport, showPage, useBrowserState, useBrowserWhere, useMiniAspect } from "./browser/BrowserPanel";
 import { tabLabel } from "@/lib/appBrowser";
-import { DOCK_SIDE_BY_SIDE, dock, placeIn, roomKey, useDockState } from "@/lib/dock";
+import { chosenAgent, DOCK_PANELS, DOCK_SIDE_BY_SIDE, dock, placeIn, roomAgentKey, roomKey, useDockState } from "@/lib/dock";
 import { browserStatus, pageOpen, strongest, teammateActive, TEAMMATE_MS, type DockStatus } from "@/lib/dockActivity";
 import { inThread, orderTopics, topicCounts, topicPowers, topicState, type RoomTopic, type TopicState } from "@/lib/roomTopics";
 import { NewTopicDialog, TopicBar, TopicPanel } from "./room/RoomTopics";
@@ -1092,9 +1092,15 @@ export function RoomView({ blok }: { blok: Blok }) {
   // The topic's context, documents opened here and the browser, in one
   // column. Never opened by an agent's work in a room: several agents at
   // once would pull it back and forth. Only what the person does opens it.
-  const dockKey = roomKey(blok.id);
+  // Its row of faces shows one agent's own tools instead of the room's
+  // (room/RoomDock.tsx), when the person picks one.
+  const dockState = useDockState();
+  const ownKey = roomKey(blok.id);
+  const ownPlace = placeIn(dockState, ownKey);
+  const toolsOf = chosenAgent(ownPlace, answering.map((m) => m.id));
+  const dockKey = toolsOf ? roomAgentKey(blok.id, toolsOf) : ownKey;
   useEffect(() => dock.setCurrent(dockKey), [dockKey]);
-  const dockPlace = placeIn(useDockState(), dockKey);
+  const dockPlace = placeIn(dockState, dockKey);
   const browserState = useBrowserState();
   const browserWhere = useBrowserWhere();
   const [chatLinksIn] = useChatLinksIn();
@@ -1102,7 +1108,12 @@ export function RoomView({ blok }: { blok: Blok }) {
   const browserMiniAspect = useMiniAspect();
   const pageInFront = browserState?.tabs.find((tab) => tab.id === browserState.activeTabId);
   const dockHost: DockHost = {
-    openDoc: (doc) => dock.openDoc(dockKey, doc),
+    // among the files of the agent whose tools are showing when it is that
+    // agent's, and in the room's own documents otherwise
+    openDoc: (doc) => {
+      if (doc.botId !== toolsOf && toolsOf) dock.chooseAgent(blok.id, null);
+      dock.openDoc(doc.botId === toolsOf ? dockKey : ownKey, doc);
+    },
     // in the dock only where its browser can open the page and the person
     // has not chosen their own browser for links (GitHub 539)
     openLink: linksOpenInDock(browserWhere, chatLinksIn) ? (url) => void showPage(url, browserState?.tabs) : null,
@@ -1111,17 +1122,15 @@ export function RoomView({ blok }: { blok: Blok }) {
     by === "owner" ? t("forumLens.you") : by.startsWith("agent:") ? (members.find((b) => `agent:${b.id}` === by)?.name ?? t("common.anAgent")) : personName(by);
   // the running extensions' panels, as one more panel of the dock
   const extensionsPane = useExtensionsPane();
+  // the topic on screen working or waiting, or another person typing in
+  // the room
+  const topicStatus = strongest(topic ? topicDot[topicStates.get(topic.id) ?? "idle"] : null, typingNow ? "teammate" : null);
   const dockPanes: DockPane[] = [
     {
       id: "topic",
       label: t("roomTopics.panel.label"),
       icon: <MessagesSquare size={15} />,
-      // the topic on screen working or waiting, or another person typing
-      // in the room
-      status: strongest(
-        topic ? topicDot[topicStates.get(topic.id) ?? "idle"] : null,
-        typingNow ? "teammate" : null,
-      ),
+      status: topicStatus,
       render: () => (
         <TopicPanel
           blok={blok}
@@ -1145,7 +1154,7 @@ export function RoomView({ blok }: { blok: Blok }) {
       label: t("dock.docs.label"),
       icon: <FileText size={15} />,
       keepAlive: true,
-      render: (shown) => <FilesPanel placeKey={dockKey} place={dockPlace} shown={shown} />,
+      render: (shown) => <FilesPanel placeKey={ownKey} place={ownPlace} shown={shown} />,
     },
     ...(browserHere
       ? [
@@ -1168,16 +1177,17 @@ export function RoomView({ blok }: { blok: Blok }) {
       id: "canvas",
       label: t("dock.canvas.label"),
       icon: <Shapes size={15} />,
-      render: (shown: boolean) => <CanvasPanel placeKey={dockKey} place={dockPlace} shown={shown} />,
+      render: (shown: boolean) => <CanvasPanel placeKey={ownKey} place={ownPlace} shown={shown} />,
     },
     ...(extensionsPane ? [extensionsPane] : []),
   ];
   // A topic picked opens its context in the dock, where there is room for
-  // both; on a narrow window the thread alone changes.
+  // both; on a narrow window the thread alone changes, and with an
+  // agent's tools in the dock they stay.
   const pickTopic = (id: string | null) => {
     setTopicId(id);
     pinned.current = true;
-    if (id && window.innerWidth >= DOCK_SIDE_BY_SIDE + 320) dock.show(dockKey, "topic");
+    if (id && !toolsOf && window.innerWidth >= DOCK_SIDE_BY_SIDE + 320) dock.show(ownKey, "topic");
   };
 
   const answers = answersOf(blok);
@@ -1297,6 +1307,7 @@ export function RoomView({ blok }: { blok: Blok }) {
 
   const titleSlot = useTitlebarSlot();
   const [dockHead, setDockHead] = useState<HTMLDivElement | null>(null);
+  const [miniSlot, setMiniSlot] = useState<HTMLDivElement | null>(null);
   const [folderOpen, setFolderOpen] = useState(false);
   const [calling, setCalling] = useState(false);
   const voiced = answering.filter((m) => m.voice).length;
@@ -1386,7 +1397,7 @@ export function RoomView({ blok }: { blok: Blok }) {
             <Button
               variant="ghost"
               size="icon"
-              onClick={() => dock.toggle(dockKey, dockPanes.map((p) => p.id))}
+              onClick={() => dock.toggle(dockKey, toolsOf ? DOCK_PANELS : dockPanes.map((p) => p.id))}
               className={cn(dockPlace.open && "bg-accent text-foreground")}
               aria-label={t("dock.toggle")}
               aria-pressed={dockPlace.open}
@@ -1569,7 +1580,8 @@ export function RoomView({ blok }: { blok: Blok }) {
         />
       )}
       <JumpToLatest show={away && lens === "stream" && !fresh} fresh={freshBelow} onJump={toLatest} />
-      <MiniDock key={`${blok.id}:mini`} placeKey={dockKey} panes={dockPanes} />
+      {/* panels minimized out of the dock float here (room/RoomDock.tsx) */}
+      <div ref={setMiniSlot} className="pointer-events-none absolute inset-0 z-20" />
       </div>
 
       <RoomComposer
@@ -1621,7 +1633,16 @@ export function RoomView({ blok }: { blok: Blok }) {
         onQuote={setReplyTo}
       />
       </div>
-      <SideDock key={`${blok.id}:right`} canMove={false} placeKey={dockKey} panes={dockPanes} headSlot={titleSlot ? dockHead : null} />
+      <RoomDock
+        key={`${blok.id}:right`}
+        blok={blok}
+        agents={byLead(answering, lead)}
+        chosen={toolsOf}
+        panes={dockPanes}
+        status={topicStatus}
+        headSlot={titleSlot ? dockHead : null}
+        miniSlot={miniSlot}
+      />
       </div>
       </DockHostContext.Provider>
       {topicDialog && (

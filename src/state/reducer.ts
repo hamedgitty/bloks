@@ -911,6 +911,9 @@ export interface Blok {
   topics?: import("../../server/room-topics.ts").RoomTopic[];
   /** The owner lets the lead move people's messages into topics. */
   leadRoutes?: boolean;
+  /** Shared, or once shared: the conversation each agent works in here, by
+   * agent (server/bloks.ts). */
+  lanes?: Record<string, string>;
 }
 
 /** A New room dialog filled in before it opens: a room's team, ready to

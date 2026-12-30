@@ -41,9 +41,10 @@ const STATUS_WORDS: Record<string, MessageKey> = {
 
 /** The conversation's changed files, asked for again whenever `round`
  * moves (a turn's card arrived or was undone) and while the panel shows. */
-export function useLaneChanges(threadId: string, round: string, shown: boolean): ChangedFile[] | null {
+export function useLaneChanges(threadId: string | null, round: string, shown: boolean): ChangedFile[] | null {
   const [files, setFiles] = useState<{ threadId: string; files: ChangedFile[] } | null>(null);
   useEffect(() => {
+    if (!threadId) return;
     let live = true;
     api(`/api/threads/${threadId}/changes`)
       .then((r: { changes?: ChangedFile[] }) => live && setFiles({ threadId, files: Array.isArray(r.changes) ? r.changes : [] }))
@@ -52,7 +53,7 @@ export function useLaneChanges(threadId: string, round: string, shown: boolean):
       live = false;
     };
   }, [threadId, round, shown]);
-  return files?.threadId === threadId ? files.files : null;
+  return threadId && files?.threadId === threadId ? files.files : null;
 }
 
 function Counts({ added, removed }: { added?: number | null; removed?: number | null }) {

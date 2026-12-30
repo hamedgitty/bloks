@@ -4301,6 +4301,27 @@ names and ids that are ids; the page is `DockWindow.tsx`, read back by
 `src/lib/dockWindow.ts`), and a terminal in the terminal's own window;
 the browser and the computer draw over the window they belong to.
 
+**A room's agents.** Under a room's dock tabs is a row of faces
+(`src/components/room/RoomDock.tsx`): the room itself, then every agent
+that can answer in it. Choosing one shows that agent's own tools, the
+panels its chat's dock has (`useAgentPanes`,
+`src/components/dock/agentPanes.tsx`, one list for both); choosing the
+room goes back to its topic, documents and canvas. Each face carries the
+dock's dot (`agentStatus`, `src/lib/roomDock.ts`): orange while a card of
+its in this room is unanswered or it is held in the browser, blue while it
+takes a turn here. Only the person changes whose tools show: an agent
+starting work lights its dot and moves nothing. The choice is kept with
+the room's place (`agent`, `chooseAgent`), and each agent has a place of
+its own there (`room:<id>/<agent>`, still a room's key, so `mayReveal` and
+`mayShow` refuse it); a room and its agents count once toward the
+conversations remembered. Changes and the timeline are read from the
+conversation the agent works in for this room (`laneInRoom`): the one
+speaking there, or the one open on the agent; in a shared room only the
+conversation made for it, and before there is one neither panel is
+offered. The row is one stop for the Tab key, the arrows, Home and End
+move along it, and Enter chooses. A member's app has no dock, and
+`server/member-access.ts` refuses every route these panels ask.
+
 **Strips past their room.** A pane's tabs and the conversation's tabs
 scroll sideways when they run past their room, with no scrollbar drawn;
 the side with more to see fades out (`fadeMask`, `src/lib/fadeScroll.ts`,

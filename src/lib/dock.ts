@@ -13,7 +13,9 @@
 //   per conversation   whether the dock is open, which panel it shows, and
 //                      the documents open in it, so going back to a chat
 //                      finds its references where they were. A room is
-//                      one conversation for this.
+//                      one conversation for this, and so is each agent's
+//                      own tools inside it (roomAgentKey): the room keeps
+//                      which of them its dock shows.
 //   per device         the dock's width, as the sidebar's is: how much of
 //                      the window it should take depends on the screen.
 //
@@ -107,6 +109,9 @@ export interface DockPlace {
   /** The canvas the Canvas panel shows here, by id; none until one is
    * picked, when the panel lists them. */
   canvas?: string;
+  /** In a room's own place: the agent whose tools its dock shows, by id,
+   * as the person last chose. None is the room itself. */
+  agent?: string;
   /** When it was last touched, so the oldest are forgotten first. */
   at: number;
 }
@@ -201,7 +206,13 @@ export const docId = (botId: string, name: string) => `${botId}/${name}`;
 /** The key a conversation is remembered by. */
 export const chatKey = (botId: string, laneId: string) => `chat:${botId}:${laneId}`;
 export const roomKey = (roomId: string) => `room:${roomId}`;
+/** One agent's own tools in a room's dock. Still a room's key, so nothing
+ * an agent does ever opens it (mayReveal, mayShow). */
+export const roomAgentKey = (roomId: string, botId: string) => `${roomKey(roomId)}/${botId}`;
 export const isRoomKey = (key: string) => key.startsWith("room:");
+/** The conversation a key belongs to: a room, for each of its agents'
+ * tools as well. */
+const conversationOf = (key: string) => (isRoomKey(key) ? key.split("/")[0] : key);
 
 export function placeIn(state: DockState, key: string): DockPlace {
   return state.places[key] ?? EMPTY_PLACE;
@@ -212,12 +223,18 @@ function withPlace(state: DockState, key: string, change: (place: DockPlace) => 
   return { ...state, places: forgetOldest({ ...state.places, [key]: next }) };
 }
 
-/** The places past the cap, least recently touched first, forgotten. */
+/** The places past the cap, least recently touched first, forgotten. A
+ * room and its agents' tools count once and go together, so a room of
+ * twelve never pushes twelve chats out. */
 function forgetOldest(places: Record<string, DockPlace>): Record<string, DockPlace> {
-  const keys = Object.keys(places);
-  if (keys.length <= MAX_PLACES) return places;
-  const kept = keys.sort((a, b) => places[b].at - places[a].at).slice(0, MAX_PLACES);
-  return Object.fromEntries(kept.map((k) => [k, places[k]]));
+  const touched = new Map<string, number>();
+  for (const [key, place] of Object.entries(places)) {
+    const whose = conversationOf(key);
+    touched.set(whose, Math.max(touched.get(whose) ?? 0, place.at));
+  }
+  if (touched.size <= MAX_PLACES) return places;
+  const kept = new Set([...touched].sort((a, b) => b[1] - a[1]).slice(0, MAX_PLACES).map(([key]) => key));
+  return Object.fromEntries(Object.entries(places).filter(([key]) => kept.has(conversationOf(key))));
 }
 
 /** Open on a panel. Asking again for the one shown keeps it shown: the
@@ -361,6 +378,32 @@ export function toggleDock(state: DockState, key: string, offered: readonly Dock
   const onRight = tabsOn(place, "right").filter((p) => offered.includes(p));
   const panel = place.panel && onRight.includes(place.panel) ? place.panel : (onRight[onRight.length - 1] ?? null);
   return withPlace(state, key, (p) => withPane(p, "right", { open: true, panel }), now);
+}
+
+/**
+ * Whose tools a room's dock shows: an agent's own, or the room's (null).
+ * Only the person chooses, from the dock's row of faces, so the dock is
+ * open while they do, and what they chose opens where they left it: on
+ * the tab last in front, or on the list of what it can show. The room
+ * remembers the choice, and each keeps its own tabs.
+ */
+export function chooseAgent(state: DockState, roomId: string, botId: string | null, now = Date.now()): DockState {
+  const chosen = withPlace(state, roomKey(roomId), ({ agent: _was, ...p }) => (botId ? { ...p, agent: botId } : p), now);
+  return withPlace(
+    chosen,
+    botId ? roomAgentKey(roomId, botId) : roomKey(roomId),
+    (p) => {
+      const onRight = tabsOn(p, "right");
+      return withPane(p, "right", { open: true, panel: p.panel && onRight.includes(p.panel) ? p.panel : (onRight[onRight.length - 1] ?? null) });
+    },
+    now,
+  );
+}
+
+/** The agent a room's dock is on, while it is still one of these. One who
+ * left the room, or was archived, gives the dock back to the room. */
+export function chosenAgent(place: DockPlace, agentIds: readonly string[]): string | null {
+  return place.agent && agentIds.includes(place.agent) ? place.agent : null;
 }
 
 /** A panel that went away (a terminal moved out of the dock): if it was
@@ -577,6 +620,8 @@ export function parseDock(raw: string | null, width: string | null, legacyWidth:
     const right = panel && !placed.sides?.[panel] ? panel : null;
     const minimized = cleanMinimized(v.minimized, tabs);
     const canvas = typeof v.canvas === "string" && /^cv-[a-z0-9]{8,32}$/.test(v.canvas) ? v.canvas : null;
+    // only a room's own place says whose tools it is on
+    const agent = key === conversationOf(key) && isRoomKey(key) && typeof v.agent === "string" && /^[\w-]{1,64}$/.test(v.agent) ? v.agent : null;
     places[key] = {
       open: v.open === true && right !== null,
       panel: right,
@@ -587,6 +632,7 @@ export function parseDock(raw: string | null, width: string | null, legacyWidth:
       ...placed,
       ...(minimized.length ? { minimized } : {}),
       ...(canvas ? { canvas } : {}),
+      ...(agent ? { agent } : {}),
     };
   }
   const n = Number(width ?? legacyWidth);
@@ -787,6 +833,9 @@ export const dock = {
   moveMini: (key: string, panel: DockPanel, corner: DockCorner) => commit(moveMini(read(), key, panel, corner)),
   /** A tab moved to another side, by the person. */
   move: (key: string, panel: DockPanel, side: DockSide) => byPerson(key, moveTab(read(), key, panel, side), panel),
+  /** Whose tools a room's dock shows, by the person: an agent's, or the
+   * room's own (null). */
+  chooseAgent: (roomId: string, botId: string | null) => commit(chooseAgent(read(), roomId, botId)),
   /** A side pane's width (left) or height (top, bottom), on this device. */
   setSize: (side: OtherSide, size: number) => commit({ ...read(), sizes: { ...read().sizes, [side]: size } }),
   drop: (key: string, panel: DockPanel) => byPerson(key, dropPanel(read(), key, panel)),

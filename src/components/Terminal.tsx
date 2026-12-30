@@ -465,6 +465,7 @@ export function TerminalPanel({
   askNew = 0,
   focusNonce = 0,
   flat = false,
+  onFill,
 }: {
   botId: string;
   botName: string;
@@ -479,6 +480,9 @@ export function TerminalPanel({
   /** In the side dock, whose strip draws each shell as a tab of its own:
    * no strip here, only the menu, floating over the screen. */
   flat?: boolean;
+  /** What the fill key does where the terminal has no layout of its own to
+   * change: a room's dock, which expands. */
+  onFill?: () => void;
 }) {
   const { list, lost, register } = useTerminalStream(botId);
   const [layout, setLayout] = useTerminalLayout();
@@ -645,8 +649,8 @@ export function TerminalPanel({
 
   // The keys, while the panel is open. ⌃` itself belongs to the
   // conversation, which is what shows and hides this.
-  const keys = useRef({ newTab, closeTab, select, ids, current, mode, setLayout });
-  keys.current = { newTab, closeTab, select, ids, current, mode, setLayout };
+  const keys = useRef({ newTab, closeTab, select, ids, current, mode, setLayout, onFill });
+  keys.current = { newTab, closeTab, select, ids, current, mode, setLayout, onFill };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
@@ -670,7 +674,10 @@ export function TerminalPanel({
       else if (chord === "next" || chord === "previous") {
         const next = stepTab(k.ids, k.current?.id ?? null, chord === "next" ? 1 : -1);
         if (next) k.select(next);
-      } else if (chord === "fill") k.setLayout((l) => arrangeTerminal(l, "fill"));
+      } else if (chord === "fill") {
+        if (k.onFill) k.onFill();
+        else k.setLayout((l) => arrangeTerminal(l, "fill"));
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

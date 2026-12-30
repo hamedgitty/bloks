@@ -11,8 +11,6 @@ import { Search } from "@/components/icons";
 import { ChevronUp } from "@/components/icons";
 import { ChevronDown } from "@/components/icons";
 import { Loader2 } from "@/components/icons";
-import { Monitor } from "@/components/icons";
-import { SquareTerminal } from "@/components/icons";
 import { X } from "@/components/icons";
 import { api, useStore, laneHasMessages, openLaneWorking, type Bot, type Message } from "@/state/store";
 import { useStreaming } from "@/state/streams";
@@ -22,26 +20,17 @@ import { MessageComponent } from "./Gallery";
 import { GenUiHost } from "./genui/host";
 import { Composer } from "./Composer";
 import { useTerminalDock } from "./terminal/TerminalDock";
-import { showTerminalTab, useTerminalTabs } from "./Terminal";
-import { act as browserAct, BrowsingOnMac, DockedBrowser, MiniBrowser, MiniViewport, showPage, useMiniAspect, useBrowserReveal, useBrowserState, useBrowserWhere, useTabScope } from "./browser/BrowserPanel";
-import { Activity, Bot as BotIcon, Eraser, FileDiff, Folder, Globe, Hourglass, PanelRight, Phone, Plus, Settings } from "@/components/icons";
-import { focusedSide, SideDock, toggleExpand, type DockPane } from "./dock/SideDock";
+import { showTerminalTab } from "./Terminal";
+import { BrowsingOnMac, showPage, useBrowserReveal, useBrowserState, useBrowserWhere } from "./browser/BrowserPanel";
+import { Eraser, PanelRight, Phone, Plus, Settings } from "@/components/icons";
+import { focusedSide, SideDock, toggleExpand } from "./dock/SideDock";
 import { MiniDock } from "./dock/MiniDock";
 import { useDockExpanded } from "@/lib/dockActions";
-import { useExtensionsPane } from "./extensions/ExtensionDock";
-import { FilesPanel } from "./dock/FilesPanel";
-import { CanvasPanel } from "./canvas/CanvasPanel";
-import { Shapes } from "@/components/icons";
-import { ChangesPanel, useLaneChanges } from "./dock/ChangesPanel";
-import { TasksPanel, useBackgroundTasks } from "./dock/TasksPanel";
-import { runningCount } from "@/lib/backgroundTasks";
+import { useAgentPanes } from "./dock/agentPanes";
 import { DockHostContext, type DockHost } from "./dock/context";
-import { ComputerPanel } from "./ComputerPanel";
 import { chatKey, dock, DOCK_SIDES, minimizedIn, paneOf, placeIn, shownAnywhere, sideOf, useDockFocus, useDockState, type DockPanel } from "@/lib/dock";
-import { browserStatus, computerStatus, pageOpen, currentTurn, strongest, tabsInScope, turnComputerUse } from "@/lib/dockActivity";
-import { tabLabel } from "@/lib/appBrowser";
+import { currentTurn, turnComputerUse } from "@/lib/dockActivity";
 import { dockChord, expandChord, panelChord } from "@/lib/dockKeys";
-import { changesRound, changeTotals, totalsLabel } from "@/lib/laneChanges";
 import { moveTerminal } from "@/lib/terminalLayout";
 import { stepTab, terminalChord } from "@/lib/terminalTabs";
 import { closeRefusal, conversationChord, keysOwner, keysWhere, type ConversationChord } from "@/lib/conversationKeys";
@@ -64,7 +53,6 @@ import { SecretCard } from "./SecretCard";
 import { ChangesCard } from "./ChangesCard";
 import { ToolRun } from "./ToolRun";
 import { TurnFoldLine } from "./TurnFold";
-import { TracePanel } from "./trace/TracePanel";
 import { askForFold, type TraceAsk } from "@/lib/traceView";
 import { MeetingPanel } from "./MeetingPanel";
 import { meetingNotesHere } from "@/lib/thisComputer";
@@ -196,13 +184,6 @@ function LandMark({ on }: { on: boolean }) {
       )}
     </AnimatePresence>
   );
-}
-
-/** What is running in a panel, beside its name: "running" for one, the
- * number before it for more, nothing for none. */
-function runningLabel(n: number): string | undefined {
-  if (n <= 0) return undefined;
-  return n === 1 ? t("dock.running") : t("dock.tasks.count", { count: n });
 }
 
 export function ChatView({ bot }: { bot: Bot }) {
@@ -867,12 +848,6 @@ export function ChatView({ bot }: { bot: Bot }) {
   const browserWhere = useBrowserWhere();
   const [chatLinksIn] = useChatLinksIn();
   const someoneBrowsing = browserState?.control.by === "agent";
-  const browserHere = browserWhere.home === "own" || browserWhere.home === "server";
-  // the minimized browser's shape (the chosen viewport) and its name (the
-  // page in front)
-  const browserMiniAspect = useMiniAspect();
-  const pageInFront = browserState?.tabs.find((tab) => tab.id === browserState.activeTabId);
-  const botNames = useMemo(() => Object.fromEntries(state.bots.map((b) => [b.id, b.name])), [state.bots]);
 
   // the two-agent exchange opened from one of its rows, if any
   const [exchange, setExchange] = useState<{ peerId: string; messageId: string; text: string } | null>(null);
@@ -916,190 +891,47 @@ export function ChatView({ bot }: { bot: Bot }) {
     dock.reveal("computer");
   }, [dockKey, computerUse, laneWorking]);
 
-  // the running extensions' panels, as one more panel of the dock
-  const extensionsPane = useExtensionsPane();
-  const terminalTabs = useTerminalTabs(bot.id);
-  // what the agent has running beside the chat, for Background tasks
-  const bgTasks = useBackgroundTasks(bot.id);
-  const tasksRunning = runningCount(bgTasks);
-  const [browserScope] = useTabScope();
-  // what this conversation's turns changed, for the Changes panel and the
-  // count beside it in the + menu
   const laneId = bot.activeTaskId ?? bot.threadId;
-  const laneChanges = useLaneChanges(laneId, useMemo(() => changesRound(bot.messages), [bot.messages]), dockShows("changes"));
-  // a panel in a window of its own, in the desktop app (DockWindow.tsx)
-  // a popup in a browser tab, as the terminal's is (terminal/TerminalDock.tsx),
-  // but not from the web app reaching another computer
-  const panelWindow = (panel: "docs" | "changes" | "tasks" | "browser") =>
-    window.bloks?.dockWindow
-      ? () => void window.bloks!.dockWindow!({ panel, botId: bot.id, laneId })
-      : !window.bloks && !window.bloksWeb
-        ? () =>
-            void window.open(
-              `${location.pathname}?dock=${panel}&agent=${encodeURIComponent(bot.id)}&lane=${encodeURIComponent(laneId)}`,
-              `bloks-dock-${panel}-${bot.id}`,
-              "popup,width=760,height=640",
-            )
-        : undefined;
-  const dockPanes: DockPane[] = [
-    {
-      id: "docs",
-      label: t("dock.docs.label"),
-      icon: <Folder size={15} />,
-      count: dockPlace.docs.length ? String(dockPlace.docs.length) : undefined,
-      keys: keysFor("dockFiles", platformOf(), Boolean(window.bloks))[0],
-      keepAlive: true,
-      popOut: panelWindow("docs"),
-      render: (shown) => <FilesPanel placeKey={dockKey} place={dockPlace} shown={shown} botId={bot.id} />,
-    },
-    {
-      id: "changes",
-      label: t("dock.changes.label"),
-      icon: <FileDiff size={15} />,
-      count: totalsLabel(laneChanges ?? []),
-      delta: laneChanges?.length ? changeTotals(laneChanges) : undefined,
-      keys: keysFor("dockChanges", platformOf(), Boolean(window.bloks))[0],
-      popOut: panelWindow("changes"),
-      render: (shown) => <ChangesPanel placeKey={dockKey} threadId={laneId} files={laneChanges} shown={shown} />,
-    },
-    ...(browserHere
-      ? [
-          {
-            id: "browser" as const,
-            label: t("dock.browser.label"),
-            detail: browserWhere.home === "server" ? t("dock.browser.onServer") : t("dock.browser.here"),
-            icon: <Globe size={15} />,
-            keys: keysFor("dockBrowser", platformOf(), Boolean(window.bloks))[0],
-            // on while it has a page open here or an agent is at it
-            count: runningLabel(Math.max(someoneBrowsing ? 1 : 0, tabsInScope(browserState?.tabs ?? [], browserScope, bot.id, browserState?.activeTabId ?? null).filter((tab) => tab.url && tab.url !== "about:blank").length)),
-            status: browserStatus(browserState),
-            // each page a tab of its own in the dock's strip
-            items: tabsInScope(browserState?.tabs ?? [], browserScope, bot.id, browserState?.activeTabId ?? null).map((tab) => ({
-              id: tab.id,
-              label: tabLabel(tab) || t("browserPanel.newTab"),
-              // the page's own icon, read by the browser as data
-              icon: tab.favicon ? <img src={tab.favicon} alt="" draggable={false} className="size-[15px] rounded-[3px] object-contain" /> : undefined,
-              title: tab.url,
-              active: tab.id === browserState?.activeTabId,
-              onSelect: () => void browserAct("selectTab", tab.id),
-              onClose: () => void browserAct("closeTab", tab.id),
-            })),
-            onAdd: () => void browserAct("newTab"),
-            render: (shown: boolean) => <DockedBrowser shown={shown} botNames={botNames} agent={{ id: bot.id, name: bot.name }} flat />,
-            // minimized only with a page in it, as a picture of the page
-            minimizable: pageOpen(browserState),
-            mini: () => <MiniBrowser />,
-            miniActions: () => <MiniViewport />,
-            miniAspect: browserMiniAspect,
-            miniLabel: pageInFront ? tabLabel(pageInFront) || undefined : undefined,
-            // its own window, with its tabs: the panel lets it go, so the
-            // pages move to the window (electron/dock-window.mjs)
-            popOut: (() => {
-              const open = panelWindow("browser");
-              return open
-                ? () => {
-                    dock.closeTab(dockKey, "browser");
-                    open();
-                  }
-                : undefined;
-            })(),
-          },
-        ]
-      : []),
-    {
-      id: "terminal",
-      label: t("dock.terminal.label"),
-      icon: <SquareTerminal size={15} />,
-      keys: keysFor("dockTerminal", platformOf(), Boolean(window.bloks))[0],
-      count: runningLabel(terminalTabs?.tabs.length ?? 0),
-      keepAlive: true,
-      // each shell a tab of its own in the dock's strip, an agent's own
-      // wearing its badge
-      items: terminal.inDock
-        ? (terminalTabs?.tabs ?? []).map((tab) => ({
-            id: tab.id,
-            label: tab.title,
-            icon: tab.agent ? <BotIcon size={14} className="text-brand-ink" /> : <SquareTerminal size={14} />,
-            title: tab.agent ? t("terminal.agentTab", { name: tab.agent.name, command: tab.agent.command }) : tab.cwd,
-            active: tab.id === terminalTabs?.current,
-            onSelect: () => showTerminalTab(bot.id, tab.id),
-            onClose: () => terminalTabs?.close(tab.id),
-          }))
-        : undefined,
-      onAdd: () => {
-        if (terminalTabs?.tabs.length) terminalTabs.add();
-      },
-      popOut: window.bloks ? terminal.popOut : undefined,
+  // brings the terminal into the dock from wherever it sat
+  const terminalToDock = () => {
+    if (!terminal.inDock) terminal.setLayout((l) => moveTerminal(l, "right"));
+    setTerminalOpen(true);
+  };
+  const dockPanes = useAgentPanes({
+    bot,
+    laneId,
+    placeKey: dockKey,
+    place: dockPlace,
+    messages: bot.messages,
+    working: laneWorking,
+    computerBusy: Boolean(provisioning),
+    trace: traceShown ?? {},
+    onTraceClosed: () => dock.drop(dockKey, "trace"),
+    terminal: {
+      inDock: terminal.inDock,
       render: () =>
         terminal.dockSlot ?? <div className="flex h-full items-center justify-center text-small text-muted-foreground">{t("common.loading")}</div>,
+      popOut: window.bloks ? terminal.popOut : undefined,
+      show: () => {
+        terminalToDock();
+        dock.show(dockKey, "terminal");
+      },
     },
-    {
-      id: "tasks",
-      label: t("dock.tasks.label"),
-      icon: <Hourglass size={15} />,
-      count: runningLabel(tasksRunning),
-      popOut: panelWindow("tasks"),
-      render: () => (
-        <TasksPanel
-          tasks={bgTasks}
-          agentName={bot.name}
-          onShowTab={(id) => {
-            showTerminalTab(bot.id, id);
-            if (!terminal.inDock) terminal.setLayout((l) => moveTerminal(l, "right"));
-            setTerminalOpen(true);
-            dock.show(dockKey, "terminal");
-          }}
-          onStopTab={(id) => void api(`/api/bots/${bot.id}/terminals/${id}`, { method: "DELETE" }).catch(() => {})}
-          onOpenUrl={browserHere ? (url) => void showPage(url, browserState?.tabs) : null}
-          onOpenJob={(taskId) => dispatch({ type: "selectTask", botId: bot.id, taskId })}
-        />
-      ),
-    },
+    onOpenJob: (taskId) => dispatch({ type: "selectTask", botId: bot.id, taskId }),
+    keys: true,
     // meeting notes need something to hear them (src/lib/hearing.ts), and a
     // hosted workspace refuses them; kept drawn while another tab is in
     // front, or closed, so a meeting being heard goes on being heard
-    ...(meetingNotesHere(ears.kind, state.config?.hosted?.on, macApp)
-      ? [
-          {
-            id: "meeting" as const,
-            label: t("chatView.meetingNotes"),
-            icon: <NotebookPen size={15} />,
-            keepAlive: true,
-            render: () => <MeetingPanel bot={bot} docked />,
-          },
-        ]
-      : []),
-    {
-      id: "computer",
-      label: t("dock.computer.label"),
-      icon: <Monitor size={15} />,
-      status: strongest(computerStatus(bot.messages, laneWorking), provisioning ? "working" : null),
-      keepAlive: true,
-      render: (shown) => <ComputerPanel bot={bot} docked shown={shown} />,
-    },
-    {
-      id: "trace",
-      label: t("dock.trace.label"),
-      icon: <Activity size={15} />,
-      render: () => (
-        <TracePanel
-          docked
-          bot={bot}
-          taskId={bot.activeTaskId ?? bot.threadId}
-          ask={traceShown ?? {}}
-          working={working}
-          onClose={() => dock.drop(dockKey, "trace")}
-        />
-      ),
-    },
-    {
-      id: "canvas",
-      label: t("dock.canvas.label"),
-      icon: <Shapes size={15} />,
-      render: (shown: boolean) => <CanvasPanel placeKey={dockKey} place={dockPlace} shown={shown} />,
-    },
-    ...(extensionsPane ? [extensionsPane] : []),
-  ];
+    meeting: meetingNotesHere(ears.kind, state.config?.hosted?.on, macApp)
+      ? {
+          id: "meeting",
+          label: t("chatView.meetingNotes"),
+          icon: <NotebookPen size={15} />,
+          keepAlive: true,
+          render: () => <MeetingPanel bot={bot} docked />,
+        }
+      : null,
+  });
   const offered = dockPanes.map((p) => p.id);
   const toggleDockRef = useRef<() => void>(() => {});
   toggleDockRef.current = () => dock.toggle(dockKey, offered);
@@ -1119,9 +951,7 @@ export function ChatView({ bot }: { bot: Bot }) {
   };
   // A terminal picked on the ribbon comes into the dock from wherever it sat.
   const pickPanel = (panel: DockPanel) => {
-    if (panel !== "terminal") return;
-    if (!terminal.inDock) terminal.setLayout((l) => moveTerminal(l, "right"));
-    setTerminalOpen(true);
+    if (panel === "terminal") terminalToDock();
   };
   // What an agent's `bloks dock show` named inside a panel: a page in the
   // browser, or one of its own terminal tabs, which brings the terminal
@@ -1133,10 +963,7 @@ export function ChatView({ bot }: { bot: Bot }) {
     const target = dockFocus.target;
     if (target?.kind === "page") void showPage(target.url, browserState?.tabs);
     if (target?.kind === "terminal") showTerminalTab(bot.id, target.id);
-    if (dockFocus.panel === "terminal") {
-      if (!terminal.inDock) terminal.setLayout((l) => moveTerminal(l, "right"));
-      setTerminalOpen(true);
-    }
+    if (dockFocus.panel === "terminal") terminalToDock();
   }, [dockFocus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const dockHost: DockHost = {
     openDoc: (doc) => dock.openDoc(dockKey, doc),

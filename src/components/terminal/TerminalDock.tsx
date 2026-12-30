@@ -38,7 +38,7 @@ const EDGE: Record<TerminalPosition, string> = {
 /** Whether this page can put a terminal in a window of its own: the
  * desktop app can, a browser tab opens a popup, and the web app reaching
  * another computer cannot, since its shells are not this page's to open. */
-function popOutWay(): ((botId: string) => void) | null {
+export function popOutWay(): ((botId: string) => void) | null {
   if (window.bloks?.terminalWindow) return (botId) => void window.bloks!.terminalWindow!(botId);
   if (window.bloks || window.bloksWeb) return null;
   return (botId) => {

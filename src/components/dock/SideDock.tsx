@@ -37,7 +37,7 @@
 // browser's tabs live in the app or on the server, a trace on the server)
 // is drawn while it is shown, and costs nothing otherwise. A panel is
 // drawn by one pane at a time: the one on its side.
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { useFadeScroll } from "@/lib/fadeScroll";
 import { createPortal } from "react-dom";
 import { AppWindow, Collapse, DockBottom, DockLeft, DockRight, DockTop, Expand, Minimize, PanelBottom, PanelLeft, PanelRight, PanelTop, Plus, X } from "@/components/icons";
@@ -76,7 +76,9 @@ import { t, type MessageKey } from "@/lib/i18n";
 import { keysFor, platformOf } from "@/lib/shortcuts";
 import { middleClickCloses } from "@/lib/middleClick";
 
-const STATUS: Record<DockStatus, { dot: string; words: MessageKey; pulse: boolean }> = {
+/** How each dot looks, and what it is called: here, and on the faces of a
+ * room's agents (room/RoomDock.tsx). */
+export const STATUS: Record<DockStatus, { dot: string; words: MessageKey; pulse: boolean }> = {
   working: { dot: "bg-working", words: "dock.status.working", pulse: true },
   waiting: { dot: "bg-warning", words: "dock.status.waiting", pulse: true },
   teammate: { dot: "bg-teammate", words: "dock.status.teammate", pulse: false },
@@ -193,7 +195,16 @@ export function SideDock({
   side = "right",
   canMove = true,
   expandedSlot,
+  above,
+  expansion,
 }: {
+  /** Drawn under its tabs and over the panel, whichever panel is in front:
+   * a room's row of agents (room/RoomDock.tsx). */
+  above?: ReactNode;
+  /** Whether it is expanded, kept by whoever draws it: a room keeps its
+   * dock over the conversation while the person goes from one agent's
+   * tools to the next. Its own to keep otherwise. */
+  expansion?: [boolean, Dispatch<SetStateAction<boolean>>];
   /** Where its own buttons go while it is expanded over the conversation:
    * the conversation's top row, in place of its buttons (ChatView.tsx). */
   expandedSlot?: HTMLElement | null;
@@ -249,7 +260,8 @@ export function SideDock({
 
   // Expanded, the pane covers the conversation as it does where there is
   // no room, until it is put back; for this window only
-  const [expanded, setExpanded] = useState(false);
+  const own = useState(false);
+  const [expanded, setExpanded] = expansion ?? own;
   useEffect(() => {
     const ask = (which: DockSide) => which === side && setExpanded((e) => !e);
     expandAsks.add(ask);
@@ -547,6 +559,7 @@ export function SideDock({
         style={covering ? undefined : across ? { height: size } : { width: size }}
       >
         {!up && head}
+        {above}
         {visible && !shown && list}
         {drawn.map((p) => (
           <div key={p.id} hidden={p.id !== shown} className="flex min-h-0 min-w-0 flex-1 flex-col">
