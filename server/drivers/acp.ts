@@ -417,19 +417,23 @@ function catalogFromSession(session: any, spec: CatalogSpec = {}, previous?: Mod
       default: String(session.models.currentModelId ?? available[0].modelId),
       options: available.map((m) => ({ id: String(m.modelId), label: String(m.name || m.modelId) })),
     } : null;
-  if (catalog && effortOption) {
-    for (const model of catalog.options) {
-      const saved = previous?.options.find((entry) => entry.id === model.id)?.efforts;
-      if (saved || spec.kind === "pi") model.efforts = saved ?? [];
-      if (model.id === catalog.default) {
-        const thought = configOption(session, effortOption);
-        if (thought || saved === undefined || spec.kind === "pi") model.efforts = effortChoices(spec, thought);
-      }
-      // only a model with a dial: a fixed one's name is all it has to say
-      if (spec.modelLabel && (model.efforts === undefined || model.efforts.length)) model.label = spec.modelLabel(model.label);
-    }
-  }
+  if (catalog && effortOption) addCatalogEfforts(catalog, configOption(session, effortOption), spec, previous);
   return catalog;
+}
+
+function addCatalogEfforts(catalog: ModelCatalog, thought: any, spec: CatalogSpec, previous?: ModelCatalog): void {
+  for (const model of catalog.options) {
+    const saved = previous?.options.find((entry) => entry.id === model.id)?.efforts;
+    const efforts = modelEfforts(spec, model.id === catalog.default, thought, saved);
+    if (efforts) model.efforts = efforts;
+    // Only a model with a dial gets the decorated label.
+    if (spec.modelLabel && model.efforts?.length !== 0) model.label = spec.modelLabel(model.label);
+  }
+}
+
+function modelEfforts(spec: CatalogSpec, current: boolean, thought: any, saved?: Effort[]): Effort[] | undefined {
+  if (current && (thought || saved === undefined || spec.kind === "pi")) return effortChoices(spec, thought);
+  return saved ?? (spec.kind === "pi" ? [] : undefined);
 }
 
 /**
@@ -604,18 +608,7 @@ async function probeCatalog(spec: AcpSpec, cli: string, env: Record<string, stri
     rememberDefaults?.(session);
     catalog = catalogFromSession(session, spec);
     if (catalog && spec.effortOption) {
-      // Choices belong to the selected model. Probe only this empty session.
-      for (const model of catalog.options) {
-        if (model.id === catalog.default) continue;
-        const option = configOption(session);
-        if (!option) break;
-        const changed = await rpc.request("session/set_config_option", { sessionId: session.sessionId, configId: option.id, value: model.id });
-        session = { ...session, ...changed };
-        if (configOption(session)?.currentValue !== model.id) break;
-        rememberDefaults?.(session);
-        const next = catalogFromSession(session, spec, catalog);
-        if (next) catalog.options = next.options;
-      }
+      await probeModelEfforts(spec, rpc, catalog, () => session, (changed) => (session = { ...session, ...changed }), rememberDefaults);
     }
     return { catalog };
   } catch (error) {
@@ -629,6 +622,29 @@ async function probeCatalog(spec: AcpSpec, cli: string, env: Record<string, stri
       /* already gone */
     }
     rpc.failPending(new Error("probe ended"));
+  }
+}
+
+/** Choices belong to the selected model. Change the model only in the probe session. */
+async function probeModelEfforts(
+  spec: AcpSpec,
+  rpc: RpcLink,
+  catalog: ModelCatalog,
+  getSession: () => any,
+  mergeSession: (changed: any) => any,
+  rememberDefaults?: (session: any) => void,
+): Promise<void> {
+  for (const model of catalog.options) {
+    if (model.id === catalog.default) continue;
+    const session = getSession();
+    const option = configOption(session);
+    if (!option) break;
+    const changed = await rpc.request("session/set_config_option", { sessionId: session.sessionId, configId: option.id, value: model.id });
+    const nextSession = mergeSession(changed);
+    if (configOption(nextSession)?.currentValue !== model.id) break;
+    rememberDefaults?.(nextSession);
+    const next = catalogFromSession(nextSession, spec, catalog);
+    if (next) catalog.options = next.options;
   }
 }
 
@@ -866,6 +882,15 @@ async function applyEffortOption(
   }
 }
 
+function acpCommands(spec: AcpSpec, config: AcpConfig): { cli: string; piCommand?: string } {
+  // A saved path to Pi selects the program behind the ACP adapter.
+  // A saved path to an adapter still selects the adapter itself.
+  if (spec.kind === "pi" && /^pi(?:\.(?:exe|com|cmd|bat))?$/i.test(basename(config.cli))) {
+    return { cli: spec.command, piCommand: config.cli };
+  }
+  return { cli: config.cli };
+}
+
 export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
   const decodeConfig = (raw: unknown): AcpConfig => {
     const o = (raw ?? {}) as Record<string, unknown>;
@@ -885,12 +910,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
 
     async create(input: DriverCreateInput<AcpConfig>): Promise<ProviderInstance> {
       const { instanceId, config } = input;
-      // A saved path to Pi selects the program behind the ACP adapter.
-      // A saved path to an adapter still selects the adapter itself.
-      const piCommand = spec.kind === "pi" && /^pi(?:\.(?:exe|com|cmd|bat))?$/i.test(basename(config.cli))
-        ? config.cli
-        : undefined;
-      const cli = piCommand ? spec.command : config.cli;
+      const { cli, piCommand } = acpCommands(spec, config);
       const listeners = new Set<RuntimeEventListener>();
       interface Turn {
         /** Ask the agent to stop, then kill it if it will not. Settles
@@ -955,6 +975,10 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
       // (server/opencode-setup.ts). Never for a turn in a workplace: the
       // folders are this computer's, and the OpenCode there has its own.
       const ownSetup = spec.kind === "opencode" && config.isolated === true;
+      const configureLocalEnvironment = (env: Record<string, string | undefined>) => {
+        if (ownSetup) Object.assign(env, isolatedOpencodeEnv());
+        if (piCommand) env.PI_ACP_PI_COMMAND = piCommand;
+      };
       /** `extra` is the turn's own environment, where there is a turn:
        * the credential that lets an agent act on the workspace as itself. */
       const childEnv = (extra: Record<string, string> = {}, elsewhere = false) => {
@@ -964,8 +988,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
           if (value) env[key] = value;
         }
         for (const key of spec.scrubEnv ?? []) delete env[key];
-        if (ownSetup && !elsewhere) Object.assign(env, isolatedOpencodeEnv());
-        if (piCommand && !elsewhere) env.PI_ACP_PI_COMMAND = piCommand;
+        if (!elsewhere) configureLocalEnvironment(env);
         return env;
       };
       // The providers of the person's own OpenCode, brought over the first
@@ -2154,23 +2177,26 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
         if (spec.kind === "pi") return await readPiVersion() || basename(cli);
         return spec.probePath ? basename(cli) : readVersion(cli);
       };
+      const piSignedIn = async (refresh: Promise<void> | undefined): Promise<boolean | undefined> => {
+        // Give an initial lookup or a changed profile a short chance to
+        // finish. A slow probe reports again through onCatalogChange.
+        const pending = refresh ?? (piAuthenticated === undefined ? catalogReady : undefined);
+        if (pending) await within(pending, "checking the model catalog", spec.name, 750).catch(() => {});
+        return piAuthenticated;
+      };
+      const hasLocalSignIn = () => {
+        const hasKey = (spec.keyEnv ?? []).some((k) => input.environment[k] || process.env[k]);
+        if (hasKey) return true;
+        if (ownSetup) return existsSync(join(isolatedOpencodePaths().opencodeDataDir, "auth.json"));
+        return (spec.authFiles ?? []).some((file) => existsSync(join(homedir(), file)));
+      };
       const signedInState = async (): Promise<boolean | undefined> => {
         const refresh = freshenCatalog();
-        if (spec.kind === "pi") {
-          // Give an initial lookup or a changed profile a short chance to
-          // finish. A slow probe reports again through onCatalogChange.
-          const pending = refresh ?? (piAuthenticated === undefined ? catalogReady : undefined);
-          if (pending) await within(pending, "checking the model catalog", spec.name, 750).catch(() => {});
-          return piAuthenticated;
-        }
-        const hasKey = (spec.keyEnv ?? []).some((k) => input.environment[k] || process.env[k]);
-        const signedIn = ownSetup
-          ? existsSync(join(isolatedOpencodePaths().opencodeDataDir, "auth.json"))
-          : (spec.authFiles ?? []).some((f) => existsSync(join(homedir(), f)));
-        if (hasKey || signedIn) return true;
+        if (spec.kind === "pi") return piSignedIn(refresh);
+        if (hasLocalSignIn()) return true;
         if (spec.signInCheck) return askSignedIn();
         const canCheckAuth = Boolean(spec.keyEnv?.length || spec.authFiles?.length || ownSetup);
-        return (spec.signInOptional || !canCheckAuth) ? undefined : false;
+        return spec.signInOptional || !canCheckAuth ? undefined : false;
       };
       const snapshot = async (): Promise<ProviderSnapshot> => {
         widenPath();

@@ -231,8 +231,12 @@ export async function updateEngine(
   if (o.path === own && ENGINE_SETUP[kind]) return installEngine(kind);
   const inPlace = await runSetupScript(known.update);
   if (inPlace.ok || !ENGINE_SETUP[kind] || !(inPlace.denied || installedByOthers(o.command))) return inPlace;
+  return updateUserCopy(kind, o.command, own, o.path);
+}
+
+async function updateUserCopy(kind: string, command: string, own: string, chosenPath?: string | null): Promise<InstallResult & { path?: string }> {
   const copied = await installEngine(kind);
-  if (!copied.ok || o.path || !existsSync(own) || resolveOnPath(o.command) === own) return copied;
+  if (!copied.ok || chosenPath || !existsSync(own) || resolveOnPath(command) === own) return copied;
   return { ...copied, path: own };
 }
 
