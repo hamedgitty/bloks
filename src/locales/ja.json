@@ -6504,6 +6504,7 @@
   "slashCommands.source.bloks": "Bloks",
   "slashCommands.source.engine": "エンジン",
   "slashCommands.source.library": "エージェントスキル",
+  "slashCommands.turnchanges": "1回のターンでの変更数：12または24",
   "slashMenu.kind.command": "コマンド",
   "slashMenu.kind.skill": "スキル",
   "slashMenu.pickTabInsertEscClose": "↑↓ 選択 · Tab 挿入 · Esc 閉じる",

@@ -6504,6 +6504,7 @@
   "slashCommands.source.bloks": "Bloks",
   "slashCommands.source.engine": "引擎",
   "slashCommands.source.library": "智能体技能",
+  "slashCommands.turnchanges": "单轮更改数：12 或 24",
   "slashMenu.kind.command": "命令",
   "slashMenu.kind.skill": "技能",
   "slashMenu.pickTabInsertEscClose": "↑↓ 选择 · Tab 插入 · Esc 关闭",

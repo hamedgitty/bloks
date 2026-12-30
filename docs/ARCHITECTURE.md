@@ -2301,6 +2301,26 @@ request can span more than one allowance. Bloks does not automatically
 replay sends from an earlier attempt. Receipt identity belongs to one
 credential; a new attempt must reconcile any uncertain send.
 
+The person can also choose it from a chat (GitHub 601):
+`/turnchanges 12` or `/turnchanges 24`, sent as a message of its own, and
+`/turnchanges` alone to hear what it is. Like `/goal` it is Bloks' own,
+read in the messages route before any engine hears it, and answered with
+a notice in the conversation; `server/turn-changes.ts` has the rules and
+the words. It counts only from the owner (the window, or a paired device
+of theirs), in a conversation of their own with an agent of theirs
+(`turnChangesHere`: never a room's, a Team conversation, a member's,
+mail's, Signal's or a rehearsal's), and only when that agent is on Auto
+or Full access. One that asks first gets the way to Settings instead.
+From an agent the words are only words. In Telegram it is the paired
+owner's, in their private chat, before a waiting card or the agent hears
+it (`InboxHooks.command`), and only for words typed as a message of their
+own (`Incoming.typedAt`): not a caption, a forward, an edit, a reply or a
+quote. `agents.turnChangesAt` is when the saved choice was made, in
+Settings or in a chat, and for a Telegram message that is when it was
+sent. One sent no later than that never replaces it, so a message handed
+over twice, or held up while this computer slept, cannot undo a newer
+choice; Telegram dates messages to the second, so a tie is not newer.
+
 Rooms and the job board carry the count too, or an agent could keep
 another going through them. An agent naming someone in a room, from the
 room or from a conversation, hands the turn it wakes a place one past

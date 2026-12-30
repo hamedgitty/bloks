@@ -15,7 +15,8 @@ export interface Command {
 
 /** Bloks' own commands, offered in every agent conversation that takes
  * them. A command, so only at the start of a message, which is the only
- * place the server reads one (isGoalCommand in server/goals.ts). */
+ * place the server reads one (isGoalCommand in server/goals.ts,
+ * readTurnChanges in server/turn-changes.ts). */
 export const BLOKS_COMMANDS: Command[] = [
   {
     id: "goal",
@@ -27,17 +28,30 @@ export const BLOKS_COMMANDS: Command[] = [
     source: "bloks",
     kind: "command",
   },
+  {
+    id: "turnchanges",
+    name: "turnchanges",
+    get description() {
+      return t("slashCommands.turnchanges");
+    },
+    source: "bloks",
+    kind: "command",
+  },
 ];
+
+/** What the lane says of the commands it takes (clientBot in the server). */
+type LaneCommands = { noGoals?: boolean; setsTurnChanges?: boolean };
 
 /**
  * The list for one conversation: Bloks' own first, then what the agent
  * and its engine offer. An engine command or skill of the same name gives
  * way, because typing it reaches Bloks, never the engine. A conversation
  * that takes no goal (a rehearsal, a shared room's, the unlisted mail
- * one) is offered none.
+ * one) is offered none, and `/turnchanges` is offered only where the
+ * server says it works, which an older server never does.
  */
-export function withBloksCommands(commands: Command[], lane: { noGoals?: boolean } | undefined): Command[] {
-  const own = lane?.noGoals ? [] : BLOKS_COMMANDS;
+export function withBloksCommands(commands: Command[], lane: LaneCommands | undefined): Command[] {
+  const own = BLOKS_COMMANDS.filter((c) => (c.id === "turnchanges" ? lane?.setsTurnChanges : !lane?.noGoals));
   const taken = new Set(own.map((c) => c.id));
   return [...own, ...commands.filter((c) => c.prefix || !taken.has(c.id))];
 }

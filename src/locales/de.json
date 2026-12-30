@@ -6751,6 +6751,7 @@
   "slashCommands.source.bloks": "Bloks",
   "slashCommands.source.engine": "Engine",
   "slashCommands.source.library": "Agenten-Skills",
+  "slashCommands.turnchanges": "Änderungen pro Durchgang: 12 oder 24",
   "slashMenu.kind.command": "Befehl",
   "slashMenu.kind.skill": "Skill",
   "slashMenu.pickTabInsertEscClose": "↑↓ auswählen · Tab einfügen · Esc schließen",

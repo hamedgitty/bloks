@@ -6751,6 +6751,7 @@
   "slashCommands.source.bloks": "Bloks",
   "slashCommands.source.engine": "Motor",
   "slashCommands.source.library": "Habilidades de agentes",
+  "slashCommands.turnchanges": "Alterações em um turno: 12 ou 24",
   "slashMenu.kind.command": "comando",
   "slashMenu.kind.skill": "habilidade",
   "slashMenu.pickTabInsertEscClose": "↑↓ escolher · Tab inserir · Esc fechar",

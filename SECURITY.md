@@ -185,8 +185,10 @@ keys or approvals.
 credential of its own that lasts the turn, works only on this computer,
 and reaches only the routes listed in `server/agent-cli.ts`; counted
 workspace changes use twelve a turn (twenty-four if you chose that in
-Settings, Behaviour), and agents writing to agents are
-held at the limit you set in Settings, Behaviour. Opening a new
+Settings, Behaviour, or by sending `/turnchanges 24` yourself in a private
+chat with an agent that does not ask first; the same words from an agent,
+or forwarded or quoted from one, do nothing), and agents writing to agents
+are held at the limit you set in Settings, Behaviour. Opening a new
 conversation is on that list only as saying its first message, to the
 agent itself or one it may already message, and is refused wherever that
 message would be. An empty conversation, and which one you have open,

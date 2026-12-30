@@ -6751,6 +6751,7 @@
   "slashCommands.source.bloks": "Bloks",
   "slashCommands.source.engine": "Moteur",
   "slashCommands.source.library": "Compétences d'agents",
+  "slashCommands.turnchanges": "Modifications par tour : 12 ou 24",
   "slashMenu.kind.command": "commande",
   "slashMenu.kind.skill": "compétence",
   "slashMenu.pickTabInsertEscClose": "↑↓ choisir · Tab insérer · Échap fermer",

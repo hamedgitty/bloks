@@ -69,6 +69,11 @@ export interface Incoming {
   anonymous?: boolean;
   automaticForward?: boolean;
   forwarded?: boolean;
+  /** When it was sent, in ms, and only for words the sender typed as a
+   * message of their own: never a caption, a forward, an edit, a reply, a
+   * quote or something sent through another bot. A command that changes a
+   * setting asks for this (server/turn-changes.ts). */
+  typedAt?: number;
   chatTitle?: string;
   topicId?: number;
   /** Only the outer text/caption entities, never a quote's entities. */
@@ -293,6 +298,25 @@ function replyOf(message: Record<string, any>, chatId: number): ReplyRef | undef
   return { ...(id ? { id } : {}), author, excerpt };
 }
 
+/** Every field that says a message holds somebody else's words, or came
+ * some other way than typed and sent. The older names of a forward too:
+ * a Bot API server of the person's own may still send those. */
+const NOT_TYPED = [
+  "forward_origin", "forward_date", "forward_from", "forward_from_chat", "forward_sender_name", "is_automatic_forward",
+  "reply_to_message", "external_reply", "quote", "reply_to_story", "via_bot", "sender_chat", "sender_business_bot", "edit_date",
+];
+
+/** When these words were typed (Incoming.typedAt), or undefined when they
+ * are not plain words of the sender's own. */
+function typedAt(update: Record<string, any>): number | undefined {
+  const message = update.message;
+  if (!message || typeof message.text !== "string" || !Number.isSafeInteger(message.date) || message.date <= 0) return undefined;
+  if (NOT_TYPED.some((field) => message[field] !== undefined && message[field] !== null && message[field] !== false)) return undefined;
+  // words set as a quote are a quote, whoever sent them
+  if (Array.isArray(message.entities) && message.entities.some((entity: any) => /blockquote$/.test(String(entity?.type)))) return undefined;
+  return message.date * 1000;
+}
+
 /** What Telegram sends back from getUpdates, reduced to what we use. */
 export function parseUpdates(payload: unknown): Incoming[] {
   const result = (payload as { ok?: boolean; result?: unknown[] })?.result;
@@ -322,6 +346,7 @@ export function parseUpdates(payload: unknown): Incoming[] {
     if (!text && !media) continue;
     const replyTo = replyOf(message, chatId);
     const album = typeof message.media_group_id === "string" ? message.media_group_id.slice(0, 64) : undefined;
+    const typed = media ? undefined : typedAt(update);
     out.push({
       chatId,
       updateId,
@@ -336,6 +361,7 @@ export function parseUpdates(payload: unknown): Incoming[] {
       ...(message.sender_chat ? { anonymous: true } : {}),
       ...(message.is_automatic_forward ? { automaticForward: true } : {}),
       ...(message.forward_origin ? { forwarded: true } : {}),
+      ...(typed !== undefined ? { typedAt: typed } : {}),
       ...(group ? {
         chatTitle: String(message.chat.title ?? "Group").slice(0, 60),
         ...(message.is_topic_message === true && Number.isSafeInteger(message.message_thread_id) && message.message_thread_id > 0 ? { topicId: message.message_thread_id } : {}),
@@ -1311,6 +1337,10 @@ export interface InboxHooks {
   saveImage(bytes: Uint8Array): string;
   saveVoice(bytes: Uint8Array): string;
   saveFile(bytes: Uint8Array, extension: string): string;
+  /** Bloks' own command, answered here: true when the message was one, and
+   * then neither a card nor an agent gets it. Only the owner's inbox has
+   * any (server/turn-changes.ts). */
+  command?(message: Incoming): Promise<boolean>;
   /** A card forwarded to this chat and not yet answered. */
   waiting(chatId: number, source?: Incoming): { options: string[]; permission: boolean } | undefined;
   /** `waiting` is the card `waiting` named for this message. */
@@ -1373,6 +1403,7 @@ export class Inbox {
     // A photo is never an answer to a card. It is something new to look
     // at, and reading it as "yes" would be a guess.
     if (media?.kind === "image" || media?.kind === "file") return this.attachments([message]);
+    if (await hooks.command?.(message)) return;
     const waiting = hooks.waiting(chatId, message);
     if (waiting) return this.answer(chatId, waiting, decision.text);
     hooks.deliver(chatId, decision.text, replyTo, message);

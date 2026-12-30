@@ -273,8 +273,10 @@ export interface AppConfig {
    * 100, or null or absent for none (agentTaskBudget, GitHub 326).
    * turnChanges is the changes one turn of the owner's own agents may
    * make, 12 or 24; anything else stored here is read as 12
-   * (turnChangesOf in server/agent-cli.ts). */
-  agents?: { turnLimit?: number; taskBudget?: number | null; turnChanges?: number };
+   * (turnChangesOf in server/agent-cli.ts), and turnChangesAt is when they
+   * chose it, so a choice that arrives late never replaces a newer one
+   * (server/turn-changes.ts). */
+  agents?: { turnLimit?: number; taskBudget?: number | null; turnChanges?: number; turnChangesAt?: number };
   /** The incident desk (server/incidents.ts): on unless turned off, and
    * who leads incidents: "auto" (a room's lead, else the workspace's most
    * senior agent), "person" (always the person), or an agent's id. */

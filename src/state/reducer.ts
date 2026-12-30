@@ -449,6 +449,9 @@ export interface TaskSummary {
   /** A lane that never takes a goal: a shared room's, a rehearsal, or
    * the one that answers mail from people not listed. */
   noGoals?: boolean;
+  /** `/turnchanges` changes the limit here: a conversation of the owner's
+   * own, with an agent that does not ask first (server/turn-changes.ts). */
+  setsTurnChanges?: boolean;
   /** A kind of conversation that is never branched, and so which reason
    * Branch from here gives (laneBranchKind in server/index.ts). */
   noBranch?: "notYours" | "room" | "team" | "guestMail" | "signal" | "rehearsal";

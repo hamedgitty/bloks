@@ -393,6 +393,7 @@ import {
   type GoalInput,
   type Verdict,
 } from "./goals.ts";
+import { choiceTime, decideTurnChanges, readTurnChanges, turnChangesAt, type TurnChangesAsk } from "./turn-changes.ts";
 import { resolveCodexSpeed, isCodexSpeed, codexSpeedRoute, REMOTE_FAST_REASON, CodexSpeedUnavailable, type CodexSpeedRefusal } from "./codex-speed.ts";
 import { clampEffort, effortLevels, effortRefusal, isEffort, type Effort } from "./effort.ts";
 import { codexSkillNames } from "./codex-skills.ts";
@@ -3819,6 +3820,9 @@ function clientBot(bot: BotRecord | null) {
         ...(task.goal ? { goal: goalSummary(task.goal, goalJudging.has(task.id)) } : {}),
         // where a goal cannot be set at all, so no screen offers one
         ...(laneGoalRefusal(task) ? { noGoals: true } : {}),
+        // where `/turnchanges` changes the limit, so its list offers it
+        // there and nowhere else
+        ...(turnChangesHere(bot, task) && !asksFirst(bot) ? { setsTurnChanges: true } : {}),
         // what kind of conversation is never branched, for the app to
         // say why in its own words (laneBranchKind)
         ...(() => {
@@ -13849,6 +13853,46 @@ function agentBudget(): number | null { return agentTaskBudget(cfg.agents?.taskB
  * the person chose twenty-four (server/agent-cli.ts, turnChangesOf). Only
  * the person sets it, the same way as the two above. */
 function turnChangesNow(): number { return turnChangesOf(cfg.agents?.turnChanges); }
+
+/** Whether the owner may choose it with `/turnchanges` in this
+ * conversation: one of their own with an agent of theirs. Anywhere other
+ * people's words are answered or read (a room, a Team conversation, a
+ * member's, mail, Signal) a setting of the owner's is nobody's to talk
+ * about, and a rehearsal is not a conversation to settle one in. */
+function turnChangesHere(bot: BotRecord, lane: TaskRecord): boolean {
+  return (!bot.solo || bot.solo.by === "owner") && !lane.guestMail && !lane.signalPerson && !isSharedLane(lane.id) && !rehearsals.forTask(lane.id);
+}
+
+/** Whether the agent asks the person before it acts (its Approvals). The
+ * command is the quick way for somebody who has turned that off; anyone
+ * who has not is shown to Settings, where they see what they choose. */
+function asksFirst(bot: BotRecord): boolean {
+  return bot.approvals !== "auto" && bot.approvals !== "full";
+}
+
+/**
+ * `/turnchanges`, answered (server/turn-changes.ts): saves the choice when
+ * the words make one, and returns what the person is told. The caller has
+ * made sure it is the owner, in a conversation of their own. A turn already
+ * running fixed its number as it began, so nothing here reaches it.
+ */
+function answerTurnChanges(bot: BotRecord, ask: TurnChangesAsk, where: "a conversation" | "Telegram", sentAt?: number): string {
+  const before = turnChangesNow();
+  const decided = decideTurnChanges(ask, {
+    now: before,
+    changedAt: turnChangesAt(cfg.agents?.turnChangesAt),
+    ...(sentAt !== undefined ? { sentAt } : {}),
+    ...(asksFirst(bot) ? { asks: bot.name } : {}),
+  });
+  if (decided.save !== undefined) {
+    // the time it was said, not the time it was read: what the person
+    // sent after it is then newer still
+    Object.assign(cfg, saveConfig({ agents: { turnChanges: decided.save, turnChangesAt: sentAt ?? choiceTime(cfg.agents?.turnChangesAt) } }));
+    if (decided.save !== before) record({ at: Date.now(), kind: "settings.changed", actor: "you", summary: `Changes in one turn: ${decided.save}, chosen with /turnchanges in ${where}` });
+    broadcast({ kind: "config", ...configStatus() });
+  }
+  return decided.text;
+}
 /** The place a message, job, routine or watcher from the turn in
  * `laneId` takes: one past that turn's own. */
 function nextAgentChain(laneId: string): number {
@@ -18462,6 +18506,12 @@ function settleTelegramCard(requestId: string, outcome: (card: ForwardedCard) =>
   }
 }
 
+/** Whether a message is the verified owner's, in their own private chat
+ * with this agent's bot. */
+function inOwnerTelegramChat(state: AgentTelegram | undefined, message: telegram.Incoming | undefined): boolean {
+  return Boolean(state && message?.chatType === "private" && message.fromId !== undefined && message.fromId === state.ownerUserId && message.chatId === state.ownerChatId);
+}
+
 /** One connection's inbox. The rules (who is paired, what answers a
  * card, what happens to a voice message or a photo) are in
  * server/telegram.ts; these are its hands, and each one checks that the
@@ -18519,6 +18569,23 @@ function makeTelegramRuntime(botId: string, state: AgentTelegram): TelegramRunti
     saveImage: (bytes) => { active(); return attachments.saveImage(bytes); },
     saveVoice: (bytes) => { active(); return attachments.saveBytes(bytes, "ogg"); },
     saveFile: (bytes, extension) => { active(); return attachments.saveBytes(bytes, extension); },
+    // Bloks' own command, before a card or the agent hears it. Only from
+    // the owner, by their Telegram account and in their private chat: a
+    // chat allowed before owners were known says where, not who.
+    async command(message) {
+      const ask = message.typedAt === undefined ? null : readTurnChanges(message.text);
+      const bot = store.bot(botId);
+      if (!ask || !bot || (bot.solo && bot.solo.by !== "owner")) return false;
+      if (message.fromBot !== false || message.anonymous || !inOwnerTelegramChat(currentTelegram(runtime), message)) return false;
+      let said: string;
+      try {
+        said = answerTurnChanges(bot, ask, "Telegram", message.typedAt);
+      } catch (error) {
+        said = `Nothing changed. The limit could not be saved: ${redactSecrets(error instanceof Error ? error.message : String(error))}`;
+      }
+      if (said) await telegramSay(runtime, message.chatId, said);
+      return true;
+    },
     waiting: (chatId, source) => {
       // A colleague's question must not consume the owner's unrelated
       // next words. Buttons or a reply to that physical card are explicit.
@@ -18557,9 +18624,7 @@ function makeTelegramRuntime(botId: string, state: AgentTelegram): TelegramRunti
     // Only the verified owner, in their private chat: Bloks' words there
     // go without secrets, to the phone and to the agent.
     ownerClean(origin) {
-      const state = currentTelegram(runtime);
-      const owner = state && origin?.chatType === "private" && origin.fromId !== undefined && origin.fromId === state.ownerUserId && origin.chatId === state.ownerChatId;
-      return owner ? redactSecrets : undefined;
+      return inOwnerTelegramChat(currentTelegram(runtime), origin) ? redactSecrets : undefined;
     },
   });
   runtime.groups = new TelegramGroupMessages(() => currentTelegram(runtime), (parts, destination) => takeTelegramGroup(runtime, parts, destination));
@@ -28877,6 +28942,29 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         const goal = startGoal(bot, lane, asked);
         return json(res, 202, { ok: true, goal: goalSummary(goal), taskId: lane.id, lane: lane.title });
       }
+      // `/turnchanges` is Bloks' own too, and the owner's alone. From an
+      // agent it is only words, to itself or to another; a credential that
+      // names a member is that member, on this computer as well.
+      const choosing = asAgent ? null : readTurnChanges(text);
+      if (choosing) {
+        if (namesMember()) return json(res, 403, { error: "that is the owner's to choose" });
+        const bot = store.bot(m[1]);
+        if (!bot) return json(res, 404, { error: "no such agent" });
+        const lane = bot.tasks.find((t) => t.id === (taskId ?? activeLaneOf(bot)));
+        if (!lane) return json(res, 404, { error: "no such task" });
+        if (!turnChangesHere(bot, lane)) {
+          return json(res, 409, { error: "/turnchanges works in a private conversation with one of your own agents. You can also choose this in Settings, Behaviour." });
+        }
+        if (body.stopFirst === true) await stopForYou(bot, lane.id);
+        withYou({ bot });
+        // an answer to something said is not a message of its own
+        const said = answerTurnChanges(bot, body.replyTo ? { kind: "unclear" } : choosing, "a conversation");
+        // an event, not a warning: it wears none, and a turn that fails
+        // while it runs does not take it for the line about its failure
+        const notice = store.appendMessage(lane.id, { role: "bot", kind: "notice", event: true, text: said });
+        broadcast({ kind: "message", threadId: lane.id, message: notice });
+        return json(res, 202, { ok: true, turnChanges: turnChangesNow(), taskId: lane.id, lane: lane.title });
+      }
       // Another agent writing: the recipient's chat says who it was from,
       // and the sender's own conversation keeps a record of sending it,
       // with whether it went, waited, or was refused.
@@ -38049,7 +38137,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         Object.assign(cfg, saveConfig({ agents: {
           ...(turnLimit !== undefined ? { turnLimit: turnLimit as number } : {}),
           ...(taskBudget !== undefined ? { taskBudget: taskBudget as number | null } : {}),
-          ...(turnChanges !== undefined ? { turnChanges: turnChanges as number } : {}),
+          // with when, so a `/turnchanges` still on its way from before
+          // this does not undo it (server/turn-changes.ts)
+          ...(turnChanges !== undefined ? { turnChanges: turnChanges as number, turnChangesAt: choiceTime(cfg.agents?.turnChangesAt) } : {}),
         } }));
         wroteSomething = true;
       }
