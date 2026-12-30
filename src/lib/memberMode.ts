@@ -163,17 +163,18 @@ export function useMemberFrames(handler: (frame: Frame) => void) {
   }, [handler]);
 }
 
-/** The reply being written in a conversation, or "". */
+/** The reply being written in a conversation, or "". Read for that one
+ * alone, so another conversation's words do not draw this one again. */
 export function useStreaming(threadId: string | null): string {
-  const all = useSyncExternalStore(
+  const read = () => (threadId ? (streaming[threadId] ?? "") : "");
+  return useSyncExternalStore(
     (l) => {
       streamListeners.add(l);
       return () => streamListeners.delete(l);
     },
-    () => streaming,
-    () => streaming,
+    read,
+    read,
   );
-  return threadId ? (all[threadId] ?? "") : "";
 }
 
 export function useMemberConnected(): boolean {

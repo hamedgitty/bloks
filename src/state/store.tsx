@@ -33,6 +33,7 @@ import { sendMessage } from "@/lib/sendMessage";
 import { sendRoomPatch } from "@/lib/roomPatch";
 import { keepTrying } from "@/lib/retry";
 import { serverSeq, snapshotOrder, type SnapshotLoad } from "./snapshotOrder";
+import { streams } from "./streams";
 import { sendHeld, takeWake, wakeFetch, wakeGaveUp } from "@/lib/waking";
 import { placeRow, type Listed } from "@/lib/sections";
 import { askLaneFocus, dropLaneFocus } from "@/lib/drafts";
@@ -987,12 +988,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             // counting again, so its sequences say nothing about ours
             botSeq.current.clear();
             // and what was streaming then will never hear its end
+            streams.restarted();
             rawDispatch({ type: "streamRestarted" });
             loadAll();
           }
           break;
         case "message": {
           applyFrame({ type: "messageAdded", threadId: frame.threadId, message: frame.message });
+          // the reply takes its own words' place, in the same drawing
+          if (frame.message?.role === "bot" && frame.message.kind === "text") streams.landed(frame.threadId);
           // a file carded in a conversation is new in the Library too
           if (frame.message?.kind === "artifact") rawDispatch({ type: "tick", key: "library" });
           const msg = frame.message;
@@ -1097,17 +1101,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (event.type === "commands.updated") {
             rawDispatch({ type: "tick", key: `commands:${event.threadId}` });
           } else if (event.type === "content.delta" && event.streamKind === "assistant_text") {
-            if (!isProgressText(event.codexText)) rawDispatch({ type: "streamDelta", threadId: event.threadId, delta: event.delta });
+            // never the app's state: a word is drawn where it is shown
+            if (!isProgressText(event.codexText)) streams.words(event.threadId, String(event.delta ?? ""));
           } else if (event.type === "turn.started") {
-            applyFrame({ type: "turnStarted", threadId: event.threadId, turnId: typeof event.turnId === "string" ? event.turnId : undefined });
+            const turnId = typeof event.turnId === "string" ? event.turnId : undefined;
+            streams.started(event.threadId, turnId);
+            applyFrame({ type: "turnStarted", threadId: event.threadId, turnId });
           } else if (event.type === "turn.completed") {
             // The streamed text stays until its message lands and takes its
             // place: through the relay the message can come after the end
             // of the turn, and clearing now left a gap where the reply was.
             // A turn that ended with no message of its own lets go shortly.
-            applyFrame({ type: "turnSettled", threadId: event.threadId, turnId: typeof event.turnId === "string" ? event.turnId : undefined });
+            const turnId = typeof event.turnId === "string" ? event.turnId : undefined;
+            streams.settled(event.threadId, turnId);
+            applyFrame({ type: "turnSettled", threadId: event.threadId, turnId });
             const threadId = event.threadId;
-            setTimeout(() => rawDispatch({ type: "streamClear", threadId, onlyIfSettled: true }), STREAM_LINGER_MS);
+            setTimeout(() => streams.lapsed(threadId), STREAM_LINGER_MS);
             // a check-in that had something to say says it now
             const reported = checkIns.current.release(threadId);
             if (reported) {

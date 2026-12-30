@@ -9,10 +9,11 @@
 // plain words, how long the turn has run, and how to stop it; the header
 // carries the same clock, small; and a tool call's own row only marks
 // which step it is.
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { api } from "@/state/store";
 import type { Message } from "@/state/reducer";
+import { useStreamText } from "@/state/streams";
 import { Markdownish } from "@/components/Markdown";
 import { escapeTaken } from "@/lib/useEscape";
 import { clock, turnStartedAt, workingLineOwed, REPLY_HOLD_MS } from "@/lib/transcript";
@@ -190,7 +191,8 @@ export function WorkingLine({
 }: {
   threadKey: string;
   working: boolean;
-  streaming?: string;
+  /** Whether its words are arriving. */
+  streaming?: boolean;
   messages: readonly Message[];
   /** The agent's computer is being set up, which comes before any work. */
   provisioning?: boolean;
@@ -396,6 +398,13 @@ export function LiveBrowser({ botId, frame }: { botId: string; frame: { png: str
       </div>
     </div>
   );
+}
+
+/** A reply as it arrives. The words come here and to nothing around it,
+ * so a long conversation is not drawn again for each of them. */
+export function LiveReply({ threadId, children }: { threadId: string; children: (words: string) => ReactNode }) {
+  const words = useStreamText(threadId);
+  return words ? children(words) : null;
 }
 
 export function StreamingBubble({ text }: { text: string }) {

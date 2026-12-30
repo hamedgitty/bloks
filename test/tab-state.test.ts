@@ -92,15 +92,13 @@ test("what the list already holds is not said twice, and what came after it is k
   assert.deepEqual(h.state.bots[0].messages.map((m) => m.id), ["m1", "m2"], "a reply that came after the list was lost");
 });
 
-test("going back over what the stream said does not cut off a reply streaming now", () => {
+test("going back over what the stream said does not end the turn running now", () => {
   const h = harness([bot("a", [lane("l1", "working")])]);
   const answer = h.load();
   h.frame(51, { type: "messageAdded", threadId: "l1", message: { id: "m1", role: "bot", kind: "text", text: "first", at: 1 } });
   h.frame(52, { type: "turnSettled", threadId: "l1", turnId: "u1" });
   h.frame(53, { type: "turnStarted", threadId: "l1", turnId: "u2" });
-  h.frame(undefined, { type: "streamDelta", threadId: "l1", delta: "Second" });
   answer([bot("a", [lane("l1", "working")])], 50);
-  assert.equal(h.state.streaming.l1, "Second", "the reply streaming now was cleared");
   assert.equal(h.state.liveTurns.l1, "u2");
   assert.equal(stateOf(h.state, "a", "l1"), "working");
   assert.deepEqual(h.state.bots[0].messages.map((m) => m.id), ["m1"]);

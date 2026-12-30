@@ -197,35 +197,6 @@ test("deleting it for good takes it out of the client", () => {
   assert.equal(next.selectedId, "b");
 });
 
-test("streaming text accumulates per thread and clears on its own", () => {
-  let state = withState({ bots: [bot("a")] });
-  state = reducer(state, { type: "streamDelta", threadId: "t-a", delta: "Hel" });
-  state = reducer(state, { type: "streamDelta", threadId: "t-a", delta: "lo" });
-  assert.equal(state.streaming["t-a"], "Hello");
-  state = reducer(state, { type: "streamClear", threadId: "t-a" });
-  assert.equal(state.streaming["t-a"], undefined);
-});
-
-test("a finished turn's text stays until its message lands, and a late delta cannot reopen it", () => {
-  // Through the relay the message can arrive after the turn's end, and a
-  // delta after both. Neither may leave a gap or a second copy.
-  let state = withState({ bots: [bot("a")] });
-  state = reducer(state, { type: "turnStarted", threadId: "t-a" });
-  state = reducer(state, { type: "streamDelta", threadId: "t-a", delta: "Hello" });
-  state = reducer(state, { type: "turnSettled", threadId: "t-a" });
-  assert.equal(state.streaming["t-a"], "Hello", "the reply vanished before its message came");
-  state = reducer(state, { type: "messageAdded", threadId: "t-a", message: { ...msg("m1"), role: "bot", kind: "text", text: "Hello" } });
-  assert.equal(state.streaming["t-a"], undefined);
-  state = reducer(state, { type: "streamDelta", threadId: "t-a", delta: "Hello" });
-  assert.equal(state.streaming["t-a"], undefined, "a late delta opened a second copy");
-  // the next turn streams as usual, and a linger timer from the last one
-  // does not cut it off
-  state = reducer(state, { type: "turnStarted", threadId: "t-a" });
-  state = reducer(state, { type: "streamDelta", threadId: "t-a", delta: "Next" });
-  state = reducer(state, { type: "streamClear", threadId: "t-a", onlyIfSettled: true });
-  assert.equal(state.streaming["t-a"], "Next");
-});
-
 test("a computer being set up stops spinning once the server says it is ready or failed", () => {
   // Only a screen frame used to end it, and a box that failed to come up
   // never sends one: "Setting up this agent's computer" spun until reload.
@@ -239,22 +210,15 @@ test("a computer being set up stops spinning once the server says it is ready or
   assert.equal(state.provisioning.b, false);
 });
 
-test("a stream that comes back without what it missed drops the half-said reply", () => {
-  // The turn ended while the line was down and the server could not
-  // replay it. The reload brings the finished reply, but the partial from
-  // before stayed under it, and the next turn's words were added to it.
+test("a stream that comes back without what it missed forgets which turns ran and what was being set up", () => {
+  // Either may have finished while the line was down. The words that were
+  // arriving go with them (streams.test.ts).
   let state = withState({ bots: [bot("a")] });
-  state = reducer(state, { type: "turnStarted", threadId: "t-a" });
-  state = reducer(state, { type: "streamDelta", threadId: "t-a", delta: "Half a rep" });
-  state = reducer(state, { type: "turnSettled", threadId: "t-b" });
+  state = reducer(state, { type: "turnStarted", threadId: "t-a", turnId: "u1" });
   state = reducer(state, { type: "computerState", botId: "a", state: "provisioning" });
   state = reducer(state, { type: "streamRestarted" });
-  assert.deepEqual(state.streaming, {}, "a partial from before the drop was kept");
-  assert.deepEqual(state.settledTurns, {});
+  assert.deepEqual(state.liveTurns, {});
   assert.equal(state.provisioning.a, undefined, "a computer still read as being set up");
-  state = reducer(state, { type: "hydrate", bots: [bot("a", { messages: [msg("m1", { text: "Half a reply, finished." })] })] });
-  state = reducer(state, { type: "streamDelta", threadId: "t-a", delta: "Next" });
-  assert.equal(state.streaming["t-a"], "Next", "the next turn's words joined the old partial");
 });
 
 test("the reducer never mutates the state it was given", () => {
@@ -525,23 +489,6 @@ test("an answer for a lane no longer open is dropped", () => {
   });
   assert.deepEqual(answered.bots[0].messages.map((m) => m.id), ["y"]);
   assert.deepEqual(answered.laneLoads, {});
-});
-
-test("a reply landing in a lane in the background ends that lane's streamed text", () => {
-  // Only the open lane's messages are kept here, and the message for a
-  // background lane returned before the preview was cleared. Its preview
-  // kept every word of the turn, so opening the lane mid-turn repeated
-  // what had already been said above it.
-  const state = withState({
-    bots: [bot("a", { threadId: "t-open" })],
-    streaming: { "t-back": "Here is the first part", "t-open": "still going" },
-  });
-  const next = reducer(state, { type: "messageAdded", threadId: "t-back", message: msg("m1", { text: "Here is the first part" }) });
-  assert.deepEqual(next.streaming, { "t-open": "still going" });
-  assert.equal(next.bots[0].messages.length, 0);
-  // a tool call is not the reply, and leaves the preview alone
-  const tool = reducer(state, { type: "messageAdded", threadId: "t-back", message: msg("m2", { kind: "activity" }) });
-  assert.equal(tool.streaming["t-back"], "Here is the first part");
 });
 
 test("an older error's timer does not take a newer error off the screen", () => {

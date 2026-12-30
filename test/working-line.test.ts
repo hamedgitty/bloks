@@ -13,7 +13,7 @@ describe("the working line", () => {
     const running = msg({ kind: "activity", tool: { name: "Bash", command: "npm test" } });
     assert.equal(workingLineOwed(true, undefined, running, 0), true);
     assert.equal(workingLineOwed(false, undefined, running, 0), false);
-    assert.equal(workingLineOwed(true, "Half a sentence", running, 0), true);
+    assert.equal(workingLineOwed(true, true, running, 0), true);
     assert.equal(workingLineOwed(true, undefined, undefined, 0), true);
   });
 

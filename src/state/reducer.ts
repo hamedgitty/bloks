@@ -1074,12 +1074,6 @@ export interface AppState {
   /** The order the sidebar's section headings were dragged into, kept
    * with the workspace so every device has the same one. */
   sectionOrder: string[];
-  /** in-flight assistant text per threadId (content.delta fold) */
-  streaming: Record<string, string>;
-  /** Threads whose turn has ended and no new one begun. A delta for one
-   * of them is late (pushes through the relay can arrive out of order)
-   * and would reopen a finished reply beside its own message. */
-  settledTurns: Record<string, true>;
   /** The turn last seen starting in each thread, by its id, so the end of
    * an earlier one heard late does not end the one running now. */
   liveTurns: Record<string, string>;
@@ -1192,8 +1186,6 @@ export type Action =
   /** `moved`: a queued message that went, so it leaves its place and
    * joins the end of the conversation, as it did on disk. */
   | { type: "messagePatched"; threadId: string; message: Message; moved?: boolean }
-  | { type: "streamDelta"; threadId: string; delta: string }
-  | { type: "streamClear"; threadId: string; onlyIfSettled?: boolean }
   | { type: "turnStarted"; threadId: string; turnId?: string }
   | { type: "turnSettled"; threadId: string; turnId?: string }
   /** The event stream came back without the frames it missed (hello
@@ -1263,6 +1255,14 @@ export type Action =
 
 function updateBot(state: AppState, botId: string, fn: (b: Bot) => Bot): AppState {
   return { ...state, bots: state.bots.map((b) => (b.id === botId ? fn(b) : b)) };
+}
+
+/** Whether a turn's end ends what runs in its conversation. An earlier
+ * turn's end, heard after a newer one began, ends nothing: the newer one
+ * is still running. One with no id (an engine rebuilt under it) ends
+ * whatever runs. */
+export function endsTurn(live: string | undefined, turnId: string | undefined): boolean {
+  return !(turnId && live && live !== turnId);
 }
 
 /**
@@ -1368,12 +1368,11 @@ export function reducer(state: AppState, action: Action): AppState {
           : (action.bots.find((b) => !b.hidden)?.id ?? "");
       const listed: AppState = { ...state, bots: action.bots, selectedId, hydrated: true, laneLoads: {} };
       if (!action.after?.length) return listed;
-      // Those frames were applied as they came, so what streams and which
-      // turns run is already theirs; going through them again only puts
-      // the agents right. A reply landing a second time would otherwise
-      // clear the next turn's words as they stream.
+      // Those frames were applied as they came, so which turns run is
+      // already theirs; going through them again only puts the agents
+      // right.
       const caught = action.after.reduce(reducer, listed);
-      return { ...caught, streaming: state.streaming, settledTurns: state.settledTurns, liveTurns: state.liveTurns };
+      return { ...caught, liveTurns: state.liveTurns };
     }
     case "earlierLoaded": {
       const prepend = <T extends { messages: Message[]; olderMessages?: number }>(t: T): T => {
@@ -1649,19 +1648,9 @@ export function reducer(state: AppState, action: Action): AppState {
           ),
         };
       }
-      // the reply has landed as a real message, so the streaming preview
-      // for that thread has done its job. That holds for a lane in the
-      // background too, whose messages are not kept here: its preview
-      // kept growing, and opening the lane while it worked said again
-      // what it had already said.
-      let landed = state;
-      if (action.message.role === "bot" && action.message.kind === "text" && action.threadId in state.streaming) {
-        const { [action.threadId]: _, ...rest } = state.streaming;
-        landed = { ...state, streaming: rest };
-      }
       const bot = state.bots.find((b) => b.threadId === action.threadId);
-      if (!bot) return landed;
-      return updateBot(landed, bot.id, (b) =>
+      if (!bot) return state;
+      return updateBot(state, bot.id, (b) =>
         b.messages.some((m) => m.id === action.message.id)
           ? b
           : { ...b, messages: [...b.messages, action.message] },
@@ -1683,46 +1672,25 @@ export function reducer(state: AppState, action: Action): AppState {
       if (!bot) return state;
       return updateBot(state, bot.id, (b) => ({ ...b, messages: patched(b.messages) }));
     }
-    case "streamDelta":
-      if (state.settledTurns[action.threadId]) return state;
-      return {
-        ...state,
-        streaming: {
-          ...state.streaming,
-          [action.threadId]: (state.streaming[action.threadId] ?? "") + action.delta,
-        },
-      };
-    case "streamClear": {
-      if (action.onlyIfSettled && !state.settledTurns[action.threadId]) return state;
-      if (!(action.threadId in state.streaming)) return state;
-      const { [action.threadId]: _, ...rest } = state.streaming;
-      return { ...state, streaming: rest };
-    }
     case "turnStarted": {
-      const { [action.threadId]: _, ...settledTurns } = state.settledTurns;
       // a turn with no id of its own leaves nothing to tell its end from
       // an earlier one's, so whatever ends next ends it
       const { [action.threadId]: _earlier, ...others } = state.liveTurns;
       const liveTurns = action.turnId ? { ...others, [action.threadId]: action.turnId } : others;
-      return laneTurn({ ...state, settledTurns, liveTurns }, action.threadId, true);
+      return laneTurn({ ...state, liveTurns }, action.threadId, true);
     }
     case "turnSettled": {
-      // An earlier turn's end, heard after a newer one began, ends nothing:
-      // the newer one is still running. One with no id (an engine rebuilt
-      // under it) ends whatever runs.
-      const live = state.liveTurns[action.threadId];
-      if (action.turnId && live && live !== action.turnId) return state;
+      if (!endsTurn(state.liveTurns[action.threadId], action.turnId)) return state;
       const { [action.threadId]: _, ...liveTurns } = state.liveTurns;
-      return laneTurn({ ...state, settledTurns: { ...state.settledTurns, [action.threadId]: true }, liveTurns }, action.threadId, false);
+      return laneTurn({ ...state, liveTurns }, action.threadId, false);
     }
     case "streamRestarted":
-      // Whatever was streaming when the line dropped finished or moved on
-      // unseen, and the messages that say so are coming in the reload. A
-      // partial kept from before showed under the finished reply, and the
-      // next turn's words were added to the end of it. A computer being
-      // set up may have finished unseen too. Cleared here rather than in
-      // hydrate, which also follows an archive, mid-turn for everyone else.
-      return { ...state, streaming: {}, settledTurns: {}, liveTurns: {}, provisioning: {} };
+      // Which turns ran when the line dropped is coming in the reload, and
+      // a computer being set up may have finished unseen. Cleared here
+      // rather than in hydrate, which also follows an archive, mid-turn
+      // for everyone else. The words that were arriving go with it
+      // (streams.ts).
+      return { ...state, liveTurns: {}, provisioning: {} };
     case "screenFrame":
       return {
         ...state,
@@ -1954,8 +1922,6 @@ export const initialState: AppState = {
     }
   })(),
   sectionOrder: [],
-  streaming: {},
-  settledTurns: {},
   liveTurns: {},
   laneLoads: {},
   screens: {},

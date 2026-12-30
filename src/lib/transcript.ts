@@ -34,7 +34,7 @@ export const REPLY_HOLD_MS = 2000;
  */
 export function workingLineOwed(
   working: boolean | undefined,
-  streaming: string | undefined,
+  streaming: boolean | undefined,
   last: Message | undefined,
   replyAgeMs: number,
 ): boolean {

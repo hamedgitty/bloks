@@ -15,6 +15,7 @@ import { Monitor } from "@/components/icons";
 import { SquareTerminal } from "@/components/icons";
 import { X } from "@/components/icons";
 import { api, useStore, laneHasMessages, openLaneWorking, type Bot, type Message } from "@/state/store";
+import { useStreaming } from "@/state/streams";
 import { AgentAvatar } from "./Avatar";
 import { OptionCard } from "./OptionCard";
 import { MessageComponent } from "./Gallery";
@@ -89,7 +90,7 @@ import { GroupMessage, PersonAvatar, SeenBy } from "./chat/Group";
 import { Markdownish } from "./Markdown";
 import { ShareRequestContext } from "@/lib/shareRequest";
 import { shareRequestText } from "@/lib/sharedFile";
-import { LiveBrowser, ScreenFrame, StreamingBubble, WorkingClock, WorkingLine } from "./chat/Live";
+import { LiveBrowser, LiveReply, ScreenFrame, StreamingBubble, WorkingClock, WorkingLine } from "./chat/Live";
 import { EmptyState } from "./chat/EmptyState";
 import { NewLine } from "./chat/NewLine";
 import { JumpToLatest } from "./chat/JumpToLatest";
@@ -353,7 +354,9 @@ export function ChatView({ bot }: { bot: Bot }) {
   const panelKeyRef = useRef<(panel: DockPanel) => void>(() => {});
   const expandKeyRef = useRef<() => void>(() => {});
 
-  const streaming = state.streaming[bot.threadId];
+  // that words are arriving, not the words: each of those draws only the
+  // reply it is part of (LiveReply), never this whole conversation
+  const streaming = useStreaming(bot.threadId);
   const provisioning = state.provisioning[bot.id];
 
   // A finished turn's work is one line above its result
@@ -1664,25 +1667,28 @@ export function ChatView({ bot }: { bot: Bot }) {
                   ],
             )}
             {liveBrowser && <LiveBrowser botId={bot.id} frame={liveBrowser} />}
-            {streaming &&
-              (group ? (
-                <GroupMessage
-                  mine={false}
-                  first={said[said.length - 1]?.role !== "bot" || !isBubble(said[said.length - 1])}
-                  last={false}
-                  face={<AgentAvatar bot={bot} size={28} />}
-                  name={bot.name}
-                  at={Date.now()}
-                  rich={streaming.length > 400}
-                  bubble={
-                    <div className="streaming-text">
-                      <Markdownish text={streaming} streaming />
-                    </div>
-                  }
-                />
-              ) : (
-                <StreamingBubble text={streaming} />
-              ))}
+            <LiveReply threadId={bot.threadId}>
+              {(words) =>
+                group ? (
+                  <GroupMessage
+                    mine={false}
+                    first={said[said.length - 1]?.role !== "bot" || !isBubble(said[said.length - 1])}
+                    last={false}
+                    face={<AgentAvatar bot={bot} size={28} />}
+                    name={bot.name}
+                    at={Date.now()}
+                    rich={words.length > 400}
+                    bubble={
+                      <div className="streaming-text">
+                        <Markdownish text={words} streaming />
+                      </div>
+                    }
+                  />
+                ) : (
+                  <StreamingBubble text={words} />
+                )
+              }
+            </LiveReply>
           </GenUiHost>
           {/* sent while your hosted workspace wakes, faded until it goes */}
           <HeldSends conversation={`${bot.id}:${bot.activeTaskId ?? bot.threadId}`} said={said} queued={waiting} group={group} />

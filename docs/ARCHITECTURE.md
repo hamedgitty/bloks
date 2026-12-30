@@ -31,8 +31,12 @@ Everything below follows from that.
    events in `server/contracts.ts`.
 5. The bus subscriber folds those events into the transcript, persists
    them, and broadcasts to every connected client.
-6. The reducer folds the same events into messages, streaming text, busy
-   flags and approval cards.
+6. The reducer folds the same events into messages, busy flags and
+   approval cards. The words of a reply still arriving are not part of
+   that state: they are kept by conversation in `src/state/streams.ts`,
+   and only what shows a conversation's words is drawn again for them, so
+   an agent writing in the background draws nothing in the chat that is
+   open.
 7. On `turn.completed` the folder (or, for a rehearsal, its clone) is
    photographed again. If anything
    changed, a `changes` message lands under the reply, and

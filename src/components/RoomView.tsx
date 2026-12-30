@@ -81,7 +81,8 @@ import { toast } from "@/components/ui/toast";
 import { roomLead } from "@/lib/roomLead";
 import { useStickToBottom } from "@/lib/useStickToBottom";
 import { usePageVisible } from "@/lib/pageVisible";
-import { handoffsIn, namesLine, unsaid, type Handoff, type StreamMark } from "@/lib/roomVoices";
+import { handoffsIn, namesLine, type Handoff } from "@/lib/roomVoices";
+import { useRoomVoices, useVoiceWords, type RoomVoices, type VoiceLane } from "@/lib/useRoomVoices";
 import { BLOK_COLORS, type BlokColor } from "@/lib/mascot";
 import { Tip, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -371,7 +372,21 @@ function RouteLine({
 /** A member's reply while it is still arriving, where it will land and
  * drawn as it will be, so the finished message takes its place without
  * a jump. The caret is the stream's own (styles.css, .streaming-text). */
-function LiveWords({ bot, text, showSpeaker, mentions }: { bot: Bot; text: string; showSpeaker: boolean; mentions: string[] }) {
+function LiveWords({
+  bot,
+  voice,
+  wordsOf,
+  showSpeaker,
+  mentions,
+}: {
+  bot: Bot;
+  voice: VoiceLane;
+  wordsOf: RoomVoices["wordsOf"];
+  showSpeaker: boolean;
+  mentions: string[];
+}) {
+  const text = useVoiceWords(voice, wordsOf);
+  if (!text) return null;
   return (
     <GroupMessage
       mine={false}
@@ -880,23 +895,17 @@ export function RoomView({ blok }: { blok: Blok }) {
   const memberKey = members.map((m) => `${m.id}:${m.name}`).join(" ");
   const handoffs = useMemo(() => handoffsIn(said, members), [said, memberKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Each member's words as they arrive, under its name. The stream is
-  // kept per lane, and a lane says which room its turn speaks in while it
-  // runs; the part that already landed here is cut off the front
-  // (unsaid). Where each lane was cut is kept between renders.
-  const streamMarks = useRef(new Map<string, StreamMark>());
-  const voices: Array<{ bot: Bot; text: string }> = [];
-  const streamingLanes = new Set<string>();
-  for (const m of working) {
-    const lane = m.tasks?.find((t) => t.room === blok.id)?.id;
-    const stream = lane ? state.streaming[lane] : undefined;
-    if (!lane || !stream) continue;
-    streamingLanes.add(lane);
-    const next = unsaid(stream, lastWordsOf(said, m.id), streamMarks.current.get(lane));
-    streamMarks.current.set(lane, next.mark);
-    if (next.text) voices.push({ bot: m, text: next.text });
-  }
-  for (const lane of [...streamMarks.current.keys()]) if (!streamingLanes.has(lane)) streamMarks.current.delete(lane);
+  // Each member's words as they arrive, under its name: who is writing is
+  // asked here, and the words themselves by the row that shows them, so a
+  // word is not a reason to draw the whole room (useRoomVoices.ts).
+  const { speaking, wordsOf } = useRoomVoices(
+    working.flatMap((m) => {
+      const lane = m.tasks?.find((t) => t.room === blok.id)?.id;
+      return lane ? [{ botId: m.id, lane }] : [];
+    }),
+    (botId) => lastWordsOf(said, botId),
+  );
+  const voices = speaking.map((voice) => ({ bot: working.find((m) => m.id === voice.botId)!, voice }));
   const mentionNames = [
     ...members.map((m) => m.name),
     ...roomPeople.map((p) => p.name),
@@ -1523,13 +1532,13 @@ export function RoomView({ blok }: { blok: Blok }) {
           <HeldSends conversation={`room:${blok.id}`} said={said} queued={waiting} group />
           {/* what members are saying right now, each under its own
               name, after the handoff that started it when one did */}
-          {voices.flatMap(({ bot, text: words }, i) => {
+          {voices.flatMap(({ bot, voice }, i) => {
             const handoff = handoffs.pending.get(bot.id);
             const last = said[said.length - 1];
             const continues = i === 0 && !handoff && last?.role === "bot" && last.from === bot.id;
             return [
               ...(handoff ? [handoffLine(handoff)] : []),
-              <LiveWords key={`live:${bot.id}`} bot={bot} text={words} showSpeaker={!continues} mentions={mentionNames} />,
+              <LiveWords key={`live:${bot.id}`} bot={bot} voice={voice} wordsOf={wordsOf} showSpeaker={!continues} mentions={mentionNames} />,
             ];
           })}
           {quiet.flatMap((m) => {
