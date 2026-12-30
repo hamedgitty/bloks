@@ -30,6 +30,7 @@ import { AppWatchCard } from "@/components/AppWatch";
 import { OpenPlaceCard, SettingsProposalCard } from "@/components/AgentGuideCards";
 import { ModelProposalCard } from "@/components/ModelProposalCard";
 import { SkillRequestCard } from "@/components/SkillRequestCard";
+import { HearingOfferCard } from "@/components/HearingOfferCard";
 import { Markdownish } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import {
@@ -131,6 +132,7 @@ export function OptionCard({
   if (card.settingsProposal) return <SettingsProposalCard plan={card.settingsProposal} messageId={message.id} />;
   if (card.modelProposal) return <ModelProposalCard plan={card.modelProposal} messageId={message.id} />;
   if (card.skillRequest) return <SkillRequestCard plan={card.skillRequest} messageId={message.id} />;
+  if (card.hearingOffer) return <HearingOfferCard plan={card.hearingOffer} messageId={message.id} />;
 
   if (card.team) {
     return (

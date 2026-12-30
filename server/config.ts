@@ -122,8 +122,13 @@ export interface AppConfig {
      * found in the keys file named at launch (server/keys-file.ts), for
      * turning speech into text and nothing else. Where the key is and
      * when they said yes; never the key. Saved and cleared only by
-     * /api/speech/hearing-key, never by a config write. */
-    hearingKey?: { source: "file"; id: string; label: string; at: number };
+     * /api/speech/hearing-key, never by a config write. Or ("path") the
+     * owner's yes to a key file an agent asked about
+     * (server/hearing-setup.ts): the file, the hash of the one key it held
+     * then, the only place that key goes, and who asked where. */
+    hearingKey?:
+      | { source: "file"; id: string; label: string; at: number }
+      | { source: "path"; id: string; label: string; at: number; path: string; keyHash: string; origin: string; by?: string; via?: "app" | "telegram" };
   };
   /** `sleepAfter`: minutes without work before Bloks puts an agent's
    * cloud computer to sleep (billing stops, the disk stays). 0 never. */

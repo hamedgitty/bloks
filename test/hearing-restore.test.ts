@@ -54,8 +54,8 @@ test("plain, sealed and incoming move restores require fresh owner consent", { s
   t.after(() => new Promise<void>(resolve => fake.close(() => resolve())));
   const fakeUrl = `http://127.0.0.1:${(fake.address() as AddressInfo).port}`;
 
-  for (const mode of ["plain", "plain-no-proc", "sealed", "move"] as const) {
-    const home = join(root, mode);
+  for (const mode of ["plain", "plain-no-proc", "sealed", "move"] as const) for (const variant of ["file", "path"] as const) {
+    const home = join(root, `${mode}-${variant}`);
     const incoming = join(home, "incoming");
     const data = join(home, ".bloks");
     mkdirSync(incoming, { recursive: true });
@@ -66,7 +66,8 @@ test("plain, sealed and incoming move restores require fresh owner consent", { s
     });
     // A workspace from elsewhere may name exactly this same resolved source.
     const from = mode === "move" ? incoming : data;
-    writeFileSync(join(from, "config.json"), JSON.stringify(cfg(hearingKey)));
+    const oldBinding = variant === "file" ? hearingKey : { ...hearingKey, source: "path", path: keyPath, keyHash: createHash("sha256").update(key).digest("hex"), origin: "https://api.openai.com" };
+    writeFileSync(join(from, "config.json"), JSON.stringify(cfg(oldBinding)));
     const saved = await backup.createBackup({
       dataDir: from, ...(mode === "sealed" ? { passphrase: password } : {}),
       ...(mode === "move" ? { kind: "move" as const } : {}),
@@ -98,7 +99,7 @@ test("plain, sealed and incoming move restores require fresh owner consent", { s
       assert.deepEqual(auths.slice(before), [`Bearer ${key}`]);
     } finally { await h.stop(); }
   }
-  assert.equal(auths.length, 4, "only the post-consent requests reached the fake provider");
+  assert.equal(auths.length, 8, "only the post-consent requests reached the fake provider");
 });
 
 test("unsafe restored settings refuse the swap and remain retryable", async (t) => {

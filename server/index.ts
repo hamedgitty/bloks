@@ -30,7 +30,7 @@ import { SettingsPages, type SettingsCategory } from "./settings-pages.ts";
 import { openCard, placeOf, say, where } from "./where.ts";
 import { MAX_WHY, PROPOSABLE, proposable, readValue, refusal as proposalRefusal, valueLabel, type ProposalCard, type ProposalState } from "./settings-proposals.ts";
 import { blockers as modelBlockers, changeWords, readModelProposal, type ModelProposalCard, type ModelWorld } from "./model-proposals.ts";
-import { earlierAnswer, instructionMessage, parseInstruction, planInstruction, wordsRefusal } from "./model-instructions.ts";
+import { earlierAnswer, instructionMessage, notOwners, parseInstruction, planInstruction, wordsRefusal } from "./model-instructions.ts";
 import { agentWrote, personsWords, startsChainOver } from "./said-by.ts";
 import { DEVICE_CATEGORIES, noStore, readReport, serveSettingsRead } from "./settings-read-http.ts";
 import { settingsCatalog } from "./settings-catalog.ts";
@@ -561,6 +561,8 @@ import {
 import { selfEditRefusal } from "./agent-self-edit.ts";
 import { fetchWatchedPage } from "./watched-fetch.ts";
 import { carriesLocalKey, makeLocalKey, LOCAL_KEY_HEADER } from "./local-key.ts";
+import { checkSourcePath, checkWithOpenAI, hearingBasis, HearingOffers, keyHash, OFFER_TITLE, OFFER_TTL_MS, OPENAI_ORIGIN, offerText as hearingOfferText, plainNo, readSetupWords, simpleHearingRequest, type HearingOffer, type OfferState } from "./hearing-setup.ts";
+import { keysFileLabel, keysFileSnapshot } from "./keys-file.ts";
 import { adoptPath, resolveOnPath, widenPath } from "./path.ts";
 import {
   AuditLog,
@@ -18646,6 +18648,7 @@ function makeTelegramRuntime(botId: string, state: AgentTelegram): TelegramRunti
         await telegram.answerPress(runtime.token, press.id, changed ? "Answered." : "That card has closed. Use this agent's Telegram settings.").catch(() => {});
         return;
       }
+      if (press.data.startsWith("hs:")) return void (await pressHearingOffer(runtime, chatId, press));
       await pressTelegramCard(runtime, chatId, press);
     },
     deliver(chatId, text, suppliedReply, origin) {
@@ -20603,18 +20606,18 @@ function modelProposalsAnswered(laneId: string, botId: string): string | null {
 /** Which conversation an agent may carry out an owner's instruction from:
  * one of its own with the owner, its turn running now, as the owner's
  * turn. Null when it may, or why not. */
-function instructionLaneRefusal(botId: string, laneId: string, seq?: number): string | null {
+function instructionLaneRefusal(botId: string, laneId: string, seq?: number, about: "models" | "hearing" = "models"): string | null {
   const bot = store.bot(botId);
   if (!bot || bot.archivedAt) return "no such agent";
-  if (bot.solo && bot.solo.by !== "owner") return "Only the owner's own agents carry out the owner's instructions about models.";
+  if (bot.solo && bot.solo.by !== "owner") return `Only the owner's own agents carry out the owner's instructions about ${about}.`;
   const lane = bot.tasks.find((t) => t.id === laneId);
   // a member's private conversation and a team one are other people's
   // words too, and a room's are said in front of others
   if (!lane || lane.personId || lane.team || privateTo(laneId) || bloks.bloks.some((b) => b.id === laneId || (b.lanes && Object.values(b.lanes).includes(laneId)))) {
-    return "Only an instruction the owner gave in one of your own conversations with them can change models. Nothing changed.";
+    return `Only an instruction the owner gave in one of your own conversations with them can ${about === "models" ? "change models" : "set up hearing"}. Nothing changed.`;
   }
   if (!lane.busy || (seq !== undefined && laneTurns.get(laneId) !== seq)) return "That turn is over, so nothing changed.";
-  if (!access.runsAsOwner(bot, laneRequester.get(laneId) ?? "")) return "This turn is not the owner's, so it cannot carry out their instructions about models. Nothing changed.";
+  if (!access.runsAsOwner(bot, laneRequester.get(laneId) ?? "")) return `This turn is not the owner's, so it cannot carry out their instructions about ${about}. Nothing changed.`;
   return null;
 }
 
@@ -20709,6 +20712,376 @@ function applyModelInstruction(botId: string, laneId: string, rawId: unknown, se
     ...(unverified.length ? { unverified, error: `${unverified.map((u) => u.agent).join(", ")} did not read back as changed; tell the owner to look in those agents' settings.` } : {}),
     note: `Changed as saved: ${done.map((d) => `${d.agent} from ${d.from} to ${d.to}`).join("; ") || "none"}.${skipped.length ? ` Skipped: ${skipped.map((s) => `${s.agent} (${s.why})`).join("; ")}.` : ""} Tell the owner each of these in your reply. Each agent uses its new model from its next turn; a turn running now finishes on the model it started with.`,
   });
+}
+
+// ── hearing set up on the owner's word (server/hearing-setup.ts) ──────
+// The owner tells an agent, in a conversation of their own with it, to
+// set up voice transcription, and the agent runs `bloks hearing setup`.
+// The owner's message is checked and read here, as their words about
+// models are. Hearing that is set up stays as it is. Anything else is a
+// prompt of the server's own, Approve or Decline, on a card in the
+// conversation and, for words said on Telegram, in that private chat.
+// Only the owner's answer there, or on a device of theirs, lets Bloks
+// read the file, and then the key goes to OpenAI and nowhere else.
+
+const hearingOffers = new HearingOffers();
+/** Telegram button tokens, to the prompt each answers. In memory, so a
+ * button from before a restart answers nothing. */
+const hearingTokens = new Map<string, string>();
+/** The approval being checked with OpenAI now: one at a time. */
+let hearingApplying: string | null = null;
+const HEARING_INSTRUCTION = { cannot: "set up hearing", only: "Only the owner's own words set up hearing; ask them." };
+const offerClosed = (offer: HearingOffer) => offer.state !== "pending" && offer.state !== "applying";
+const HEARER_NAMES: Record<speech.Hearer, string> = { openai: "OpenAI", elevenlabs: "ElevenLabs", whisper: "a Whisper server of the owner's" };
+
+/** Whether the owner's paired device that pressed Approve still is one,
+ * paired with the same token. Asked again before a key file is read and
+ * before a grant is saved. */
+function ownerDeviceCurrent(caller: ReturnType<typeof pairedDevices>[number] | null): boolean {
+  return Boolean(caller && !caller.personId && pairedDevices().some((d) => d.id === caller.id && d.hash === caller.hash && !d.personId));
+}
+
+/** A prompt as the agent is told it: never the key, nor its hash. */
+function offerSaid(offer: HearingOffer): Record<string, unknown> {
+  return {
+    id: offer.id,
+    state: offer.state,
+    file: offer.path,
+    ...(offer.outcome ? { outcome: offer.outcome } : {}),
+    shownIn: offer.telegram?.messageId !== undefined && !offer.telegram.failed ? ["Bloks", "Telegram"] : ["Bloks"],
+  };
+}
+
+/** What hears now and whose account pays, in words for the agent. */
+function hearingSaid(): Record<string, unknown> {
+  const status = speech.hearingStatus(cfg);
+  const pays = status.engine === "openai"
+    ? { "hearing-file": "an OpenAI key file the owner approved", pasted: "the OpenAI key saved in Settings", environment: "the server's OPENAI_API_KEY", codex: "the Codex sign-in" }[status.openaiSource ?? "hearing-file"]
+    : status.engine === "elevenlabs" ? "the ElevenLabs key saved in Settings"
+    : status.engine === "whisper" ? "nobody: it is the owner's own server"
+    : undefined;
+  return { hearer: status.engine, choice: status.choice, ...(pays ? { pays } : {}) };
+}
+
+/** A prompt's state on its card in the conversation and, once it has
+ * closed, on its message in Telegram, whose buttons go. Said again
+ * freely: it changes only what has not been said yet. */
+function showHearingOffer(offer: HearingOffer): void {
+  const message = offer.cardMessageId ? store.messagesFor(offer.laneId).find((m) => m.id === offer.cardMessageId) : undefined;
+  const shown = message?.card?.hearingOffer;
+  if (message && shown && (shown.state !== offer.state || shown.outcome !== offer.outcome)) {
+    const patched = store.patchMessage(offer.laneId, message.id, {
+      card: { ...message.card!, hearingOffer: { ...shown, state: offer.state, ...(offer.outcome ? { outcome: offer.outcome } : {}) } },
+    });
+    if (patched) broadcast({ kind: "message.patch", threadId: offer.laneId, message: patched });
+  }
+  const tg = offer.telegram;
+  if (tg && offerClosed(offer) && !tg.closed) {
+    hearingTokens.delete(tg.token);
+    if (tg.messageId === undefined) return;
+    tg.closed = true;
+    const runtime = liveTelegram(offer.botId);
+    if (runtime?.generation === tg.generation) {
+      void telegram.edit(runtime.token, tg.chatId, tg.messageId, `${OFFER_TITLE}\n\n${hearingOfferText(offer)}\n\n${offer.outcome ?? "Closed. Nothing changed."}`).catch(() => {});
+    }
+  }
+}
+
+/** The owner's plain no, said in the conversation after the prompt,
+ * ends it. Looked for whenever the prompt is: nothing waits on it. */
+function withdrawnByNo(offer: HearingOffer): void {
+  if (offer.state !== "pending" && offer.state !== "applying") return;
+  const said = store.messagesFor(offer.laneId).some((m) => (m.queuedAt ?? m.at) > offer.createdAt && !notOwners(m) && plainNo(m.text));
+  if (!said) return;
+  hearingOffers.settle(offer, "withdrawn", offer.state === "pending"
+    ? "You said no, so nothing was read or changed."
+    : "You said no while the key was being checked, so the settings were not changed.");
+  showHearingOffer(offer);
+}
+
+/** A prompt this process does not hold, because it expired long ago or
+ * Bloks restarted: its card says so, when the answer named it. */
+function closeLostHearingCard(body: Record<string, unknown>, id: unknown): string {
+  const said = "This prompt is no longer open: it expired, or Bloks restarted. Nothing changed. Ask the agent again if you still want it.";
+  const lane = body.lane, at = body.message;
+  if (typeof lane === "string" && typeof at === "string" && typeof id === "string" && store.botByThread(lane)) {
+    const message = store.messagesFor(lane).find((m) => m.id === at);
+    const shown = message?.card?.hearingOffer;
+    if (message && shown?.id === id && (shown.state === "pending" || shown.state === "applying")) {
+      const patched = store.patchMessage(lane, message.id, { card: { ...message.card!, hearingOffer: { ...shown, state: "expired", outcome: said } } });
+      if (patched) broadcast({ kind: "message.patch", threadId: lane, message: patched });
+    }
+  }
+  return said;
+}
+
+/**
+ * The owner's word to set up hearing, carried out: their message checked
+ * and read, then hearing left as it is or a prompt shown to them. Kept on the message, so a second
+ * call answers the same and does nothing again. Of what the agent sends,
+ * only the message id and the file are read, and the file only as the
+ * one the owner is asked about.
+ */
+async function setupHearing(botId: string, laneId: string, rawId: unknown, rawFile: unknown, seq?: number, extra: string[] = []): Promise<{ status: number; body: Record<string, unknown> }> {
+  const refused = instructionLaneRefusal(botId, laneId, seq, "hearing");
+  if (refused) return { status: 403, body: { error: refused } };
+  if (rawId !== undefined && rawId !== null && (typeof rawId !== "string" || !/^[\w-]{1,80}$/.test(rawId))) {
+    return { status: 400, body: { error: "A message id is letters, digits, - and _." } };
+  }
+  const checked = instructionMessage(store.messagesFor(laneId), typeof rawId === "string" && rawId ? rawId : undefined, Date.now(), turnStarted.get(laneId), HEARING_INSTRUCTION);
+  if (!checked.ok) return { status: checked.status, body: { error: checked.error } };
+  const message = checked.message;
+  const ignored = extra.length ? { ignored: extra, ignoredNote: "Only the message id and the file are read. What is set up is what the owner's words say." } : {};
+  if (message.hearingInstruction) {
+    // once per message: the first answer again, and where its prompt is now
+    const was = message.hearingInstruction;
+    const offer = was.offer ? hearingOffers.get(was.offer) : undefined;
+    if (offer) withdrawnByNo(offer);
+    const now = offer ? { offer: offerSaid(offer) } : was.offer ? { offer: { id: was.offer, state: "ended", outcome: "That prompt ended: it expired, or Bloks restarted. Nothing changed by it." } } : {};
+    return { status: was.status, body: { ...was.result, ...now, again: true, note: `${String(was.result.note ?? "")} This instruction was carried out already, at ${new Date(was.at).toISOString()}; nothing was done again.`.trim(), ...ignored } };
+  }
+  if (restoreUnderWay()) return { status: 409, body: { error: "A restore is under way, so nothing changed. Run this again once it is done." } };
+  const keep = (status: number, result: Record<string, unknown>, offer?: HearingOffer) => {
+    const patched = store.patchMessage(laneId, message.id, { hearingInstruction: { botId, at: Date.now(), status, result, ...(offer ? { offer: offer.id } : {}) } }, { durable: true });
+    if (patched) broadcast({ kind: "message.patch", threadId: laneId, message: patched });
+    return { status, body: { ...result, ...(offer ? { offer: offerSaid(offer) } : {}), ...ignored } };
+  };
+  const words = readSetupWords(message.text ?? "");
+  if (!words.ok) {
+    if (words.reason === "it says not to, or to stop") {
+      return keep(200, { ok: false, declined: true, message: message.id, note: "Nothing changed: the owner declined. Do not offer setup unless they ask again." });
+    }
+    return keep(200, {
+      ok: false,
+      ask: true,
+      ...(words.pending ? { pending: true } : {}),
+      message: message.id,
+      note: words.pending
+        ? `Nothing changed, and setup waits: ${words.reason}. Tell the owner so; if they still want transcription without that, they can say so again.`
+        : `Nothing changed: the owner's message is not one plain instruction to set up voice transcription (${words.reason}). Ask them in your reply, in one plain sentence, whether to set it up with an OpenAI key file, and which file.`,
+    });
+  }
+  if (!simpleHearingRequest(message.text ?? "")) {
+    return keep(200, { ok: false, ask: true, pending: true, message: message.id, note: "Nothing changed: this request has wording Bloks cannot safely interpret. Ask the owner to clarify the intended source and any limits before offering setup." });
+  }
+  const bot = store.bot(botId)!;
+  const named = rawFile === undefined || rawFile === null || rawFile === "" ? null : checkSourcePath(rawFile);
+  if (named && !named.ok) return { status: 400, body: { error: named.error } };
+  const file = named?.ok ? named.path : undefined;
+  const ownerText = message.text ?? "";
+  // A source named by the owner cannot silently become a different source
+  // chosen by the agent. Ambiguous source wording waits for clarification.
+  const sources = ownerText.match(/(?:^|[\s"'(:,;=])(?:\/|~\/|\.env\b)/gu) ?? [];
+  const sourceMentioned = sources.length > 0 || /\bfile\b|файл/iu.test(ownerText);
+  const at = file ? ownerText.indexOf(file) : -1;
+  const before = at > 0 ? ownerText[at - 1] : "";
+  const after = at < 0 || !file ? "" : ownerText[at + file.length] ?? "";
+  if (sourceMentioned && (sources.length > 1 || at < 0 || (before !== "" && !/[\s"'(:,;=]/u.test(before)) || (after !== "" && !/[\s"')]/u.test(after)))) {
+    return keep(200, { ok: false, ask: true, pending: true, message: message.id, note: "The owner's message names a source that does not unambiguously match the file supplied. Nothing changed; ask which exact absolute file they authorize." });
+  }
+  const engine = speech.hearer(cfg);
+  if (engine && !sourceMentioned && (!words.selectOpenAI || engine === "openai")) {
+    // what is set up stays as it is, billing source and all
+    return keep(200, {
+      ok: true,
+      configured: true,
+      ...hearingSaid(),
+      message: message.id,
+      note: `Nothing changed: hearing is already set up, with ${HEARER_NAMES[engine]}. Bloks has not checked that it works right now; a recording that fails says why. Tell the owner, and that Settings, Voices is where it changes.`,
+    });
+  }
+  const approved = cfg.speech?.hearingKey;
+  const grant = speech.pathGrantKey(cfg);
+  const grantPath = approved?.source === "path" ? approved.path : undefined;
+  const path = file ?? grantPath;
+  if (!path) return { status: 400, body: { error: "Name the file that holds OPENAI_API_KEY with --file, as an absolute path; ask the owner which file if you do not know. Nothing was read." } };
+  const rows = store.messagesFor(laneId);
+  const index = rows.findIndex((row) => row.id === message.id);
+  const newerOwner = index < 0 || rows.slice(index + 1).some((row) => !notOwners({ ...row, queued: undefined, unsent: undefined, deleted: undefined, rewound: undefined, preparation: undefined }));
+  if (newerOwner) {
+    return { status: 409, body: { error: "Newer owner input superseded these words, so no approval was requested." } };
+  }
+  if (hearingOffers.openIn(laneId)?.state === "applying") {
+    return { status: 409, body: { error: "The owner's answer to the last prompt is being checked with OpenAI now. Run this again in a moment." } };
+  }
+  const now = Date.now();
+  const offer: HearingOffer = {
+    id: randomUUID(),
+    botId,
+    laneId,
+    instructionId: message.id,
+    createdAt: now,
+    expiresAt: now + OFFER_TTL_MS,
+    channel: message.fromTelegram && message.telegramBinding?.botId === botId ? "telegram" : "app",
+    basis: hearingBasis(cfg.speech as Record<string, unknown> | undefined),
+    epoch: hearingOffers.epoch,
+    state: "pending",
+    agentName: bot.name,
+    path,
+    ...(grant?.state === "changed" && path === grantPath ? { changedSince: grant.at } : {}),
+  };
+  for (const replaced of hearingOffers.add(offer)) showHearingOffer(replaced);
+  const text = hearingOfferText(offer);
+  const card = store.appendMessage(laneId, {
+    role: "bot",
+    kind: "options",
+    card: { title: OFFER_TITLE, subtitle: text, options: [], hearingOffer: { id: offer.id, laneId, agentName: bot.name, path, text, state: "pending" } },
+  });
+  offer.cardMessageId = card.id;
+  broadcast({ kind: "message", threadId: laneId, message: card });
+  store.markLane(botId, laneId, true);
+  broadcast({ kind: "bot", bot: clientBot(store.bot(botId)) });
+  const onTelegram = offer.channel === "telegram" ? await showHearingOfferOnTelegram(offer, message) : null;
+  const where = onTelegram === "sent"
+    ? "Telegram accepted it in the owner's private chat, with Approve and Decline buttons, and it is on a card in this conversation in Bloks."
+    : onTelegram === "failed"
+      ? "It could not be sent to the owner's Telegram chat, so it is only on a card in this conversation in Bloks, which they can answer in Bloks on their phone or computer."
+      : "It is on a card in this conversation in Bloks.";
+  return keep(200, {
+    ok: false,
+    waiting: true,
+    message: message.id,
+    note: `Nothing changed yet, and nothing was read or sent. Bloks showed the owner its own prompt to approve the key in ${path} for transcription. ${where} Tell them it is there and that hearing is set up only if they approve it; do not ask them to reply yes. \`bloks hearing setup --message ${message.id}\` shows where it stands.`,
+  }, offer);
+}
+
+/** The prompt in the owner's private Telegram chat, where their words
+ * came from, with Approve and Decline under it. Its buttons answer this
+ * prompt alone, from that chat, under that message, on this connection. */
+async function showHearingOfferOnTelegram(offer: HearingOffer, said: Message): Promise<"sent" | "failed"> {
+  const runtime = liveTelegram(offer.botId);
+  const state = runtime ? currentTelegram(runtime) : undefined;
+  const chatId = state?.ownerChatId;
+  if (!runtime || !state || chatId === undefined || state.ownerUserId === undefined || said.telegramBinding?.generation !== runtime.generation) return "failed";
+  for (const [oldToken, id] of hearingTokens) {
+    const old = hearingOffers.get(id);
+    if (!old || offerClosed(old)) hearingTokens.delete(oldToken);
+  }
+  const token = randomBytes(6).toString("base64url");
+  const tg: NonNullable<HearingOffer["telegram"]> = { chatId, generation: runtime.generation, token };
+  offer.telegram = tg;
+  hearingTokens.set(token, offer.id);
+  const keyboard = { inline_keyboard: [[{ text: "Approve", callback_data: `hs:${token}:a` }, { text: "Decline", callback_data: `hs:${token}:d` }]] };
+  const messageId = await telegram
+    .post(runtime.token, chatId, `${OFFER_TITLE}\n\n${hearingOfferText(offer)}`, keyboard, false, () => Boolean(currentTelegram(runtime)))
+    .catch(() => undefined);
+  if (messageId === undefined) {
+    // not shown, or not known to be: its buttons answer nothing
+    tg.failed = true;
+    hearingTokens.delete(token);
+    return "failed";
+  }
+  tg.messageId = messageId;
+  // closed while Telegram was answering: said there now
+  if (offerClosed(offer)) showHearingOffer(offer);
+  return "sent";
+}
+
+/** A tap on a hearing prompt's button. Only the owner's, in the chat and
+ * under the message it was sent as, on the connection that sent it;
+ * anything else, a forwarded copy or a prompt replaced, expired or from
+ * before a restart, does nothing. */
+async function pressHearingOffer(runtime: TelegramRuntime, chatId: number, press: telegram.Press): Promise<void> {
+  const [, token, action] = press.data.split(":");
+  const offer = token ? hearingOffers.get(hearingTokens.get(token) ?? "") : undefined;
+  const state = currentTelegram(runtime);
+  const owner = state?.ownerUserId !== undefined && state.ownerUserId === press.fromId && state.ownerChatId === chatId;
+  const tg = offer?.telegram;
+  const bound = Boolean(offer && tg && !tg.failed && offer.botId === runtime.botId && tg.chatId === chatId && tg.generation === runtime.generation && tg.messageId === press.messageId);
+  if (!offer || !owner || !bound || (action !== "a" && action !== "d")) {
+    await telegram.answerPress(runtime.token, press.id, "That prompt has closed. Nothing changed.").catch(() => {});
+    if (owner && !offer) await telegram.unbutton(runtime.token, chatId, press.messageId).catch(() => {});
+    return;
+  }
+  withdrawnByNo(offer);
+  if (offer.state !== "pending") {
+    showHearingOffer(offer);
+    await telegram.answerPress(runtime.token, press.id, offer.state === "applying" ? "Being checked with OpenAI now." : (offer.outcome ?? "That prompt has closed.")).catch(() => {});
+    return;
+  }
+  if (action === "d") {
+    declineHearingOffer(offer);
+    await telegram.answerPress(runtime.token, press.id, "Declined. Nothing changed.").catch(() => {});
+    return;
+  }
+  // The owner who pressed it, on this connection, asked again before the
+  // file is read and before anything is saved: unpairing, pairing anew or
+  // switching the bot off meanwhile ends it.
+  const stillOwner = () => { const now = currentTelegram(runtime); return now?.ownerUserId === press.fromId && now?.ownerChatId === chatId; };
+  // Telegram waits on an answer to every tap; the outcome follows on the prompt
+  await telegram.answerPress(runtime.token, press.id, "Checking the key with OpenAI…").catch(() => {});
+  await approveHearingOffer(offer, "telegram", stillOwner);
+}
+
+/** The owner's Decline: nothing was read, and nothing changes. */
+function declineHearingOffer(offer: HearingOffer): { status: number; body: Record<string, unknown> } {
+  withdrawnByNo(offer);
+  if (offer.state !== "pending") {
+    showHearingOffer(offer);
+    return { status: 409, body: { error: offer.state === "applying" ? "This prompt is being checked with OpenAI now." : (offer.outcome ?? "This prompt has closed."), offer: offerSaid(offer) } };
+  }
+  hearingOffers.settle(offer, "declined", "Declined. Nothing was read or changed.");
+  showHearingOffer(offer);
+  return { status: 200, body: { ok: true, offer: offerSaid(offer) } };
+}
+
+/**
+ * The owner's Approve: the one file read once, its key checked with
+ * OpenAI's own endpoint, and only then, if nothing that decides who
+ * hears or who pays has moved since the prompt, the key's hash and the
+ * file written with OpenAI selected for hearing, in one save. One
+ * approval at a time; Remove or a restore while it is checked ends it
+ * with nothing written. `stillAuthorized` is the owner's go-ahead,
+ * whichever it was, asked again before the read and before the save.
+ */
+async function approveHearingOffer(offer: HearingOffer, via: "app" | "telegram", stillAuthorized: () => boolean): Promise<{ status: number; body: Record<string, unknown> }> {
+  withdrawnByNo(offer);
+  if (offer.state !== "pending") {
+    showHearingOffer(offer);
+    return { status: 409, body: { error: offer.state === "applying" ? "This prompt is being checked with OpenAI now." : (offer.outcome ?? "This prompt has closed."), offer: offerSaid(offer) } };
+  }
+  const end = (state: OfferState, outcome: string, status: number) => {
+    hearingOffers.settle(offer, state, outcome);
+    showHearingOffer(offer);
+    return { status, body: { ok: state === "approved", offer: offerSaid(offer), ...(state === "approved" ? {} : { error: outcome }) } };
+  };
+  const moved = () => offer.epoch !== hearingOffers.epoch || restoreUnderWay() || offer.basis !== hearingBasis(cfg.speech as Record<string, unknown> | undefined);
+  const current = () => { try { return stillAuthorized(); } catch { return false; } };
+  if (moved()) return end("failed", "What hears or who pays changed after this was asked, so nothing changed. Ask again if you still want it.", 409);
+  if (!current()) return end("failed", "The owner's go-ahead for this is no longer current, so nothing was read or changed. Ask again if you still want it.", 409);
+  if (hearingApplying) return end("failed", "Another hearing setup was being checked at the same moment, so nothing changed. Ask again if you still want it.", 409);
+  hearingApplying = offer.id;
+  offer.state = "applying";
+  showHearingOffer(offer);
+  try {
+    // one bounded read: the key checked is the key whose hash is kept
+    const snapshot = keysFileSnapshot(offer.path);
+    if (!snapshot) {
+      return end("failed", `Bloks could not read OPENAI_API_KEY from ${offer.path}: the file is missing, unreadable or too large, has no such line, or changed while it was read. Nothing was sent, and nothing changed.`, 409);
+    }
+    const hash = keyHash(snapshot.key);
+    const check = await checkWithOpenAI(snapshot.key);
+    withdrawnByNo(offer);
+    if (offer.state !== "applying") return { status: 409, body: { error: offer.outcome ?? "This prompt closed while the key was checked. Nothing changed.", offer: offerSaid(offer) } };
+    if (!check.ok) return end("failed", `Not set up: ${check.why}. Nothing changed.`, check.rejected ? 422 : 502);
+    // checked again as things are now: Remove, a restore, or a change to
+    // who hears or who pays while OpenAI answered writes nothing
+    if (moved()) return end("failed", "What hears or who pays changed while the key was checked, so nothing changed. Ask again if you still want it.", 409);
+    if (!current()) return end("failed", "The owner's go-ahead for this stopped being current while the key was checked, so nothing changed. Ask again if you still want it.", 409);
+    const label = keysFileLabel(offer.path);
+    Object.assign(cfg, saveConfig({
+      speech: { hearing: "openai", hearingKey: { source: "path", id: snapshot.id, label, at: Date.now(), path: offer.path, keyHash: hash, origin: OPENAI_ORIGIN, by: offer.agentName, via } },
+    }));
+    record({ at: Date.now(), kind: "settings.changed", actor: "you", summary: `Hearing: OpenAI, with the key in ${label}, as you approved for ${offer.agentName}`, detail: { file: label, via } });
+    const status = configStatus();
+    broadcast({ kind: "config", ...status });
+    // read back as saved: what the owner is told is what is there
+    return speech.hearer(cfg) === "openai" && speech.pathGrantKey(cfg)?.state === "ok"
+      ? end("approved", `Set up: hearing uses OpenAI with the key in ${label}. OpenAI listed models for this key; the first recording shows whether it can transcribe.`, 200)
+      : end("failed", `Saved, but hearing does not read back as OpenAI with the key in ${label}. Look in Settings, Voices.`, 500);
+  } finally {
+    if (hearingApplying === offer.id) hearingApplying = null;
+  }
 }
 
 // ── a new skill an agent asks for (server/skill-requests.ts) ──────────
@@ -26248,6 +26621,7 @@ const passphraseIn = (body: Record<string, unknown>) =>
  */
 async function runRestore(file: string, passphrase: string | undefined, drainMs: number) {
   const progress = restoring!;
+  for (const ended of hearingOffers.revokeAll("A restore began, so this prompt closed. Nothing changed.")) showHearingOffer(ended);
   try {
     drain.start(drainMs);
     armDrainLapse();
@@ -29192,15 +29566,38 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         if (!(speech.HEARING_KEY_SOURCES as readonly unknown[]).includes(body.source) || typeof body.id !== "string") {
           return json(res, 400, { error: `source is one of ${speech.HEARING_KEY_SOURCES.join(", ")}` });
         }
+        // Approve on an agent's prompt (server/hearing-setup.ts)
+        if (body.source === "path") {
+          const offer = hearingOffers.get(body.id);
+          if (!offer) return json(res, 410, { error: closeLostHearingCard(body, body.id) });
+          // the device or browser that pressed it, asked again before the
+          // file is read and before anything is saved
+          const done = await approveHearingOffer(offer, "app", () => viaWeb !== null || ownerDeviceCurrent(caller));
+          return json(res, done.status, done.body);
+        }
         const offer = speech.hearingKeyStatus(cfg).hearingKeyOffer;
         if (!offer || offer.id !== body.id) {
           return json(res, 409, { error: "The offered key source changed or is unavailable. Reopen Settings and try again." });
         }
         Object.assign(cfg, saveConfig({ speech: { hearingKey: { source: "file", id: offer.id, label: offer.label, at: Date.now() } } }));
         record({ at: Date.now(), kind: "settings.changed", actor: "you", summary: "Hearing: may use the OpenAI key in the keys file" });
-      } else if (cfg.speech?.hearingKey) {
-        Object.assign(cfg, saveConfig({ speech: { hearingKey: undefined } }));
-        record({ at: Date.now(), kind: "settings.changed", actor: "you", summary: "Hearing: no longer uses the OpenAI key in the keys file" });
+      } else {
+        const body: Record<string, unknown> = await readBody(req).catch(() => ({}));
+        // Decline on an agent's prompt: nothing was read, nothing changes
+        if (typeof body?.offer === "string") {
+          const offer = hearingOffers.get(body.offer);
+          if (!offer) return json(res, 410, { error: closeLostHearingCard(body, body.offer) });
+          const done = declineHearingOffer(offer);
+          return json(res, done.status, done.body);
+        }
+        // Removed: every prompt still open ends, and an approval being
+        // checked writes nothing
+        for (const ended of hearingOffers.revokeAll("The key for hearing was removed in Settings, so this prompt closed. Nothing changed.")) showHearingOffer(ended);
+        const was = cfg.speech?.hearingKey;
+        if (was) {
+          Object.assign(cfg, saveConfig({ speech: { hearingKey: undefined } }));
+          record({ at: Date.now(), kind: "settings.changed", actor: "you", summary: was.source === "path" ? `Hearing: no longer uses the OpenAI key in ${was.label}` : "Hearing: no longer uses the OpenAI key in the keys file" });
+        }
       }
       const status = configStatus();
       broadcast({ kind: "config", ...status });
@@ -36056,6 +36453,16 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       if (asAgent.reply || asAgent.messenger) return json(res, 403, { error: "This turn is not the owner's, so it cannot carry out their instructions about models. Nothing changed." });
       const body = await readBody(req).catch(() => ({}) as Record<string, unknown>);
       const done = applyModelInstruction(asAgent.botId, asAgent.taskId, body.message, asAgent.seq, Object.keys(body).filter((k) => k !== "message"));
+      return json(res, done.status, done.body);
+    }
+    // The owner's own instruction to set up hearing (server/hearing-setup.ts):
+    // the agent names the message and the key file; the server reads the
+    // words, and asks the owner for whatever only they may allow.
+    if (method === "POST" && path === "/api/agent/hearing/setup") {
+      if (!asAgent) return json(res, 401, { error: "no agent credential on this request" });
+      if (asAgent.reply || asAgent.messenger) return json(res, 403, { error: "This turn is not the owner's, so it cannot carry out their instructions about hearing. Nothing changed." });
+      const body = await readBody(req).catch(() => ({}) as Record<string, unknown>);
+      const done = await setupHearing(asAgent.botId, asAgent.taskId, body.message, body.file, asAgent.seq, Object.keys(body).filter((k) => k !== "message" && k !== "file"));
       return json(res, done.status, done.body);
     }
     m = path.match(/^\/api\/agent\/models\/proposals\/([\w-]+)$/);

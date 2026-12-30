@@ -96,6 +96,21 @@ export interface OptionCardData {
   /** Present when an agent asked to add a new skill to the library and
    * use it (server/skill-requests.ts). Answered through its own route. */
   skillRequest?: SkillRequestPlan;
+  /** Present when an agent asked, on the owner's word, to set up hearing
+   * with an OpenAI key file (server/hearing-setup.ts). Answered through
+   * its own route, by the owner alone. */
+  hearingOffer?: HearingOfferPlan;
+}
+
+/** A prompt to set up hearing with a key file, as the server wrote it. */
+export interface HearingOfferPlan {
+  id: string;
+  laneId: string;
+  agentName: string;
+  path: string;
+  text: string;
+  state: "pending" | "applying" | "approved" | "declined" | "withdrawn" | "replaced" | "expired" | "failed" | "revoked";
+  outcome?: string;
 }
 
 /** A place an agent's card opens, as server/where.ts writes it. */
@@ -609,9 +624,11 @@ export interface ConfigStatus {
     chatterboxUrl?: string;
     /** Who turns speech into text (src/lib/hearing.ts). */
     hearing?: HearingStatus;
-    /** An OpenAI key from the server's keys file, allowed for hearing
-     * alone: which file, and whether a key is there now. */
-    hearingKey?: { source: "file"; label: string; found: boolean };
+    /** An OpenAI key allowed for hearing alone, from the server's keys
+     * file or a key file the owner approved on an agent's request: which
+     * file, whether a key is there now, and whether it is another key
+     * than the one approved. */
+    hearingKey?: { source: "file" | "path"; label: string; found: boolean; changed?: true };
     /** The same, found and not yet allowed. */
     hearingKeyOffer?: { source: "file"; label: string; id: string };
   };
