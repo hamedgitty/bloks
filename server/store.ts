@@ -137,7 +137,7 @@ export interface OptionCardData {
    * with a key file (server/hearing-setup.ts): the server's own prompt,
    * answered by the owner alone, here or in the Telegram chat it was
    * shown in. */
-  hearingOffer?: { id: string; laneId: string; agentName: string; path: string; text: string; state: import("./hearing-setup.ts").OfferState; outcome?: string };
+  hearingOffer?: import("./hearing-setup.ts").HearingOfferCard;
   /** Present when a lead has proposed hiring a team (server/teams.ts). */
   team?: {
     room: string;
@@ -409,8 +409,11 @@ export interface Message {
    * before this was recorded reads as one typed here. */
   fromTelegram?: boolean;
   /** Server-created transport identity. A removed or replaced bot cannot
-   * start a queued request that belonged to its previous connection. */
-  telegramBinding?: { botId: string; generation: string };
+   * start a queued request that belonged to its previous connection.
+   * `secondhand`: forwarded, or with somebody's words quoted in it, so it
+   * is read like any message and never taken as an instruction of the
+   * owner's (server/model-instructions.ts notOwners). */
+  telegramBinding?: { botId: string; generation: string; secondhand?: true };
   telegramPerson?: import("./telegram-people.ts").TelegramSender;
   /** Server-created. Said on Telegram by a person the owner gave full
    * access (GitHub 320): their turn runs as the agent's own, and its

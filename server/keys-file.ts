@@ -1,7 +1,7 @@
 // The operator must arrange complete-file publication by atomic replacement.
 // A path alone cannot prove that a writer has finished.
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, openSync, readlinkSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readlinkSync, readSync, realpathSync, statSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, relative, sep } from "node:path";
 
@@ -46,18 +46,71 @@ export function keyIn(text: string, name: string): string | null {
 export interface KeysFileSnapshot { id: string; label: string; key: string }
 
 /**
+ * Whether a key file can be read safely on this computer. Linux gives the
+ * path a file was really opened at through procfs, even when a folder on
+ * the way was swapped after realpath(). macOS and Windows have no such
+ * answer that Node can ask for, so nothing is read there, and nobody is
+ * asked to approve a file that would then not be read.
+ */
+export function keyFilesReadable(): boolean {
+  return process.platform === "linux" && existsSync("/proc/self/fd");
+}
+
+/** One key file as it stands: where the path leads, which file is there,
+ * and when it last changed. Nothing in the file is read for it. */
+export interface OwnKeyFile { resolved: string; dev: number; ino: number; changedAt: number }
+
+/** A file only this account can have written: it belongs to the account
+ * the server runs as, and neither its group nor everybody may write it. */
+const writtenByUs = (s: Stats) => s.isFile() && s.size <= KEYS_FILE_MAX_BYTES && s.uid === process.geteuid?.() && (s.mode & 0o022) === 0;
+
+/** The time of the last change of any kind (ctime): the time a program
+ * can set to whatever it likes is the other one. */
+const asSeen = (resolved: string, s: Stats): OwnKeyFile => ({ resolved, dev: s.dev, ino: s.ino, changedAt: s.ctimeMs });
+
+/** What is at `path`, for a file somebody named rather than the operator:
+ * null unless it is there and only this account can have written it. */
+export function ownKeyFile(path: string): OwnKeyFile | null {
+  if (!keyFilesReadable()) return null;
+  try {
+    const resolved = realpathSync(path);
+    const found = statSync(resolved);
+    return writtenByUs(found) ? asSeen(resolved, found) : null;
+  } catch {
+    return null;
+  }
+}
+
+export const sameKeyFile = (a: OwnKeyFile, b: OwnKeyFile) =>
+  a.resolved === b.resolved && a.dev === b.dev && a.ino === b.ino && a.changedAt === b.changedAt;
+
+/**
+ * The key in such a file. Whose it is and who may write it are asked of
+ * the file that was opened, never of the path again, so a swap between
+ * the two is caught. `shown` is the file as the owner was shown it: any
+ * change since, and it is not read.
+ */
+export function ownKeyFileSnapshot(path: string, shown?: OwnKeyFile, beforeOpen?: () => void): KeysFileSnapshot | null {
+  return snapshotOf(path, beforeOpen, (opened, resolved) => writtenByUs(opened) && (!shown || sameKeyFile(asSeen(resolved, opened), shown)));
+}
+
+/**
  * Take one bounded snapshot of the currently configured, qualified source.
  * The source ID is independent of file content and inode, so a complete
  * same-path replacement can rotate the key without changing consent.
- *
+ */
+export function keysFileSnapshot(path = keysFilePath(), beforeOpen?: () => void): KeysFileSnapshot | null {
+  return snapshotOf(path, beforeOpen);
+}
+
+/**
  * Fail closed on resolution/open races. A replacement between the metadata
  * checks may be rejected even though it is complete; a later request can retry.
  */
-export function keysFileSnapshot(path = keysFilePath(), beforeOpen?: () => void): KeysFileSnapshot | null {
-  // Linux gives the actual opened path through procfs, even if a parent was
-  // retargeted after realpath(). Without that check a path race can read a
-  // different source under the approved identity. Fail closed elsewhere.
-  if (!path || process.platform !== "linux") return null;
+function snapshotOf(path: string | null, beforeOpen?: () => void, accept?: (opened: Stats, resolved: string) => boolean): KeysFileSnapshot | null {
+  // Without the opened path (keyFilesReadable) a race can read a different
+  // source under the approved identity. Fail closed elsewhere.
+  if (!path || !keyFilesReadable()) return null;
   let fd: number | undefined;
   try {
     const resolved = realpathSync(path);
@@ -72,6 +125,7 @@ export function keysFileSnapshot(path = keysFilePath(), beforeOpen?: () => void)
         after.dev !== opened.dev || after.ino !== opened.ino ||
         realpathSync(path) !== resolved || realpathSync(resolved) !== resolved ||
         readlinkSync(`/proc/self/fd/${fd}`) !== resolved) return null;
+    if (accept && !accept(opened, resolved)) return null;
     const buf = Buffer.alloc(KEYS_FILE_MAX_BYTES + 1);
     let got = 0;
     for (;;) {
@@ -80,6 +134,8 @@ export function keysFileSnapshot(path = keysFilePath(), beforeOpen?: () => void)
       got += n;
       if (got > KEYS_FILE_MAX_BYTES) return null;
     }
+    // written to while it was read: nobody promised complete files here
+    if (accept && fstatSync(fd).ctimeMs !== opened.ctimeMs) return null;
     const key = keyIn(buf.subarray(0, got).toString("utf8"), "OPENAI_API_KEY");
     if (!key) return null;
     return { id: createHash("sha256").update("file\0").update(resolved).digest("hex"), label: keysFileLabel(resolved), key };

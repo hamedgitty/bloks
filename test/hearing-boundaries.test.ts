@@ -49,7 +49,7 @@ async function world(t: TestContext, opts: { telegram?: boolean; crashAfterGrant
     ...(opts.crashAfterGrant ? { BLOKS_TEST_CRASH_AFTER_GRANT: arm } : {}),
   });
   const file = join(f.home, "key.env");
-  writeFileSync(file, "OPENAI_API_KEY=synthetic-key\n");
+  writeFileSync(file, "OPENAI_API_KEY=synthetic-key\n", { mode: 0o600 });
   const bot = await f.hire("Test agent");
   let paired = { id: 0 };
   if (tg) {

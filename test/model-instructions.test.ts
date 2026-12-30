@@ -302,6 +302,7 @@ describe("whose words, where and when", () => {
       [{ telegramGroup: { ...sender, owner: true, group: { title: "G" } } }, /group/],
       [{ telegramPerson: sender }, /other than the owner/],
       [{ telegramDelegate: sender }, /other than the owner/],
+      [{ fromTelegram: true, telegramBinding: { botId: "b", generation: "g", secondhand: true } }, /forwarded or quoted/],
       [{ fromSignal: { botId: "b", generation: "g" } }, /Signal/],
       [{ onBehalf: { by: "owner", name: "Hamed" } }, /behalf/],
       [{ queued: true }, /not reached/],

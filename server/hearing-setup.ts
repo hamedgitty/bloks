@@ -21,7 +21,9 @@
 // conversation, writing settings and showing the prompt are
 // server/index.ts's.
 import { createHash } from "node:crypto";
-import { isAbsolute, normalize } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, join, normalize } from "node:path";
+import type { OwnKeyFile } from "./keys-file.ts";
 
 /** The only place an approved key is ever sent. Not configurable: a key
  * approved under OpenAI's billing goes to OpenAI and nowhere else. */
@@ -47,92 +49,61 @@ export const keyHash = (key: string) => createHash("sha256").update(key, "utf8")
 
 // ── what the owner said ─────────────────────────────────────────────────
 
-const fold = (text: string) => text.normalize("NFKC").toLowerCase();
-/** Any of these, as a word or the start of one. */
-const stems = (list: readonly string[]) => new RegExp(`(?<![\\p{L}\\p{N}_])(?:${list.join("|")})`, "u");
-/** Any of these, as whole words. */
-const words = (list: readonly string[]) => new RegExp(`(?<![\\p{L}\\p{N}_])(?:${list.join("|")})(?![\\p{L}\\p{N}_])`, "u");
+const VOICE = String.raw`(?:hearing|voice transcription|transcription|speech to text|voice (?:messages|notes))`;
+const GOLOS = String.raw`(?:голосові(?: повідомлення)?|транскрипцію|розпізнавання голосу)`;
+/** A path up to the next space, without the stop that ends the sentence:
+ * "with /home/me/.env." names /home/me/.env. */
+const PATH = String.raw`~?\/\S*[^\s.,;:!?'"]`;
 
-const HEARING = stems([
-  "voice\\s+(?:message|note|memo|input|transcri)", "hearing", "transcri", "speech[\\s-]+to[\\s-]+text", "dictat",
-  "голосов", "транскри", "розпізна", "розшифр", "диктуван", "надиктов", "расшифр", "распозна",
-]);
-const SETUP = words([
-  "set\\s*up", "set\\s+it\\s+up", "configure", "enable", "turn\\s+on", "switch\\s+on", "connect", "fix", "repair",
-  "налаштуй", "налаштуйте", "налаштувати", "налаштуєш", "підключи", "підключіть", "підключити", "увімкни", "увімкніть",
-  "увімкнути", "ввімкни", "полагодь", "полагодити", "виправ", "виправте", "виправити", "зроби", "зробіть", "запусти",
-  "настрой", "настройте", "настроить", "подключи", "включи", "почини", "исправь", "сделай",
-]);
-const QUESTION_START = words([
-  "can", "could", "would", "will", "should", "shall", "do", "does", "did", "is", "are", "how", "what", "why", "when", "where", "whether",
-  "чи", "як", "чому", "коли", "де", "що", "навіщо", "можеш", "можете", "зможеш", "можно", "можешь", "как", "почему", "зачем", "ли",
-]);
-const NEGATION = words([
-  "not", "don't", "dont", "never", "no", "stop", "disable", "remove", "без",
-  "не", "ні", "ніколи", "вимкни", "вимкнути", "прибери", "зупини", "нет", "никогда", "выключи", "убери",
-]);
-const CONDITION = words(["if", "unless", "when", "once", "after", "before", "якщо", "якби", "коли", "після", "перед", "если", "когда", "после"]);
-const REPORTED = words(["said", "says", "told", "asked", "сказав", "сказала", "казав", "казала", "просив", "просила", "написав", "написала", "сказал", "сказала", "просил"]);
-const QUOTES = /["“”«»„‘’`]/u;
-/** What Bloks could not check or hold to: a project of the owner's
- * choosing, or a limit on what it spends. */
-const UNENFORCEABLE = new RegExp(
-  `${words(["project", "projects", "проєкт", "проєкту", "проєкті", "проект", "проекту", "проекте", "limit", "limits", "ліміт", "ліміту", "лимит",
-    "budget", "бюджет", "cap", "spend", "spending", "витрат", "витрати", "max", "maximum", "максимум", "usd", "eur", "gbp", "uah", "грн",
-    "dollars?", "доларів", "долара", "євро", "евро", "cents?", "центів"]).source}|[$€£₴]`,
-  "u",
-);
-const UNVERIFIED_SCOPE = stems(["account", "billing", "billable", "(?:work|personal|business|company)\\s+(?:key|project)", "проєкт", "проект", "акаунт", "рахунк", "обліков", "робоч", "счет", "счёт", "бюджет", "ліміт", "лимит", "витрат"]);
-const RESTRICTED_USE = words(["only", "just", "exclusively", "лише", "тільки", "лиш", "только", "лишь"]);
-const OTHER_PROVIDER = stems(["whisper", "elevenlabs", "eleven\\s+labs", "deepgram", "groq", "google", "azure", "assembly", "speechmatics", "gladia", "локальн", "local\\s+model"]);
-/** Voices that speak, models, or anything else the key would pay for. */
-const BROADER = stems(["voices", "text[\\s-]+to[\\s-]+speech", "tts", "speak", "озвуч", "голоси", "model", "модел"]);
-
-export type SetupWords = { ok: true; selectOpenAI: boolean } | { ok: false; reason: string; pending?: true };
-
-/** Whether the owner's words ask, plainly, to set up voice transcription.
- * Narrow on purpose: whatever does not read as that is the agent's to ask
- * about, and a project or a spending limit Bloks cannot hold to leaves
- * setup waiting rather than set up without it. */
-export function readSetupWords(text: string): SetupWords {
-  const said = fold(text).trim();
-  if (!said) return { ok: false, reason: "it has no words" };
-  if (said.length > MAX_SETUP_WORDS) return { ok: false, reason: "it is long, so it is a discussion rather than an instruction" };
-  if (QUOTES.test(said) || REPORTED.test(said)) return { ok: false, reason: "it quotes or reports someone's words" };
-  if (NEGATION.test(said)) return { ok: false, reason: "it says not to, or to stop" };
-  if (said.includes("?") || QUESTION_START.test(said.split(/\s+/u)[0] ?? "")) return { ok: false, reason: "it is a question" };
-  if (CONDITION.test(said)) return { ok: false, reason: "it has a condition" };
-  if (UNENFORCEABLE.test(said) || UNVERIFIED_SCOPE.test(said) || RESTRICTED_USE.test(said)) {
-    return { ok: false, pending: true, reason: "it names an account, project, spending limit or restricted use that Bloks cannot verify or enforce for this setup" };
-  }
-  if (OTHER_PROVIDER.test(said)) return { ok: false, reason: "it names another way of hearing than OpenAI with a key file" };
-  if (BROADER.test(said)) return { ok: false, reason: "it asks for more than hearing, which this key never pays for" };
-  if (!HEARING.test(said)) return { ok: false, reason: "it does not ask about turning speech into text" };
-  if (!SETUP.test(said)) return { ok: false, reason: "it does not ask to set it up" };
-  return { ok: true, selectOpenAI: /\bopenai\b/u.test(said) };
-}
-
-/** A request leads to a prompt only when the whole of it is understood. An
- * unrecognized trailing restriction must not be replaced by the generic
- * terms in that prompt. */
-export function simpleHearingRequest(original: string): boolean {
-  if (!original || original.length > MAX_SETUP_WORDS) return false;
-  return /^(?:please\s+)?(?:set up|configure|turn on|enable) (?:openai )?(?:hearing|voice transcription|transcription|voice messages)(?: (?:using|with|from) (?:the )?(?:openai )?(?:key(?: file)? (?:in|at|from) )?\/\S+)?[.!]?$/iu.test(original)
-    || /^(?:будь ласка,?\s+)?(?:налаштуй|увімкни) (?:openai )?(?:голосові|транскрипцію|розпізнавання голосу)(?: (?:з|використовуючи) \/\S+)?[.!]?$/iu.test(original);
-}
+/** The whole of a plain request, in the two languages it is read in.
+ * Groups: a repair, "openai", and the file (after "key in", or bare). */
+const REQUESTS = [
+  new RegExp(
+    String.raw`^(?:please,? )?(?:(fix|repair|reconnect)|set ?up|configure|turn on|switch on|enable|connect) (?:my |the )?(openai )?${VOICE}` +
+      String.raw`(?: (?:using|with|from) (?:(?:my |the )?(openai )?(?:api )?key(?: file)?(?: (?:in|at|from) (${PATH}))?|(${PATH})|(openai)))?(?:,? please)?[.!]?$`,
+    "iu",
+  ),
+  new RegExp(
+    String.raw`^(?:будь ласка,? )?(?:(полагодь|виправ)|налаштуй|увімкни|підключи) (openai )?${GOLOS}` +
+      String.raw`(?: (?:з|із|через|використовуючи) (?:(openai )?ключем(?: (?:у|в|з|із) (${PATH}))?|(${PATH})|(openai)))?(?:,? будь ласка)?[.!]?$`,
+    "iu",
+  ),
+];
 
 const NO = new Set([
   "no", "nope", "no thanks", "no thank you", "not now", "cancel", "decline", "stop", "don't", "do not", "never mind",
   "ні", "нє", "ні дякую", "не треба", "не потрібно", "не зараз", "скасуй", "скасувати", "відміна", "відміни", "не налаштовуй",
   "нет", "не надо", "отмена", "отмени",
 ]);
+const NO_REQUEST = new RegExp(String.raw`^(?:(?:please )?(?:do not|don't) (?:set up|turn on|enable|configure|connect) (?:openai )?${VOICE}|не (?:налаштовуй|вмикай|підключай) (?:openai )?${GOLOS})$`, "iu");
 
-/** The owner's plain no: the whole message, give or take its stops. */
-export function plainNo(text: string | undefined): boolean {
-  if (!text) return false;
-  const said = fold(text).trim().replace(/[,!]/gu, "").replace(/[\s.]+$/u, "").replace(/\s+/gu, " ");
-  return NO.has(said) || /^(?:do not|don't) (?:set up|enable|configure) (?:openai )?(?:hearing|voice transcription|transcription|voice messages)$/u.test(said)
-    || /^не (?:налаштовуй|увімкни|вмикай) (?:openai )?(?:голосові|транскрипцію|розпізнавання голосу)$/u.test(said);
+export type HearingWords =
+  /** `openai`: they asked for OpenAI by name. `fix`: hearing is set up and
+   * they say it does not work. `file`: the key file they named. */
+  | { kind: "setup"; openai: boolean; fix: boolean; file?: string }
+  | { kind: "no" }
+  | { kind: "unclear" };
+
+/**
+ * The owner's words about hearing, read whole or not at all. A plain
+ * request leads to a prompt and a plain no ends one. Everything else is
+ * the agent's to ask about: a question, a condition, a quote, a limit or
+ * a project Bloks could not hold to, or anything said besides, which the
+ * prompt's own terms must not stand in for.
+ */
+export function readHearingWords(text: string | undefined, home = homedir()): HearingWords {
+  const said = (text ?? "").trim().replace(/\s+/gu, " ");
+  if (!said || said.length > MAX_SETUP_WORDS) return { kind: "unclear" };
+  const bare = said.normalize("NFKC").toLowerCase().replace(/’/gu, "'").replace(/[,!]/gu, "").replace(/[\s.]+$/u, "");
+  if (NO.has(bare) || NO_REQUEST.test(bare)) return { kind: "no" };
+  for (const request of REQUESTS) {
+    const m = said.match(request);
+    if (!m) continue;
+    const named = m[4] ?? m[5];
+    const file = named?.startsWith("~/") ? join(home, named.slice(2)) : named;
+    return { kind: "setup", openai: Boolean(m[2] || m[3] || m[6]), fix: Boolean(m[1]), ...(file ? { file } : {}) };
+  }
+  return { kind: "unclear" };
 }
 
 // ── which file ─────────────────────────────────────────────────────────
@@ -160,21 +131,31 @@ export function checkSourcePath(raw: unknown): { ok: true; path: string } | { ok
 export interface OfferWords {
   agentName: string;
   path: string;
+  /** The file as it stood when the owner was asked. */
+  shown: OwnKeyFile;
   /** When the owner approved the key this one replaces, if it does. */
   changedSince?: number;
 }
 
 export const OFFER_TITLE = "Set up OpenAI transcription with a key file?";
 
+/** Where the card's Approve works. Not said in Telegram, whose own
+ * buttons answer there. */
+export const APPROVE_WHERE = "Approve works from Bloks on your phone, or in a browser you signed in to it with.";
+
+const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+
 /** The prompt, every word of it the server's. The file is on a line of
- * its own, exactly as it will be read. */
+ * its own, exactly as it was named, and where it leads on another. */
 export function offerText(o: OfferWords): string {
   const changed = o.changedSince
-    ? `The OpenAI key in this file changed since you approved it on ${new Date(o.changedSince).toISOString().slice(0, 10)}, so Bloks stopped using it.\n`
+    ? `The OpenAI key in this file changed since you approved it on ${day(o.changedSince)}, so Bloks stopped using it.\n`
     : "";
   return [
-    `${changed}An agent asks to set up hearing with the OpenAI API key in this file:`,
+    `${changed}${o.agentName} asks to set up hearing with the OpenAI API key in this file:`,
     o.path,
+    ...(o.shown.resolved !== o.path ? ["That path leads to:", o.shown.resolved] : []),
+    `The file last changed on ${new Date(o.shown.changedAt).toISOString().slice(0, 16).replace("T", " at ")} UTC.`,
     `Approve lets Bloks read OPENAI_API_KEY from that file and send it to OpenAI (${OPENAI_ORIGIN}) once to check it, before any recording. ` +
       "Then Bloks reads it there each time and sends it only to OpenAI to turn your calls, meeting notes, dictation and voice messages into text, and selects OpenAI for hearing.",
     "Bloks has not verified which OpenAI project this key belongs to. OpenAI bills the project that owns the key for each recording it transcribes.",
@@ -227,6 +208,15 @@ export function hearingBasis(speech: Record<string, unknown> | undefined): strin
     .digest("hex");
 }
 
+/**
+ * What a change saved in Settings ends. A key pasted there later is the
+ * owner's newer word on whose account pays, so an earlier yes to a key
+ * file goes with it. Fields set to undefined are dropped by the save.
+ */
+export function endedByChoice(speech: { hearingKey?: { source: string } } | undefined, change: { openaiKey?: unknown }): { hearingKey?: undefined } {
+  return typeof change.openaiKey === "string" && change.openaiKey && speech?.hearingKey?.source === "path" ? { hearingKey: undefined } : {};
+}
+
 // ── the prompts waiting on the owner ───────────────────────────────────
 
 export type OfferState = "pending" | "applying" | "approved" | "declined" | "withdrawn" | "replaced" | "expired" | "failed" | "revoked";
@@ -252,6 +242,25 @@ export interface HearingOffer extends OfferWords {
   /** The prompt in the owner's private Telegram chat: shown once Telegram
    * gave it a message id; its buttons carry `token` and answer only it. */
   telegram?: { chatId: number; generation: string; token: string; messageId?: number; failed?: boolean; closed?: boolean };
+}
+
+/** The prompt as its card in the conversation holds it. `text` says all of
+ * it in the server's words, for an app that does not know the parts; the
+ * parts are what the card lays out and says in the reader's language. */
+export interface HearingOfferCard {
+  id: string;
+  laneId: string;
+  agentName: string;
+  path: string;
+  /** Where the path leads, when that is somewhere else. */
+  resolved?: string;
+  /** The file's last change, as it was when this was asked. */
+  changedAt?: number;
+  /** When the key this one replaces was approved. */
+  changedSince?: number;
+  text: string;
+  state: OfferState;
+  outcome?: string;
 }
 
 /** Offers in memory: a restart ends every one, which is what the owner

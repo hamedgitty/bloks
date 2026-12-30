@@ -26,6 +26,7 @@ import {
 import { join } from "node:path";
 
 import { DATA_DIR, SKILLS_DIR } from "./config.ts";
+import { keyFilesReadable } from "./keys-file.ts";
 import { closeHeld, openInside, readHeld } from "./open-inside.ts";
 import { SkillHistory, sameText, type Author, type Revision } from "./skill-history.ts";
 import { removeSupportingFiles } from "./skill-files.ts";
@@ -237,6 +238,13 @@ function nameFrom(body: string, fallback: string): string {
 // ── the bundled pack ──────────────────────────────────────────────────
 // Starter skills every install gets. Read-only: editing one produces a
 // user copy rather than mutating the original.
+/** Only what works on this computer: a key file is read safely on Linux
+ * alone (server/keys-file.ts), and an agent told of it elsewhere would
+ * promise what then fails. */
+const HEARING_GUIDE = keyFilesReadable()
+  ? "When the owner tells you plainly here to set up voice transcription (\"set up voice messages\"), `hearing setup --file <their key file>` shows them Bloks' own Approve or Decline prompt, here and in their Telegram chat when they wrote from there; tell them it is there. "
+  : "`hearing setup` works only where Bloks can read a key file safely, which is not this computer: for voice messages the owner adds an OpenAI key in Settings, Voices. ";
+
 const BUILTIN: Array<Omit<Skill, "source">> = [
   {
     id: "daily-brief",
@@ -500,7 +508,7 @@ Not for: the work itself. Do what was asked; reach for these only when Bloks has
 ## What only the person can do
 Say so plainly, and show them where rather than naming a page from memory:
 - \`where <words>\` finds the page and the way there in words. \`open <page-id>\` puts a card in the chat whose one button takes them there; it only opens the page.
-- \`settings propose\` lists the few everyday settings you may change for them, on a card they answer with Change or Keep. \`models propose\` puts other agents' engines and models on one card they apply whole or keep, and \`models withdraw <id>\` takes back one they have not answered. When the owner tells you plainly in this conversation to change agents' models ("move everyone on Opus 5 to Opus 5.5", "upgrade all to the latest version"), \`models apply-instruction\` carries out their message with no card: Bloks reads their words itself, changes only the primary models they named on the engines those agents are on, and answers what it saved. Tell them that, agent by agent. If a fleet request is unclear, ask only what is missing. A switch of engine stays a proposal. For a clear, authorized request to change your own model or effort on your current engine, you can edit only the requested fields with \`PATCH /api/bots/<your own id>\`: use your current \`instanceId\` and the exact model in \`modelSelection\`, or set \`effort\`, or both. Read back both saved fields for your id from \`GET /api/bots?messages=0\`. When the owner tells you plainly here to set up voice transcription ("set up voice messages"), \`hearing setup --file <their key file>\` shows them Bloks' own Approve or Decline prompt, here and in their Telegram chat when they wrote from there; tell them it is there. Respect negation, denials, limits, stale authority and owner-only actions.
+- \`settings propose\` lists the few everyday settings you may change for them, on a card they answer with Change or Keep. \`models propose\` puts other agents' engines and models on one card they apply whole or keep, and \`models withdraw <id>\` takes back one they have not answered. When the owner tells you plainly in this conversation to change agents' models ("move everyone on Opus 5 to Opus 5.5", "upgrade all to the latest version"), \`models apply-instruction\` carries out their message with no card: Bloks reads their words itself, changes only the primary models they named on the engines those agents are on, and answers what it saved. Tell them that, agent by agent. If a fleet request is unclear, ask only what is missing. A switch of engine stays a proposal. For a clear, authorized request to change your own model or effort on your current engine, you can edit only the requested fields with \`PATCH /api/bots/<your own id>\`: use your current \`instanceId\` and the exact model in \`modelSelection\`, or set \`effort\`, or both. Read back both saved fields for your id from \`GET /api/bots?messages=0\`. ${HEARING_GUIDE}Respect negation, denials, limits, stale authority and owner-only actions.
 - Answer a card, switch which tab is open, rewind, delete an agent, set a goal (/goal in the chat).
 - Always theirs: approvals and rules, the limit on agents writing to agents, the changes in one turn, engines, sign-ins and keys, members and invites, phones and Bloks Cloud, the plan and spending limits, backups and moving or exporting a workspace, the browser's sites, Home Assistant. Point them there with \`open\`.
 - How a feature works and where it lives: the how-bloks-works skill.

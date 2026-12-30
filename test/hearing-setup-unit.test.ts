@@ -1,34 +1,116 @@
 import "./helpers/own-data.ts";
 import assert from "node:assert/strict";
-import { mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { AppConfig } from "../server/config.ts";
-import { checkSourcePath, checkWithOpenAI, hearingBasis, HearingOffers, keyHash, OPENAI_ORIGIN, offerText, plainNo, readSetupWords, type HearingOffer } from "../server/hearing-setup.ts";
-import { keysFileSnapshot } from "../server/keys-file.ts";
-import { hear, hearer, nobodyHears, pathGrantKey } from "../server/speech.ts";
+import { checkSourcePath, checkWithOpenAI, endedByChoice, hearingBasis, HearingOffers, keyHash, OPENAI_ORIGIN, offerText, readHearingWords, type HearingOffer } from "../server/hearing-setup.ts";
+import { keysFileSnapshot, ownKeyFile, ownKeyFileSnapshot } from "../server/keys-file.ts";
+import { hear, hearer, nobodyHears, pathGrantKey, speechConfigured } from "../server/speech.ts";
 
-test("the owner instruction and exact source are bounded and fail closed", () => {
-  assert.equal(readSetupWords("налаштуй голосові").ok, true);
-  assert.equal(readSetupWords("set up voice transcription").ok, true);
-  for (const text of ["do not set up hearing", "if cheap set up voice transcription", "set up hearing for project X", "set up hearing using my work account", "налаштуй голосові з проєктом приклад", "set up hearing with a $5 limit", "set up only voice messages", "налаштуй тільки голосові", "set up voice transcription and voices", "can you set up voice transcription?"]) {
-    assert.equal(readSetupWords(text).ok, false, text);
+test("the owner's words are read whole, or left to the agent to ask about", () => {
+  const read = (text: string) => readHearingWords(text, "/home/me");
+  const plain = { kind: "setup", openai: false, fix: false };
+  for (const text of ["set up voice transcription", "Set up voice messages.", "Please turn on hearing", "enable my voice notes, please", "налаштуй голосові", "Увімкни транскрипцію, будь ласка", "set up hearing with the key file"]) {
+    assert.deepEqual(read(text), plain, text);
   }
+  assert.deepEqual(read("Set up OpenAI hearing"), { ...plain, openai: true });
+  assert.deepEqual(read("set up voice messages with my OpenAI key"), { ...plain, openai: true });
+  assert.deepEqual(read("Fix voice messages"), { ...plain, fix: true });
+  assert.deepEqual(read("полагодь голосові"), { ...plain, fix: true });
+  // the stop that ends the sentence is not part of the file's name
+  for (const text of ["Set up hearing with /home/u/.env.", "set up hearing using the key in /home/u/.env", "налаштуй голосові з /home/u/.env."]) {
+    assert.deepEqual(read(text), { ...plain, file: "/home/u/.env" }, text);
+  }
+  assert.deepEqual(read("set up hearing with ~/keys/openai.env"), { ...plain, file: "/home/me/keys/openai.env" });
+  for (const text of [
+    "", "yes", "if cheap set up voice transcription", "set up hearing for project X", "set up hearing using my work account", "налаштуй голосові з проєктом приклад",
+    "set up hearing with a $5 limit", "set up only voice messages", "налаштуй тільки голосові", "set up voice transcription and voices", "can you set up voice transcription?",
+    "set up voice messages?", '"set up voice messages"', "> set up voice messages", "Sam said set up voice messages", "set up voice messages with /home/u/.env and /home/u/b.env",
+    "set up hearing with whisper", "set up voice messages tomorrow", "Forwarded: set up voice messages", `set up voice messages ${"x".repeat(400)}`,
+  ]) assert.equal(read(text).kind, "unclear", text);
+  for (const text of ["no", "Ні, дякую!", "Do not set up hearing", "don’t enable voice messages.", "Не налаштовуй голосові"]) assert.equal(read(text).kind, "no", text);
+  assert.equal(read("Do not set up hearing until tomorrow").kind, "unclear");
+});
+
+test("the source is one exact path, and the prompt says where it leads and when it changed", () => {
   for (const value of ["relative", "/tmp/../secret", "/tmp//secret", "/tmp/key\nother", "/" + "a".repeat(513), "/tmp/\u2028key"]) {
     assert.equal(checkSourcePath(value).ok, false, value);
   }
   assert.deepEqual(checkSourcePath("/tmp/key file"), { ok: true, path: "/tmp/key file" });
-  assert.equal(plainNo("Ні, дякую!"), true);
-  assert.equal(plainNo("Do not set up hearing"), true);
-  assert.equal(plainNo("Не налаштовуй голосові"), true);
-  assert.equal(plainNo("Do not set up hearing until tomorrow"), false);
-  assert.equal(plainNo("yes"), false);
-  const offer = offerText({ agentName: "Test", path: "/tmp/key file" });
+  const shown = { resolved: "/tmp/key file", dev: 1, ino: 2, changedAt: Date.UTC(2026, 11, 3, 10, 12) };
+  const offer = offerText({ agentName: "Test", path: "/tmp/key file", shown });
   assert.ok(offer.includes("\n/tmp/key file\n"));
+  assert.ok(!offer.includes("leads to"));
+  assert.match(offer, /last changed on 2026-12-03 at 10:12 UTC/);
   assert.match(offer, /has not verified which OpenAI project/);
   assert.match(offer, /bills the project/);
   assert.ok(offer.includes(OPENAI_ORIGIN));
+  assert.match(offerText({ agentName: "Test", path: "/tmp/link", shown }), /\/tmp\/link\nThat path leads to:\n\/tmp\/key file\n/);
+});
+
+test("a key file is taken only as it was shown, from this account's own file, asked of the file that was opened", { skip: process.platform !== "linux" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "hearing-own-"));
+  const euid = process.geteuid;
+  try {
+    const path = join(dir, "key");
+    const other = join(dir, "other");
+    writeFileSync(path, "OPENAI_API_KEY=fixture-one\n", { mode: 0o600 });
+    writeFileSync(other, "OPENAI_API_KEY=fixture-two\n", { mode: 0o600 });
+    const shown = ownKeyFile(path)!;
+    assert.equal(ownKeyFileSnapshot(path, shown)?.key, "fixture-one");
+    // somebody else's
+    process.geteuid = () => euid!() + 1;
+    assert.equal(ownKeyFile(path), null);
+    assert.equal(ownKeyFileSnapshot(path), null);
+    process.geteuid = euid;
+    // opened to others once the path was looked at, before it was opened
+    assert.equal(ownKeyFileSnapshot(path, undefined, () => chmodSync(path, 0o620)), null);
+    assert.equal(ownKeyFile(path), null);
+    chmodSync(path, 0o600);
+    assert.equal(ownKeyFileSnapshot(path, shown), null, "a change since it was shown, even one put back");
+    // another file moved into its place, before and during the read
+    const now = ownKeyFile(path)!;
+    assert.equal(ownKeyFileSnapshot(path, now, () => renameSync(other, path)), null);
+    assert.equal(ownKeyFileSnapshot(path, now), null);
+    assert.equal(ownKeyFileSnapshot(path, ownKeyFile(path)!)?.key, "fixture-two");
+  } finally {
+    process.geteuid = euid;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("one look at Settings reads the approved file once", { skip: process.platform !== "linux" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "hearing-once-"));
+  const open = fs.openSync;
+  try {
+    const path = join(dir, "key");
+    writeFileSync(path, "OPENAI_API_KEY=fixture-one\n", { mode: 0o600 });
+    const snap = ownKeyFileSnapshot(path)!;
+    const cfg: AppConfig = { speech: { hearing: "openai", hearingKey: { source: "path", id: snap.id, label: "~/key", at: 1, path, keyHash: keyHash(snap.key), origin: OPENAI_ORIGIN } } };
+    let opened = 0;
+    fs.openSync = ((...args: Parameters<typeof fs.openSync>) => { if (String(args[0]).startsWith(fs.realpathSync(dir))) opened++; return open(...args); }) as typeof fs.openSync;
+    syncBuiltinESMExports();
+    const said = speechConfigured(cfg);
+    assert.equal(said.hearing.engine, "openai");
+    assert.equal(said.hearingKey?.found, true);
+    assert.equal(opened, 1);
+  } finally {
+    fs.openSync = open;
+    syncBuiltinESMExports();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a key pasted later ends a yes to a key file, and nothing else does", () => {
+  const path = { hearingKey: { source: "path" } };
+  assert.deepEqual(endedByChoice(path, { openaiKey: "k" }), { hearingKey: undefined });
+  assert.ok("hearingKey" in endedByChoice(path, { openaiKey: "k" }));
+  assert.deepEqual(endedByChoice(path, { openaiKey: "" }), {});
+  assert.deepEqual(endedByChoice(path, {}), {});
+  assert.deepEqual(endedByChoice({ hearingKey: { source: "file" } }, { openaiKey: "k" }), {});
 });
 
 test("checking a key uses the fixed destination and only 200 establishes model listing", async () => {
@@ -51,7 +133,7 @@ test("checking a key uses the fixed destination and only 200 establishes model l
 
 test("offers replace only their own lane and revoke includes an in-flight approval", () => {
   const registry = new HearingOffers(() => 100);
-  const offer = (id: string, laneId: string): HearingOffer => ({ id, botId: "bot", laneId, instructionId: id, createdAt: 1, expiresAt: 200, channel: "app", basis: "before", epoch: registry.epoch, state: "pending", agentName: "Test", path: "/tmp/key" });
+  const offer = (id: string, laneId: string): HearingOffer => ({ id, botId: "bot", laneId, instructionId: id, createdAt: 1, expiresAt: 200, channel: "app", basis: "before", epoch: registry.epoch, state: "pending", agentName: "Test", path: "/tmp/key", shown: { resolved: "/tmp/key", dev: 1, ino: 1, changedAt: 1 } });
   const first = offer("one", "lane");
   const second = offer("two", "lane");
   registry.add(first);
@@ -74,8 +156,8 @@ test("a path grant pins source, bytes and destination and never falls back to an
     const source = join(dir, "one");
     const other = join(dir, "two");
     const link = join(dir, "selected");
-    writeFileSync(source, "OPENAI_API_KEY=fixture-one\n");
-    writeFileSync(other, "OPENAI_API_KEY=fixture-one\n");
+    writeFileSync(source, "OPENAI_API_KEY=fixture-one\n", { mode: 0o600 });
+    writeFileSync(other, "OPENAI_API_KEY=fixture-one\n", { mode: 0o600 });
     symlinkSync(source, link);
     const snap = keysFileSnapshot(link)!;
     const label = "~/owner-only/hearing.env";
@@ -116,12 +198,12 @@ test("a path grant pins source, bytes and destination and never falls back to an
     rmSync(link);
     symlinkSync(source, link);
     const next = join(dir, "new");
-    writeFileSync(next, "OPENAI_API_KEY=fixture-two\n");
+    writeFileSync(next, "OPENAI_API_KEY=fixture-two\n", { mode: 0o600 });
     renameSync(next, source);
     assert.equal(pathGrantKey(cfg)?.state, "changed");
     await assert.rejects(hear(cfg, new Uint8Array([1]), "audio/ogg"));
     assert.equal(sent.length, 1);
-    writeFileSync(next, "OPENAI_API_KEY=fixture-one\n");
+    writeFileSync(next, "OPENAI_API_KEY=fixture-one\n", { mode: 0o600 });
     renameSync(next, source);
     assert.equal(pathGrantKey(cfg)?.state, "ok", "the approved source and exact bytes restore the same grant");
     await hear(cfg, new Uint8Array([1]), "audio/ogg");

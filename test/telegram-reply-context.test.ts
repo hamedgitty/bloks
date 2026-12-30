@@ -32,6 +32,11 @@ test("reply author is the original visible sender and IDs are never invented", (
   assert.equal(parsed({ reply_to_message: { ...original, chat: { id: 99 } } }).replyTo, undefined);
 });
 test("malformed and unrelated reply fields neither throw nor create a same-chat target", () => {
+  // passed on, quoted, or written by an inline bot: marked, so nobody takes
+  // it for the sender's own words
+  assert.equal(parsed({ forward_origin: { type: "user" } }).forwarded, true);
+  for (const over of [{ entities: [{ type: "blockquote", offset: 0, length: 7 }] }, { entities: [{ type: "expandable_blockquote", offset: 0, length: 7 }] }, { via_bot: { id: 7 } }]) assert.equal(parsed(over).quoted, true);
+  assert.equal(parsed({ entities: [{ type: "bold", offset: 0, length: 7 }] }).quoted, undefined);
   for (const reply_to_message of [null, undefined, [], 1, "text"]) { assert.equal(parsed({ reply_to_message, quote: { text: "Not an original" }, external_reply: { message_id: 11 }, reply_to_story: { id: 1 }, forward_origin: { sender_user: { first_name: "Forwarded" } } }).replyTo, undefined) }
   assert.deepEqual(parsed({ reply_to_message: { ...original, reply_to_message: { text: "Nested words" } } }).replyTo, ref);
   assert.equal(parsed({ text: undefined, reply_to_message: original }), undefined, "reference alone is not current input");

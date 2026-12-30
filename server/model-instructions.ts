@@ -85,6 +85,7 @@ export function notOwners(m: Message): string | null {
   if (m.onBehalf) return "it was sent on somebody's behalf";
   if (m.telegramGroup) return "it was said in a Telegram group, not the owner's own private chat";
   if (m.telegramPerson || m.telegramDelegate) return "somebody other than the owner said it on Telegram";
+  if (m.telegramBinding?.secondhand) return "it was forwarded or quoted on Telegram, so it is not in the owner's own words";
   if (m.fromSignal) return "it came from Signal, which does not carry instructions like this";
   if (m.imported || m.branch) return "it was brought over from another conversation";
   if (m.preparation && (m.preparation.dismissed || !["joined", "next"].includes(m.preparation.state))) return "its delivery is not settled";

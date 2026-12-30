@@ -74,6 +74,9 @@ export interface Incoming {
    * quote or something sent through another bot. A command that changes a
    * setting asks for this (server/turn-changes.ts). */
   typedAt?: number;
+  /** Some of the words are quoted, or an inline bot wrote them: sent by
+   * whoever sent it, and not in their own words. */
+  quoted?: boolean;
   chatTitle?: string;
   topicId?: number;
   /** Only the outer text/caption entities, never a quote's entities. */
@@ -362,6 +365,7 @@ export function parseUpdates(payload: unknown): Incoming[] {
       ...(message.is_automatic_forward ? { automaticForward: true } : {}),
       ...(message.forward_origin ? { forwarded: true } : {}),
       ...(typed !== undefined ? { typedAt: typed } : {}),
+      ...(quotes(message) ? { quoted: true } : {}),
       ...(group ? {
         chatTitle: String(message.chat.title ?? "Group").slice(0, 60),
         ...(message.is_topic_message === true && Number.isSafeInteger(message.message_thread_id) && message.message_thread_id > 0 ? { topicId: message.message_thread_id } : {}),
@@ -376,6 +380,11 @@ export function parseUpdates(payload: unknown): Incoming[] {
     });
   }
   return out;
+}
+
+function quotes(message: any): boolean {
+  const entities = typeof message.text === "string" ? message.entities : message.caption_entities;
+  return Boolean(message.via_bot) || (Array.isArray(entities) && entities.some((e: any) => e?.type === "blockquote" || e?.type === "expandable_blockquote"));
 }
 
 function repliedContext(message: any): NonNullable<Incoming["replied"]> {

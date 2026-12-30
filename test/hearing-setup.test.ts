@@ -2,12 +2,12 @@ import "./helpers/own-data.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { controlledChain } from "./helpers/agent-chain.ts";
 import { STRANGER, telegramStub, waitFor } from "./helpers/telegram-native.ts";
 
@@ -27,7 +27,7 @@ test("owner-device approval alone activates the approved source, and changed byt
   const url = `http://127.0.0.1:${(provider.address() as AddressInfo).port}`;
   const f = await controlledChain(t, { brief: { enabled: false }, remote: { enabled: true, devices: [device] } }, { NODE_OPTIONS: `--import=${preload}`, BLOKS_TEST_SPEECH_URL: url });
   const source = join(f.home, "fixture.env");
-  writeFileSync(source, "OPENAI_API_KEY=synthetic-hearing-key\n");
+  writeFileSync(source, "OPENAI_API_KEY=synthetic-hearing-key\n", { mode: 0o600 });
   const bot = await f.hire("Test agent");
   const turn = await f.begin(bot, "Set up voice transcription");
   const requested = await f.agent(turn, "/api/agent/hearing/setup", { file: source });
@@ -66,12 +66,118 @@ test("owner-device approval alone activates the approved source, and changed byt
   assert.equal(requests.length, 1, "asking again sends nothing");
   await f.finish(back, bot);
   const explicit = await f.begin(bot, `Set up voice transcription using ${source}.other`);
-  const mismatch = await (await f.agent(explicit, "/api/agent/hearing/setup", { file: source })).json();
-  assert.equal(mismatch.pending, true, "an owner-named source cannot silently become the agent's different path");
+  assert.equal((await f.agent(explicit, "/api/agent/hearing/setup", { file: source })).status, 409, "an owner-named source cannot silently become the agent's different path");
   assert.equal((await f.h.json("/api/config", { method: "PUT", body: JSON.stringify({ speech: { hearing: "openai" } }) })).speech.hearing.engine, "openai");
-  writeFileSync(source, "OPENAI_API_KEY=synthetic-new-key\n");
+  writeFileSync(source, "OPENAI_API_KEY=synthetic-new-key\n", { mode: 0o600 });
   assert.equal((await f.h.json("/api/config")).speech.hearing.engine, null);
   assert.equal(requests.length, 1, "status on changed bytes sends nothing");
+});
+
+/** A server whose key check always succeeds, one owner phone and one
+ * agent. `requests` is every key that reached the provider. */
+async function world(t: TestContext, env: Record<string, string> = {}, preloads: string[] = []) {
+  const requests: string[] = [];
+  const provider = createServer((req, res) => {
+    requests.push(`${req.url} ${req.headers.authorization}`);
+    res.writeHead(200, { "content-type": "application/json" }).end("{}");
+  });
+  await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
+  t.after(() => { provider.closeAllConnections(); provider.close(); });
+  const token = randomBytes(24).toString("hex");
+  const device = { id: "phone", name: "Owner phone", hash: createHash("sha256").update(token).digest("hex"), pairedAt: 1 };
+  const imports = ["./helpers/telegram-fetch.mjs", ...preloads].map((p) => `--import=${new URL(p, import.meta.url).href}`).join(" ");
+  const f = await controlledChain(t, { brief: { enabled: false }, remote: { enabled: true, devices: [device] } }, {
+    NODE_OPTIONS: imports, BLOKS_TEST_SPEECH_URL: `http://127.0.0.1:${(provider.address() as AddressInfo).port}`, ...env,
+  });
+  const bot = await f.hire("Test agent");
+  return {
+    f, bot, requests,
+    /** The owner's words, and what the agent is told when it acts on them. */
+    async ask(words: string, body: Record<string, unknown> = {}) {
+      const turn = await f.begin(bot, words);
+      const res = await f.agent(turn, "/api/agent/hearing/setup", body);
+      const said = (await res.json()) as Record<string, any>;
+      await f.finish(turn, bot);
+      return { status: res.status, body: said };
+    },
+    approve: (id: string) => f.h.fetchRemote("/api/speech/hearing-key", { method: "PUT", token, body: JSON.stringify({ source: "path", id }) }),
+    cards: async () => (await f.messages(bot)).filter((m: any) => m.card?.hearingOffer).map((m: any) => m.card.hearingOffer),
+    saved: () => JSON.parse(readFileSync(join(f.home, ".bloks", "config.json"), "utf8")).speech ?? {},
+  };
+}
+
+test("where a key file cannot be read safely, the owner is not asked", async (t) => {
+  const w = await world(t, {}, ["./helpers/no-procfs.mjs"]);
+  const file = join(w.f.home, "key.env");
+  writeFileSync(file, "OPENAI_API_KEY=synthetic-key\n", { mode: 0o600 });
+  for (const [words, body] of [["Set up voice messages", { file }], [`Set up voice messages using ${file}`, {}]] as const) {
+    const asked = await w.ask(words, body);
+    assert.equal(asked.status, 409, JSON.stringify(asked.body));
+    assert.match(asked.body.error, /not available on this computer/);
+  }
+  assert.deepEqual(await w.cards(), []);
+  assert.deepEqual(w.requests, []);
+});
+
+test("a file the owner did not write alone is never put to them, and one that changes after is not read", { skip: process.platform !== "linux" }, async (t) => {
+  const w = await world(t);
+  const file = join(w.f.home, "key.env");
+  writeFileSync(file, "OPENAI_API_KEY=synthetic-key\n", { mode: 0o600 });
+  for (const mode of [0o620, 0o602]) {
+    chmodSync(file, mode);
+    const asked = await w.ask("Set up voice messages", { file });
+    assert.equal(asked.status, 409, JSON.stringify(asked.body));
+    assert.match(asked.body.error, /writable by nobody else/);
+  }
+  // root's, unless root runs this
+  if (process.geteuid?.() !== 0) assert.equal((await w.ask("Set up voice messages", { file: "/etc/hosts" })).status, 409);
+  assert.equal((await w.ask("Set up voice messages", { file: join(w.f.home, "nothing.env") })).status, 409);
+  assert.deepEqual(await w.cards(), []);
+
+  chmodSync(file, 0o600);
+  const link = join(w.f.home, "link.env");
+  symlinkSync(file, link);
+  const asked = await w.ask("Set up voice messages", { file: link });
+  assert.equal(asked.body.waiting, true, JSON.stringify(asked.body));
+  const [card] = await w.cards();
+  assert.equal(card.path, link);
+  assert.equal(card.resolved, realpathSync(file), "the card says where the path leads");
+  assert.ok(Math.abs(card.changedAt - Date.now()) < 60_000, "and when the file last changed");
+  assert.ok(card.text.includes(realpathSync(file)));
+
+  // another file under the same name, after the owner was shown the first
+  writeFileSync(`${file}.new`, "OPENAI_API_KEY=somebody-elses\n", { mode: 0o600 });
+  renameSync(`${file}.new`, file);
+  const swapped = await w.approve(asked.body.offer.id);
+  assert.equal(swapped.status, 409, JSON.stringify(swapped.body));
+  assert.match(swapped.body.error, /not as it was when you were asked/);
+  assert.deepEqual(w.requests, [], "nothing was sent");
+  assert.equal(w.saved().hearingKey, undefined);
+
+  // asked about as it is now, and approved
+  const again = await w.ask("Set up voice messages", { file });
+  assert.equal((await w.approve(again.body.offer.id)).status, 200);
+  assert.equal((await w.f.h.json("/api/config")).speech.hearing.engine, "openai");
+  // opened to others later: the same bytes are no longer the owner's alone
+  chmodSync(file, 0o666);
+  assert.equal((await w.f.h.json("/api/config")).speech.hearing.engine, null);
+});
+
+test("a key pasted in Settings after a file was approved is the one that hears", { skip: process.platform !== "linux" }, async (t) => {
+  const w = await world(t);
+  const file = join(w.f.home, "key.env");
+  writeFileSync(file, "OPENAI_API_KEY=synthetic-key\n", { mode: 0o600 });
+  assert.equal((await w.approve((await w.ask("Set up voice messages", { file })).body.offer.id)).status, 200);
+  assert.equal(w.saved().hearingKey.path, file);
+  const pasted = await w.f.h.json("/api/config", { method: "PUT", body: JSON.stringify({ speech: { openaiKey: "synthetic-pasted" } }) });
+  assert.equal(pasted.speech.hearing.openaiSource, "pasted");
+  assert.equal(pasted.speech.hearingKey, undefined);
+  assert.equal(w.saved().hearingKey, undefined);
+  // and another setting saved later leaves an approval alone
+  const offer = await w.ask(`Set up voice messages using ${file}`);
+  assert.equal((await w.approve(offer.body.offer.id)).status, 200);
+  await w.f.h.json("/api/config", { method: "PUT", body: JSON.stringify({ speech: { dictation: "hearer" } }) });
+  assert.equal(w.saved().hearingKey.path, file);
 });
 
 for (const change of ["settings", "remove", "no", "restore"] as const) test(`${change} during validation prevents the older offer from committing`, { skip: process.platform !== "linux" }, async (t) => {
@@ -93,7 +199,7 @@ for (const change of ["settings", "remove", "no", "restore"] as const) test(`${c
   const url = `http://127.0.0.1:${(provider.address() as AddressInfo).port}`;
   const f = await controlledChain(t, { brief: { enabled: false }, remote: { enabled: true, devices: [device] } }, { NODE_OPTIONS: `--import=${preload}`, BLOKS_TEST_SPEECH_URL: url });
   const source = join(f.home, "fixture.env");
-  writeFileSync(source, "OPENAI_API_KEY=synthetic-key\n");
+  writeFileSync(source, "OPENAI_API_KEY=synthetic-key\n", { mode: 0o600 });
   const bot = await f.hire("Test agent");
   const backup = change === "restore" ? (await f.h.json("/api/backups", { method: "POST", body: "{}" })).backup : null;
   const turn = await f.begin(bot, "Set up voice transcription");
@@ -136,7 +242,7 @@ test("a Telegram instruction gets a server prompt that only its paired owner can
   const url = `http://127.0.0.1:${(provider.address() as AddressInfo).port}`;
   const f = await controlledChain(t, { brief: { enabled: false } }, { NODE_OPTIONS: `--import=${preload}`, BLOKS_TEST_TELEGRAM_URL: tg.url, BLOKS_TEST_SPEECH_URL: url });
   const source = join(f.home, "fixture.env");
-  writeFileSync(source, "OPENAI_API_KEY=synthetic-key\n");
+  writeFileSync(source, "OPENAI_API_KEY=synthetic-key\n", { mode: 0o600 });
   const bot = await f.hire("Test agent");
   const pair = await f.h.json("/api/telegram", { method: "POST", body: JSON.stringify({ token: "12345:TEST_ONLY_TOKEN", enabled: true, botId: bot.id, pair: true }) });
   tg.say(pair.pairing);
@@ -176,11 +282,11 @@ test("a Telegram instruction gets a server prompt that only its paired owner can
 });
 
 test("no candidate file access or provider call precedes consent, and a 403 activates nothing", { skip: process.platform !== "linux" }, async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "hearing-audit-"));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "hearing-audit-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const source = join(dir, "candidate.env");
   const audit = join(dir, "audit");
-  writeFileSync(source, "OPENAI_API_KEY=synthetic-key\n");
+  writeFileSync(source, "OPENAI_API_KEY=synthetic-key\n", { mode: 0o600 });
   let calls = 0;
   const provider = createServer((_req, res) => { calls++; res.writeHead(403).end(); });
   await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
@@ -204,7 +310,7 @@ test("no candidate file access or provider call precedes consent, and a 403 acti
   const turn = await f.begin(bot, "Set up voice transcription");
   const offer = await (await f.agent(turn, "/api/agent/hearing/setup", { file: source })).json();
   assert.equal(offer.waiting, true, JSON.stringify(offer));
-  assert.equal(existsSync(audit), false);
+  assert.equal(existsSync(audit), false, "the file was looked at, never opened");
   assert.equal(calls, 0);
   const answered = await f.h.fetchRemote("/api/speech/hearing-key", { method: "PUT", token, body: JSON.stringify({ source: "path", id: offer.offer.id }) });
   assert.equal(answered.status, 502);
@@ -230,8 +336,8 @@ test("two different approvals racing perform at most one validation and one comm
   });
   const firstFile = join(f.home, "first.env");
   const secondFile = join(f.home, "second.env");
-  writeFileSync(firstFile, "OPENAI_API_KEY=synthetic-first\n");
-  writeFileSync(secondFile, "OPENAI_API_KEY=synthetic-second\n");
+  writeFileSync(firstFile, "OPENAI_API_KEY=synthetic-first\n", { mode: 0o600 });
+  writeFileSync(secondFile, "OPENAI_API_KEY=synthetic-second\n", { mode: 0o600 });
   const firstBot = await f.hire("First");
   const secondBot = await f.hire("Second");
   const firstTurn = await f.begin(firstBot, "Set up voice transcription");
@@ -251,12 +357,39 @@ test("two different approvals racing perform at most one validation and one comm
   assert.equal(checks, 1);
 });
 
+test("a request forwarded or quoted on Telegram is not the owner's, and the same words typed are", async (t) => {
+  const tg = await telegramStub(t);
+  const w = await world(t, { BLOKS_TEST_TELEGRAM_URL: tg.url });
+  const pair = await w.f.h.json("/api/telegram", { method: "POST", body: JSON.stringify({ token: "12345:TEST_ONLY_TOKEN", enabled: true, botId: w.bot.id, pair: true }) });
+  tg.say(pair.pairing);
+  await waitFor(() => tg.calls("sendMessage").some((c) => String(c.body.text).startsWith("Paired.")), "Telegram did not pair");
+  const words = "Set up voice messages";
+  const over = [{ forward_origin: { type: "user", sender_user: { id: 5, is_bot: false, first_name: "Lee" } } }, { entities: [{ type: "blockquote", offset: 0, length: words.length }] }, {}];
+  for (const extra of over) {
+    const before = w.f.turns().length;
+    tg.say(words);
+    Object.assign(tg.state.updates.at(-1)!.message, extra);
+    const turn = await w.f.turnAfter(before);
+    const id = (await w.f.messages(w.bot)).filter((m: any) => m.role === "user").at(-1).id;
+    const res = await w.f.agent(turn, "/api/agent/hearing/setup", { message: id });
+    const said = JSON.stringify(await res.json());
+    if (Object.keys(extra).length) {
+      assert.equal(res.status, 403, said);
+      assert.match(said, /forwarded or quoted/);
+      assert.equal((await w.f.agent(turn, "/api/agent/hearing/setup", {})).status, 404, "nor is it taken as the newest of the owner's");
+    } else assert.ok(![403, 404].includes(res.status), said);
+    await w.f.finish(turn, w.bot);
+  }
+  assert.deepEqual(await w.cards(), []);
+  assert.deepEqual(w.requests, []);
+});
+
 test("a failed Telegram delivery cannot become an approval", { skip: process.platform !== "linux" }, async (t) => {
   const tg = await telegramStub(t);
   const preload = new URL("./helpers/telegram-fetch.mjs", import.meta.url).href;
   const f = await controlledChain(t, { brief: { enabled: false } }, { NODE_OPTIONS: `--import=${preload}`, BLOKS_TEST_TELEGRAM_URL: tg.url });
   const source = join(f.home, "fixture.env");
-  writeFileSync(source, "OPENAI_API_KEY=synthetic-key\n");
+  writeFileSync(source, "OPENAI_API_KEY=synthetic-key\n", { mode: 0o600 });
   const bot = await f.hire("Test agent");
   const pair = await f.h.json("/api/telegram", { method: "POST", body: JSON.stringify({ token: "12345:TEST_ONLY_TOKEN", enabled: true, botId: bot.id, pair: true }) });
   tg.say(pair.pairing);
