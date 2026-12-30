@@ -893,16 +893,17 @@
 
 /* ── the trace waterfall (trace/TraceWaterfall.tsx) ──────────────────────
  *
- * Every bar, tick, link and the playhead is placed by the same two
- * numbers, set on the timeline every frame while a turn runs: --ms,
- * pixels per millisecond, and --now, how far the shared clock has gone.
- * Each piece carries its own --start and --end (milliseconds from the
- * first agent's start), and one still running has no --end, so it reaches
- * --now on its own. Nothing is rendered again to move. An agent's colour
- * comes in as --c, on its rows. */
+ * Every bar, tick, link and the playhead is placed by its own times and
+ * one number on the timeline: --ms, pixels per millisecond. Each piece
+ * carries its own --start and --end (milliseconds from the first agent's
+ * start). One still running has no --end and reaches to --now, how far
+ * the shared clock has gone, which the clock sets on that piece alone, a
+ * few times a second: set on the timeline it would restyle every bar in
+ * it to move one. Nothing is rendered again to move. The pieces are not
+ * layers of their own, which a turn of a few hundred steps would make a
+ * few hundred of. An agent's colour comes in as --c, on its rows. */
 .trace-timeline {
   --ms: 0;
-  --now: 0;
   contain: layout paint;
 }
 .trace-bar {
@@ -913,9 +914,8 @@
   margin-top: calc(var(--bar-h, 14px) / -2);
   border-radius: 4px;
   /* a piece of a parent's bar sits a pixel in from each neighbour */
-  transform: translate3d(calc(var(--start) * var(--ms) * 1px + var(--inset, 0px)), 0, 0);
-  width: max(var(--bar-min, 3px), calc((var(--end, var(--now)) - var(--start)) * var(--ms) * 1px - var(--inset, 0px) * 2));
-  container-type: inline-size;
+  transform: translateX(calc(var(--start) * var(--ms) * 1px + var(--inset, 0px)));
+  width: max(var(--bar-min, 3px), calc((var(--end, var(--now, 0)) - var(--start)) * var(--ms) * 1px - var(--inset, 0px) * 2));
   display: flex;
   align-items: center;
   justify-content: center;
@@ -956,30 +956,36 @@
 .trace-bar[data-kind="stopped"] {
   background-color: color-mix(in oklab, var(--c) 34%, transparent);
 }
-/* a mark inside a bar only where the bar has room for it */
-@container (width < 15px) {
-  .trace-bar > * {
-    display: none;
-  }
+/* a mark inside a bar only where the bar has room for it: under 14px the
+   sum is below nothing and the mark has no width, over it the mark has
+   more than it asks for. Asking the bar as a container did the same, at
+   the price of a layout per bar. */
+.trace-bar > * {
+  flex-shrink: 0;
+  max-width: max(0px, calc((100% - 14px) * 99));
 }
 /* the running one: a light at its leading edge, riding now, and a soft
-   sweep along it, which the hatch of a wait shows best */
+   sweep along it, which the hatch of a wait shows best. The sweep is a
+   layer that is moved, never painted again, and it moves in small steps
+   for the reason the working marks do (--animate-ping above). */
+.trace-bar[data-live]::before,
 .trace-bar[data-live]::after {
   content: "";
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background:
-    linear-gradient(90deg, transparent calc(100% - 26px), rgba(255, 255, 255, 0.38)),
-    linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.24), transparent) no-repeat;
-  background-size:
-    100% 100%,
-    56px 100%;
-  animation: trace-sweep 2.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+.trace-bar[data-live]::after {
+  background: linear-gradient(90deg, transparent calc(100% - 26px), rgba(255, 255, 255, 0.38));
+}
+.trace-bar[data-live]::before {
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.24), transparent) no-repeat;
+  background-size: 56px 100%;
+  animation: trace-sweep 2.4s steps(24) infinite;
 }
 @keyframes trace-sweep {
-  from { background-position: 0 0, -56px 0; }
-  to { background-position: 0 0, calc(100% + 56px) 0; }
+  from { transform: translateX(-56px); }
+  to { transform: translateX(100%); }
 }
 /* a moment, an error or a compaction, on the bar at its time */
 .trace-mark {
@@ -990,7 +996,7 @@
   height: 7px;
   margin: -3.5px 0 0 -3.5px;
   border-radius: 2px;
-  transform: translate3d(calc(var(--start) * var(--ms) * 1px), 0, 0) rotate(45deg);
+  transform: translateX(calc(var(--start) * var(--ms) * 1px)) rotate(45deg);
   background: color-mix(in srgb, var(--foreground) 45%, transparent);
   box-shadow: 0 0 0 1.5px var(--trace-ground, var(--background));
 }
@@ -1007,7 +1013,7 @@
   align-items: center;
   gap: 6px;
   white-space: nowrap;
-  transform: translate3d(calc(var(--end, var(--now)) * var(--ms) * 1px + 6px), 0, 0);
+  transform: translateX(calc(var(--end, var(--now, 0)) * var(--ms) * 1px + 6px));
 }
 /* a hand-off: down from the parent's bar into the sub-agent's own row */
 .trace-link {
@@ -1017,7 +1023,7 @@
   border-left: 1.5px solid color-mix(in srgb, var(--c) 75%, transparent);
   border-bottom: 1.5px solid color-mix(in srgb, var(--c) 75%, transparent);
   border-bottom-left-radius: 6px;
-  transform: translate3d(calc(var(--start) * var(--ms) * 1px - 7px), 0, 0);
+  transform: translateX(calc(var(--start) * var(--ms) * 1px - 7px));
   pointer-events: none;
 }
 .trace-link::before {
@@ -1038,7 +1044,7 @@
   left: 0;
   width: 1px;
   background: var(--border);
-  transform: translate3d(calc(var(--at) * var(--ms) * 1px), 0, 0);
+  transform: translateX(calc(var(--at) * var(--ms) * 1px));
   transition: opacity 240ms ease-out;
 }
 /* What an agent said before asking, on its question's card, fades out
@@ -1086,7 +1092,7 @@
   position: absolute;
   left: 0;
   white-space: nowrap;
-  transform: translate3d(calc(var(--at) * var(--ms) * 1px + 5px), 0, 0);
+  transform: translateX(calc(var(--at) * var(--ms) * 1px + 5px));
   transition: opacity 240ms ease-out;
 }
 .trace-playhead {
@@ -1097,7 +1103,7 @@
   width: 1px;
   margin-left: -0.5px;
   background: color-mix(in srgb, var(--foreground) 62%, transparent);
-  transform: translate3d(calc(var(--now) * var(--ms) * 1px), 0, 0);
+  transform: translateX(calc(var(--now, 0) * var(--ms) * 1px));
   pointer-events: none;
 }
 /* rows slide when a fold above them opens or shuts, and a new one fades up */
@@ -1110,28 +1116,16 @@
 .trace-row[data-new] {
   animation: fade-in 320ms var(--ease-out-quart) both;
 }
-/* the running step's name: a soft light passing through it */
-.trace-shimmer {
-  background-image: linear-gradient(
-    90deg,
-    currentColor 0%,
-    currentColor 35%,
-    var(--trace-shine, var(--foreground)) 50%,
-    currentColor 65%,
-    currentColor 100%
-  );
-  background-size: 250% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: trace-shimmer 2.4s linear infinite;
+/* the running step's name breathes. A light passing through the letters
+   said the same and had to be painted again on every frame. */
+.trace-going {
+  animation: trace-breathe 2.4s steps(10) infinite;
 }
-@keyframes trace-shimmer {
-  from { background-position: 100% 0; }
-  to { background-position: -150% 0; }
+@keyframes trace-breathe {
+  50% { opacity: 0.7; }
 }
 .trace-spin {
-  animation: trace-spin 0.9s linear infinite;
+  animation: trace-spin 1s steps(20) infinite;
 }
 @keyframes trace-spin {
   to { transform: rotate(360deg); }
@@ -1146,15 +1140,13 @@
   transition: transform 520ms var(--ease-out-quart);
 }
 @media (prefers-reduced-motion: reduce) {
-  .trace-bar[data-live]::after,
-  .trace-shimmer,
+  .trace-going,
   .trace-spin,
   .trace-row[data-new] {
     animation: none;
   }
-  .trace-shimmer {
-    background-image: none;
-    -webkit-text-fill-color: currentColor;
+  .trace-bar[data-live]::before {
+    content: none;
   }
   .trace-row,
   .rolling-digit > span {

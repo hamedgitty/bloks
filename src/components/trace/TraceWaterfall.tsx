@@ -7,13 +7,15 @@
 // bottom: what the turn has added up to, the steps against the ruler,
 // and what the colours mean.
 //
-// Motion is the point and it is kept cheap. The data arrives once a
-// second or so; between arrivals one clock (./clock.ts) moves everything
-// by setting two numbers on the timeline, pixels per millisecond and
-// how far now has gone, and every bar, tick and link is placed from
-// those in CSS (styles.css). A running step's counter writes itself into
-// its own element. React renders when the data changes, a row folds, or
-// the ruler takes a new step; never because a frame went by.
+// Motion is the point and it is kept cheap. The data arrives when a step
+// begins or ends; between arrivals one clock (./clock.ts) moves what is
+// still going, a few times a second, by telling it how far now has gone.
+// Everything is placed in CSS from its own times and one number on the
+// timeline, pixels per millisecond (styles.css), and that number holds
+// still until now nears the edge, so a finished bar is not touched at all
+// in between. A running step's counter writes itself into its own
+// element. React renders when the data changes, a row folds, or the ruler
+// takes a new step; never because the clock ticked.
 //
 // A step's bar is in its agent's colour: model time the bright tint, a
 // tool the same colour deeper, waiting on a person hatched, a failure
@@ -36,6 +38,7 @@ import {
   formatDuration,
   formatTokens,
   groupsElapsed,
+  heldDomain,
   markersOf,
   ROOT,
   rulerTicks,
@@ -46,14 +49,13 @@ import {
   tickLabel,
   tickStep,
   ticksForWidth,
-  timelineDomain,
   traceElapsed,
   type RulerTick,
   type TraceGroup,
   type TraceRow,
 } from "@/lib/traceView";
 import { cn } from "@/lib/cn";
-import { useLiveText, useTraceClock, type TraceClock } from "./clock";
+import { paceFor, useLiveText, useTraceClock, type TraceClock } from "./clock";
 import { RollingNumber } from "./RollingNumber";
 import { BarGlyph, colorHex, kindWord, Legend, SpanDetail, Spinner, StepIcon } from "./parts";
 import { t, useLanguage } from "@/lib/i18n";
@@ -84,7 +86,11 @@ const RULER_H = 26;
  * it just dropped, fading. */
 type ShownTick = RulerTick & { leaving?: boolean };
 
-export function TraceWaterfall({ groups, now, variant = "panel", className }: TraceWaterfallProps) {
+/** A memo: the conversation beside it draws again with every message, and
+ * nothing here changes until the turn has been read again. */
+export const TraceWaterfall = memo(function TraceWaterfall({ groups, now, variant = "panel", className }: TraceWaterfallProps) {
+  // so a change of language still redraws it
+  useLanguage();
   const size = SIZES[variant];
   const reduce = Boolean(useReducedMotion());
   const uid = useId();
@@ -124,11 +130,13 @@ export function TraceWaterfall({ groups, now, variant = "panel", className }: Tr
     seen.current = new Set(rows.map((r) => r.key));
   }, [rows]);
 
-  // ── the timeline, moved every frame ──
+  // ── the timeline, moved by the clock ──
   const rulerRef = useRef<HTMLDivElement>(null);
   const tracksRef = useRef<HTMLDivElement>(null);
   const width = useRef(0);
+  /** The span of time shown, and the one it is easing to. */
   const domain = useRef(0);
+  const held = useRef(0);
   const [ticks, setTicks] = useState<ShownTick[]>([]);
   const tickKey = useRef("");
   const latest = useRef({ groups, origin, running, reduce });
@@ -137,8 +145,19 @@ export function TraceWaterfall({ groups, now, variant = "panel", className }: Tr
   // old scale to the new one
   useLayoutEffect(() => {
     domain.current = 0;
+    held.current = 0;
     clock.kick();
   }, [origin, clock]);
+
+  // What reaches to now: the playhead, and the bars and notes of what is
+  // still going. Only these are told the time as it passes. A bar just
+  // drawn is told at once, so it is never a frame at nothing.
+  const going = useRef<HTMLElement[]>([]);
+  useLayoutEffect(() => {
+    const elapsed = String(Math.max(0, clock.read() - origin));
+    going.current = [rulerRef.current, tracksRef.current].flatMap((el) => (el ? [...el.querySelectorAll<HTMLElement>("[data-now]")] : []));
+    for (const el of going.current) el.style.setProperty("--now", elapsed);
+  });
 
   useEffect(() => {
     const el = tracksRef.current;
@@ -155,23 +174,26 @@ export function TraceWaterfall({ groups, now, variant = "panel", className }: Tr
 
   useEffect(() => {
     let dropping: ReturnType<typeof setTimeout> | null = null;
+    let scale = "";
     const stop = clock.subscribe((at, dt) => {
       const { groups, origin, running, reduce } = latest.current;
       const px = width.current;
       if (!px || !groups.length) return false;
-      const target = timelineDomain(groupsElapsed(groups, at), running);
-      // the scale eases to a new reading rather than jumping to it
+      const target = (held.current = heldDomain(held.current, groupsElapsed(groups, at), running));
+      clock.pace(paceFor(px / target));
+      // the scale eases to a new fitting rather than jumping to it
       let shown = domain.current;
-      shown = !shown || reduce ? target : shown + (target - shown) * (1 - Math.exp(-dt / 170));
-      if (Math.abs(target - shown) <= target * 0.0004) shown = target;
+      shown = !shown || reduce ? target : shown + (target - shown) * (1 - Math.exp(-dt / 120));
+      // there, once nothing is left to move by half a pixel
+      if (Math.abs(target - shown) * px <= target * 0.5) shown = target;
       domain.current = shown;
       const ms = String(px / shown);
-      const elapsed = String(Math.max(0, at - origin));
-      for (const el of [rulerRef.current, tracksRef.current]) {
-        if (!el) continue;
-        el.style.setProperty("--ms", ms);
-        el.style.setProperty("--now", elapsed);
+      if (ms !== scale) {
+        scale = ms;
+        for (const el of [rulerRef.current, tracksRef.current]) el?.style.setProperty("--ms", ms);
       }
+      const elapsed = String(Math.max(0, at - origin));
+      for (const el of going.current) el.style.setProperty("--now", elapsed);
       // the ruler renders again only when its step or its count changes
       const most = ticksForWidth(px);
       const step = tickStep(shown, most);
@@ -222,7 +244,7 @@ export function TraceWaterfall({ groups, now, variant = "panel", className }: Tr
     <TooltipProvider delayDuration={180} disableHoverableContent>
       <div
         className={cn("@container flex min-h-0 min-w-0 flex-col", size.text, className)}
-        style={{ "--trace-ground": island ? "#000" : "var(--background)", "--trace-shine": "var(--foreground)" } as CSSProperties}
+        style={{ "--trace-ground": island ? "#000" : "var(--background)" } as CSSProperties}
       >
         <Metrics groups={groups} clock={clock} island={island} />
         <div
@@ -252,7 +274,7 @@ export function TraceWaterfall({ groups, now, variant = "panel", className }: Tr
               {running && (
                 // the dot rests on the ruler's bottom line, clear of the
                 // labels above it (the timeline clips at its own edge)
-                <span className="trace-playhead" style={{ top: RULER_H - 7 }}>
+                <span className="trace-playhead" data-now style={{ top: RULER_H - 7 }}>
                   <span className="absolute -left-[3px] top-0 size-[7px] rounded-full bg-foreground shadow-[0_0_0_2px_var(--trace-ground)]" />
                 </span>
               )}
@@ -326,7 +348,7 @@ export function TraceWaterfall({ groups, now, variant = "panel", className }: Tr
                   />
                 );
               })}
-              {running && <span className="trace-playhead z-[1]" />}
+              {running && <span className="trace-playhead z-[1]" data-now />}
             </div>
           </div>
           {!rows.length && <div className="px-3 py-6 text-center text-small text-muted-foreground">{t("traceWaterfall.nothingHasHappenedYet")}</div>}
@@ -335,7 +357,7 @@ export function TraceWaterfall({ groups, now, variant = "panel", className }: Tr
       </div>
     </TooltipProvider>
   );
-}
+});
 
 // ── the numbers along the top ──
 
@@ -345,7 +367,7 @@ function Metrics({ groups, clock, island }: { groups: TraceGroup[]; clock: Trace
   // engine that never prices its turns has none at all. Neither is $0.
   const running = groups.some((g) => g.trace.running);
   const cells: Array<{ label: string; value: string | null; ticks?: (now: number) => string; quiet?: string; why?: string; warn?: boolean }> = [
-    // a clock ticks rather than rolls: it changes every frame, and a
+    // a clock ticks rather than rolls: it changes all the time, and a
     // wheel that never comes to rest cannot be read
     { label: t("traceWaterfall.metric.duration"), value: "", ticks: (at) => formatDuration(groupsElapsed(groups, at)) },
     {
@@ -474,7 +496,7 @@ const TreeRow = memo(function TreeRow({
               : failed
                 ? "text-destructive"
                 : live
-                  ? "trace-shimmer text-muted-foreground"
+                  ? "trace-going text-muted-foreground"
                   : // thinking and waiting sit a step back from what was done
                     span.kind === "model" || span.kind === "wait"
                     ? "text-foreground/75"
@@ -527,6 +549,8 @@ const TrackRow = memo(function TrackRow({
   const done = trace.running ? null : traceElapsed(trace, trace.endedAt ?? trace.startedAt);
   const endOf = (end: number | null) => (end !== null ? offset + end : done !== null ? offset + done : null);
   const at = (value: number | null): Record<string, number> => (value === null ? {} : { "--end": value });
+  // with no end it reaches to now, which the clock tells it
+  const reaches = (value: number | null) => (value === null ? true : undefined);
 
   const kids = useMemo(() => (span ? null : childrenOf(trace.spans).get(ROOT) ?? []), [span, trace.spans]);
   const pieces = span
@@ -547,6 +571,7 @@ const TrackRow = memo(function TrackRow({
       className="trace-bar"
       data-kind={kind}
       data-live={to === null && trace.running ? true : undefined}
+      data-now={reaches(to)}
       style={{ "--start": from, ...at(to), ...(piece ? { "--inset": "0.5px", "--bar-min": "2px" } : {}) } as CSSProperties}
     >
       <BarGlyph kind={kind} size={size.glyph} />
@@ -566,6 +591,7 @@ const TrackRow = memo(function TrackRow({
           <span
             className="trace-bar !bg-transparent"
             data-kind="hit"
+            data-now={reaches(isMark ? start : end)}
             style={{ "--start": start, ...at(isMark ? start : end), "--bar-h": `${size.row - 6}px`, "--bar-min": "8px", "--inset": isMark ? "-4px" : "0px" } as CSSProperties}
           />
         </TooltipTrigger>
@@ -596,7 +622,7 @@ const TrackRow = memo(function TrackRow({
           <span key={mark.id} className="trace-mark" data-kind={mark.kind} style={{ "--start": offset + mark.at } as CSSProperties} />
         ))}
         {!isMark && (
-          <span className="trace-note text-caption tabular-nums text-muted-foreground" style={at(end) as CSSProperties}>
+          <span className="trace-note text-caption tabular-nums text-muted-foreground" data-now={reaches(end)} style={at(end) as CSSProperties}>
             <LiveText clock={clock} live={live} format={(now) => barNote(took(now), cost)} />
             {slowest && (
               <motion.span

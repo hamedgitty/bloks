@@ -119,9 +119,11 @@ export function rulerTicks(domainMs: number, maxTicks: number): { step: number; 
   return { step, ticks };
 }
 
-/** While a turn runs, now rides two thirds of the way across, so the
- * running bar always has room ahead of it and its note after it. */
-export const LIVE_LEAD = 0.66;
+/** While a turn runs, now starts a little past halfway across, so the
+ * running bar has room ahead of it and its note after it. */
+export const LIVE_LEAD = 0.56;
+/** And once now has come this far, the scale is fitted again. */
+export const LIVE_EDGE = 0.74;
 /** A finished turn fills most of the width, its last note still in view. */
 export const DONE_FIT = 0.8;
 /** Never less than this across, so the first seconds are not a blur of
@@ -131,6 +133,24 @@ export const MIN_DOMAIN_MS = 8 * SECOND;
 /** How much time the width shows, given how long the trace has run. */
 export function timelineDomain(elapsedMs: number, running: boolean, minMs = MIN_DOMAIN_MS): number {
   return Math.max(minMs, Math.max(0, elapsedMs) / (running ? LIVE_LEAD : DONE_FIT));
+}
+
+/**
+ * How much time to show, given how much is shown already (0 for nothing
+ * yet). While a turn runs the scale is kept until now nears the edge, and
+ * only then fitted again. A scale that followed now moved every finished
+ * bar a little with every tick, for as long as the turn went on; one that
+ * waits leaves them where they are between two fittings, and since each
+ * fitting makes room for a third more, they come further and further
+ * apart (GitHub 618).
+ */
+export function heldDomain(held: number, elapsedMs: number, running: boolean): number {
+  const fitted = timelineDomain(elapsedMs, running);
+  if (!running || held <= 0) return fitted;
+  const roomLeft = elapsedMs <= held * LIVE_EDGE;
+  // more than was needed: the turn is shorter than it was taken to be
+  const tooWide = held > fitted * 1.25;
+  return roomLeft && !tooWide ? held : fitted;
 }
 
 /** How many ticks fit a track this wide, one per 64px or so. */

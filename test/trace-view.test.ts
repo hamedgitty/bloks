@@ -33,6 +33,8 @@ import {
   tickLabel,
   tickStep,
   ticksForWidth,
+  heldDomain,
+  LIVE_EDGE,
   timelineDomain,
   totalsOf,
   traceClockOffset,
@@ -146,11 +148,33 @@ describe("the ruler", () => {
     assert.equal(tickLabel(4_500_000), "1h 15m");
   });
 
-  test("a live turn keeps now two thirds across; a finished one fills more; never under the minimum", () => {
+  test("a live turn leaves now room ahead; a finished one fills more; never under the minimum", () => {
     assert.equal(timelineDomain(1_000, true), MIN_DOMAIN_MS);
-    assert.ok(Math.abs(timelineDomain(33_000, true) - 50_000) < 1);
+    assert.ok(Math.abs(timelineDomain(28_000, true) - 50_000) < 1);
     assert.ok(timelineDomain(40_000, false) < timelineDomain(40_000, true));
     assert.equal(timelineDomain(40_000, false), 50_000);
+  });
+
+  test("a running turn's scale holds still until now nears the edge, so finished bars do not creep", () => {
+    // a two minute turn, looked at four times a second
+    let held = 0;
+    const scales: number[] = [];
+    for (let at = 0; at <= 120_000; at += 250) {
+      held = heldDomain(held, at, true);
+      assert.ok(at / held <= LIVE_EDGE, `now stays in view at ${at}`);
+      if (scales.at(-1) !== held) scales.push(held);
+    }
+    // it was a new scale at every look
+    assert.ok(scales.length <= 14, `${scales.length} scales in two minutes`);
+    // and each makes room for longer than the one before
+    for (let i = 2; i < scales.length; i++) assert.ok(scales[i] - scales[i - 1] > scales[i - 1] - scales[i - 2]);
+  });
+
+  test("a turn that ends, or proves shorter than it was taken to be, is fitted again", () => {
+    const held = heldDomain(0, 60_000, true);
+    assert.equal(heldDomain(held, 61_000, true), held);
+    assert.equal(heldDomain(held, 61_000, false), timelineDomain(61_000, false));
+    assert.equal(heldDomain(held, 20_000, true), timelineDomain(20_000, true));
   });
 });
 

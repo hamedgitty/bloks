@@ -377,7 +377,7 @@ function AgentRow({ agent, now, reduce, onOpen }: { agent: LiveAgent; now: numbe
           ) : (
             <Spinner size={10} className="text-white/60" />
           )}
-          <span className={cn("min-w-0 truncate", !asking && !reduce && "trace-shimmer")} style={{ "--trace-shine": "#fff" } as CSSProperties}>
+          <span className={cn("min-w-0 truncate", !asking && !reduce && "trace-going")}>
             {asking ? (step?.detail ? t("notchIsland.waitingForYouOn", { detail: step.detail }) : t("notchIsland.waitingForYou")) : doing}
           </span>
         </span>

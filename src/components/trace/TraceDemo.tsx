@@ -1,7 +1,7 @@
 // The trace panel with a made-up turn in it (?trace=demo), for looking
-// at the waterfall without an engine running. It polls nothing: a turn
-// from the fixture (src/lib/traceView.ts) is read once a second, the way
-// the panel reads the server, and the waterfall runs on between reads.
+// at the waterfall without an engine running. It asks no server: a turn
+// from the fixture (src/lib/traceView.ts) is made again once a second,
+// and the waterfall runs on in between.
 import { useEffect, useMemo, useState } from "react";
 import { fixtureScript, fixtureTrace } from "@/lib/traceView";
 import { useTheme } from "@/lib/theme";

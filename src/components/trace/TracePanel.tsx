@@ -5,16 +5,18 @@
 // this says when, for how long, and what the waiting was, as a waterfall
 // (TraceWaterfall.tsx).
 //
-// While the turn runs and the panel is open it is read about once a
-// second, and the waterfall runs its own clock in between, so the
-// playhead moves on smoothly rather than a second at a time. A finished
-// turn is read once. Nothing is read while the window cannot be seen.
+// While the turn runs and the panel is open it is read when something
+// happens in it, which the page hears on its own stream
+// (src/lib/turnSteps.ts), and the waterfall runs its own clock in
+// between, so the playhead moves on without asking. A finished turn is
+// read once. Nothing is read while the window cannot be seen.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { api, type Bot } from "@/state/store";
 import { taskTracePath, type TaskTrace, type Trace } from "@/lib/trace";
 import { clockOffset, traceClockOffset, traceCovers, type TraceAsk } from "@/lib/traceView";
+import { followSteps } from "@/lib/turnSteps";
 import { usePageVisible } from "@/lib/pageVisible";
 import { useEscape } from "@/lib/useEscape";
 import { cn } from "@/lib/cn";
@@ -22,8 +24,6 @@ import { TraceWaterfall } from "./TraceWaterfall";
 import { t } from "@/lib/i18n";
 
 export type { TraceAsk } from "@/lib/traceView";
-
-const POLL_MS = 1000;
 
 export function TracePanel({
   bot,
@@ -58,12 +58,12 @@ export function TracePanel({
     // another turn or conversation: nothing of the last one shows meanwhile
     if (pathRef.current !== path) setRead(null);
     pathRef.current = path;
+    if (!visible) return;
     let alive = true;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const once = async () => {
+    const stop = followSteps(taskId, async () => {
       try {
         const body: TaskTrace = await api(path);
-        if (!alive) return;
+        if (!alive) return false;
         const at = Date.now();
         // the server says its clock; an older one does not, and a running
         // trace's own length stands in for it
@@ -72,19 +72,18 @@ export function TracePanel({
         setError(null);
         // again while there is a turn going to follow; a finished one
         // does not change
-        if (visible && (body.trace?.running || (follow && working))) timer = setTimeout(once, POLL_MS);
+        return Boolean(body.trace?.running) || (follow && working);
       } catch (e) {
-        if (!alive) return;
+        if (!alive) return false;
         setError(e instanceof Error ? e.message : String(e));
-        if (visible && working) timer = setTimeout(once, POLL_MS * 3);
+        return working;
       }
-    };
-    void once();
+    });
     return () => {
       alive = false;
-      if (timer) clearTimeout(timer);
+      stop();
     };
-  }, [path, visible, working, follow]);
+  }, [path, taskId, visible, working, follow]);
 
   const conversation = bot.tasks?.find((task) => task.id === taskId)?.title ?? "";
   const trace = read?.trace ?? null;

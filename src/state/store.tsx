@@ -34,6 +34,7 @@ import { sendRoomPatch } from "@/lib/roomPatch";
 import { keepTrying } from "@/lib/retry";
 import { serverSeq, snapshotOrder, type SnapshotLoad } from "./snapshotOrder";
 import { streams } from "./streams";
+import { noteTurnEvent } from "@/lib/turnSteps";
 import { sendHeld, takeWake, wakeFetch, wakeGaveUp } from "@/lib/waking";
 import { placeRow, type Listed } from "@/lib/sections";
 import { askLaneFocus, dropLaneFocus } from "@/lib/drafts";
@@ -1098,6 +1099,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         case "runtime": {
           const event = frame.event;
+          // the Timeline reads a turn again when a step of it is heard
+          noteTurnEvent(event);
           if (event.type === "commands.updated") {
             rawDispatch({ type: "tick", key: `commands:${event.threadId}` });
           } else if (event.type === "content.delta" && event.streamKind === "assistant_text") {
