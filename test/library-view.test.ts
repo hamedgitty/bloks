@@ -154,8 +154,10 @@ describe("a canvas beside a conversation", () => {
   });
 
   test("a frame about a canvas says who changed it and what an agent added", () => {
-    const heard = noteCanvasFrame({ kind: "canvas", id: "cv-0123456789abcdef", by: "Ada", added: ["e1", 7, "e2"] });
-    assert.deepEqual(heard && { ...heard, n: 0 }, { id: "cv-0123456789abcdef", by: "Ada", added: ["e1", "e2"], n: 0 });
+    const heard = noteCanvasFrame({ kind: "canvas", id: "cv-0123456789abcdef", by: "Ada", botId: "b1", added: ["e1", 7, "e2"], edited: ["e3"], removed: 2, change: "c1" });
+    assert.deepEqual(heard && { ...heard, n: 0 }, { id: "cv-0123456789abcdef", by: "Ada", botId: "b1", added: ["e1", "e2"], edited: ["e3"], removed: 2, change: "c1", n: 0 });
+    const own = noteCanvasFrame({ kind: "canvas", id: "cv-0123456789abcdef", by: "you" });
+    assert.deepEqual(own && { ...own, n: 0 }, { id: "cv-0123456789abcdef", by: "you", botId: null, added: [], edited: [], removed: 0, change: null, n: 0 });
     assert.equal(noteCanvasFrame({ kind: "library" }), null);
   });
 });

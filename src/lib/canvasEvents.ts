@@ -10,7 +10,14 @@ export interface CanvasChange {
   id: string;
   /** "you" for the person's own save, or the agent's name. */
   by: string;
+  /** The agent that drew, when one did, by id. */
+  botId: string | null;
   added: string[];
+  /** What it changed that was already there. */
+  edited: string[];
+  removed: number;
+  /** The change itself, by the id that takes it back. */
+  change: string | null;
   n: number;
 }
 
@@ -19,12 +26,17 @@ const listeners = new Set<() => void>();
 let count = 0;
 
 /** A frame off the stream, kept if it is about a canvas. */
-export function noteCanvasFrame(frame: { kind?: unknown; id?: unknown; by?: unknown; added?: unknown }): CanvasChange | null {
+export function noteCanvasFrame(frame: { kind?: unknown; id?: unknown; by?: unknown; botId?: unknown; added?: unknown; edited?: unknown; removed?: unknown; change?: unknown }): CanvasChange | null {
+  const ids = (list: unknown) => (Array.isArray(list) ? list.filter((a): a is string => typeof a === "string") : []);
   if (frame.kind !== "canvas" || typeof frame.id !== "string") return null;
   const change: CanvasChange = {
     id: frame.id,
     by: typeof frame.by === "string" ? frame.by : "",
-    added: Array.isArray(frame.added) ? frame.added.filter((a): a is string => typeof a === "string") : [],
+    botId: typeof frame.botId === "string" ? frame.botId : null,
+    added: ids(frame.added),
+    edited: ids(frame.edited),
+    removed: typeof frame.removed === "number" ? frame.removed : 0,
+    change: typeof frame.change === "string" ? frame.change : null,
     n: ++count,
   };
   latest.set(frame.id, change);

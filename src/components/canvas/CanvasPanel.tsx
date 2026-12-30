@@ -10,13 +10,14 @@ import { dock, type DockPlace } from "@/lib/dock";
 import { formatWhen } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { useLibrary } from "@/components/library/useLibrary";
+import { CanvasThumb, thingsLabel } from "@/components/library/ItemThumb";
 import { newCanvas } from "@/components/library/actions";
 import { CanvasView } from "./CanvasView";
 
 export function CanvasPanel({ placeKey, place, shown }: { placeKey: string; place: DockPlace; shown: boolean }) {
   if (!shown) return null;
   if (place.canvas) {
-    return <CanvasView key={place.canvas} canvasId={place.canvas} compact onBack={() => dock.closeCanvas(placeKey)} onGone={() => dock.closeCanvas(placeKey)} />;
+    return <CanvasView key={place.canvas} canvasId={place.canvas} placeKey={placeKey} compact onBack={() => dock.closeCanvas(placeKey)} onGone={() => dock.closeCanvas(placeKey)} />;
   }
   return <CanvasPicker placeKey={placeKey} />;
 }
@@ -49,27 +50,25 @@ function CanvasPicker({ placeKey }: { placeKey: string }) {
           </Button>
         </div>
       ) : (
-        <ul className="min-h-0 flex-1 overflow-y-auto p-2">
+        <ul className="grid min-h-0 flex-1 auto-rows-min grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-3 gap-y-4 overflow-y-auto p-3">
           {canvases.map((canvas) => (
             <li key={canvas.id}>
               <button
                 type="button"
                 onClick={() => dock.openCanvas(placeKey, canvas.id)}
-                className="flex w-full items-center gap-3 rounded-lg p-2 text-left outline-none transition-colors duration-150 hover:bg-accent/60"
+                className="group block w-full text-left outline-none"
               >
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand-ink">
-                  <Shapes size={17} />
+                <span className="block aspect-[16/10] overflow-hidden rounded-lg border transition-[border-color,scale] duration-150 ease-out group-hover:border-ring/50 group-focus-visible:border-ring group-active:scale-[0.98]">
+                  <CanvasThumb canvas={canvas} />
                 </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-body font-medium text-foreground">{canvas.name}</span>
-                  <span className="block truncate text-small text-muted-foreground">
-                    {t("library.things", { count: canvas.elements })} · {formatWhen(canvas.modifiedAt)}
-                  </span>
+                <span className="mt-1.5 block truncate text-body font-medium text-foreground">{canvas.name}</span>
+                <span className="block truncate text-small text-muted-foreground">
+                  {thingsLabel(canvas.elements)}, {formatWhen(canvas.modifiedAt)}
                 </span>
               </button>
             </li>
           ))}
-          <li className="px-2 pt-3">
+          <li className="col-span-full">
             <button
               type="button"
               onClick={() => dispatch({ type: "openLibrary", canvas: null })}

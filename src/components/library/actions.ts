@@ -59,6 +59,27 @@ export function renameCanvas(id: string, name: string): Promise<boolean> {
   return api(`/api/canvases/${id}`, { method: "PATCH", body: JSON.stringify({ name }) }).then(() => true, failed);
 }
 
+/** A copy of a canvas, to change without changing the first. */
+export function duplicateCanvas(canvas: { id: string; name: string }): Promise<string | null> {
+  return api("/api/canvases", { method: "POST", body: JSON.stringify({ from: canvas.id, name: t("canvas.copyName", { name: canvas.name }) }) }).then(
+    (r: { canvas: { id: string; name: string } }) => {
+      toast.success(t("canvas.copied", { name: r.canvas.name }));
+      return r.canvas.id;
+    },
+    (error: unknown) => (failed(error), null),
+  );
+}
+
+/** Things put on a canvas as they are named, laid out by the server. */
+export function addToCanvas(id: string, items: unknown[]): Promise<boolean> {
+  return api(`/api/canvases/${id}/elements`, { method: "POST", body: JSON.stringify({ items }) }).then(() => true, failed);
+}
+
+/** The last thing an agent did to a canvas, or the change named, undone. */
+export function undoAgentChange(id: string, change?: string): Promise<void> {
+  return api(`/api/canvases/${id}/undo`, { method: "POST", body: JSON.stringify(change ? { change } : {}) }).then(() => {});
+}
+
 /** Deleting, asked first, in words that say what goes and what stays. */
 export async function deleteItem(item: LibraryItem): Promise<boolean> {
   const file = item.kind === "file" ? (item as LibraryFile) : null;

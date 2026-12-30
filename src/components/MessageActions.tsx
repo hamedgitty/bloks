@@ -9,7 +9,7 @@
 // bubble; forward re-posts the message into another conversation with
 // its origin named.
 import { Fragment, forwardRef, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Check } from "@/components/icons";
+import { Check, Shapes } from "@/components/icons";
 import { CornerUpLeft } from "@/components/icons";
 import { Copy } from "@/components/icons";
 import { SmilePlus } from "@/components/icons";
@@ -42,7 +42,7 @@ import { plainMentions } from "@/lib/mentions";
 
 /** `quote` is the exact words selected in that message, when the person
  * quoted part of it rather than replying to the whole. */
-export type ReplyDraft = { id?: string; author: string; excerpt: string; quote?: string };
+export type ReplyDraft = NonNullable<Message["replyTo"]>;
 
 export function excerptOf(message: Message): string {
   // an @ chip reads as its label, never as the link it travels as
@@ -531,6 +531,8 @@ export function ReplyContext({
   /** Inside the reader's own bubble in a group, which wears the accent. */
   onAccent?: boolean;
 }) {
+  const { dispatch } = useStore();
+  const canvas = replyTo.canvas?.id;
   return (
     // an excerpt of another message, which a copy of this one leaves out
     <div
@@ -546,7 +548,15 @@ export function ReplyContext({
     >
       <span className="min-w-0 text-small leading-snug">
         <span className={cn("font-medium", onAccent ? "text-brand-foreground" : onDark ? "text-primary-foreground" : "text-brand-ink")}>
-          {replyTo.author}
+          {canvas ? (
+            // written from a canvas: its name is the way back to it
+            <button type="button" onClick={() => dispatch({ type: "openLibrary", canvas })} className="inline-flex max-w-full items-center gap-1 rounded-sm outline-none underline-offset-2 hover:underline focus-visible:underline">
+              <Shapes size={12} className="shrink-0" />
+              <span className="truncate">{replyTo.author}</span>
+            </button>
+          ) : (
+            replyTo.author
+          )}
         </span>
         {/* a quote is the words picked out of it, a few lines of them */}
         <span

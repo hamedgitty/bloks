@@ -1,22 +1,30 @@
-// A canvas with its frame: its name, which the person renames in place,
-// a way back, the Library's files beside it to drag on, and the menu that
-// deletes it. The drawing surface itself (CanvasBoard.tsx) is loaded the
+// A canvas with its frame: its name, which the person renames in place, a
+// way back, who has drawn on it, whether it is saved, the Library's files
+// beside it to drag on, and its menu; and over the board, the strip where
+// an agent is asked about it (CanvasAsk.tsx). The drawing surface itself (CanvasBoard.tsx) is loaded the
 // first time a canvas opens, so a workspace that never opens one never
 // downloads it. The same view fills the Library's page and the side
 // panel's Canvas (CanvasPanel.tsx), smaller there.
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Files, MoreHorizontal, Pencil, Plus, Search, Trash2, X } from "@/components/icons";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Copy, Files, MoreHorizontal, Pencil, Plus, Search, Star, StarFilled, Trash2, Undo2, X } from "@/components/icons";
+import { AgentAvatar } from "@/components/Avatar";
 import { Tip } from "@/components/ui/tooltip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ArtifactViewer } from "@/components/Artifacts";
 import { toast } from "@/components/ui/toast";
+import { useStore } from "@/state/store";
+import { BLOK_COLORS } from "@/lib/mascot";
+import type { CanvasChange } from "@/lib/canvasEvents";
+import type { SaveState } from "@/lib/canvasSave";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { DRAG_TYPE, titleOf, type DraggedFile, type LibraryFile } from "@/lib/library";
 import { useLibrary } from "@/components/library/useLibrary";
-import { deleteItem, renameCanvas } from "@/components/library/actions";
+import { deleteItem, duplicateCanvas, renameCanvas, setStar, undoAgentChange } from "@/components/library/actions";
 import { ItemThumb } from "@/components/library/ItemThumb";
-import type { CanvasBoardHandle } from "./CanvasBoard";
+import type { CanvasBoardHandle, Picked } from "./CanvasBoard";
+import { CanvasAsk } from "./CanvasAsk";
+import { CanvasStarters } from "./CanvasStarters";
 
 /** Where Excalidraw finds its fonts: the app's own origin, as
  * vite.config.ts serves and copies them (EXCALIDRAW_ASSETS there). */
@@ -27,22 +35,38 @@ const CanvasBoard = lazy(() => {
   return import("./CanvasBoard");
 });
 
+const FILES_KEY = "bloks-canvas-files";
+function filesKept(): boolean {
+  try {
+    return localStorage.getItem(FILES_KEY) === "open";
+  } catch {
+    return false;
+  }
+}
+
 const iconButton = "flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none transition-[background-color,color,scale] duration-150 ease-out hover:bg-accent hover:text-foreground active:scale-[0.96]";
 
 export function CanvasView({
   canvasId,
   compact = false,
+  placeKey,
   onBack,
   onGone,
+  onOpen,
 }: {
   canvasId: string;
   /** In the side panel: a narrower frame, and the files over the board. */
   compact?: boolean;
+  /** The conversation it is beside, in the side panel. */
+  placeKey?: string;
   /** Back to the list this canvas was opened from. */
   onBack?: () => void;
   /** The canvas was deleted, here or elsewhere. */
   onGone: () => void;
+  /** Another canvas in its place: a copy just made of it. */
+  onOpen?: (id: string) => void;
 }) {
+  const { state, dispatch } = useStore();
   const { data } = useLibrary();
   const canvas = data?.canvases.find((c) => c.id === canvasId) ?? null;
   // deleted in another window, or by the person in the Library meanwhile
@@ -53,10 +77,34 @@ export function CanvasView({
   }, [canvas, data, onGone]);
 
   const [naming, setNaming] = useState<string | null>(null);
-  // a phone has no room for both, so there the board comes first
-  const [filesOpen, setFilesOpen] = useState(() => !compact && window.innerWidth >= 768);
+  // the board comes first; the files stay open beside it for whoever
+  // keeps them there, where there is room
+  const [filesOpen, setFilesOpen] = useState(() => !compact && window.innerWidth >= 768 && filesKept());
+  const showFiles = (open: boolean) => {
+    setFilesOpen(open);
+    if (compact) return;
+    try {
+      localStorage.setItem(FILES_KEY, open ? "open" : "closed");
+    } catch {
+      /* storage refused: closed again next time */
+    }
+  };
   const [viewing, setViewing] = useState<LibraryFile | null>(null);
   const board = useRef<CanvasBoardHandle | null>(null);
+  const [saving, setSaving] = useState<SaveState>("saved");
+  const [picked, setPicked] = useState<Picked>({ ids: [], words: "" });
+  const [empty, setEmpty] = useState(false);
+  const [change, setChange] = useState<CanvasChange | null>(null);
+  const bots = useRef(state.bots);
+  bots.current = state.bots;
+  const agentColor = useCallback((botId: string) => {
+    const color = bots.current.find((b) => b.id === botId)?.color;
+    return color ? BLOK_COLORS[color] : undefined;
+  }, []);
+  const authors = (canvas?.authors ?? []).flatMap((a) => {
+    const bot = state.bots.find((b) => b.id === a.id);
+    return bot ? [bot] : [];
+  });
 
   const commitName = async () => {
     const name = naming?.trim();
@@ -100,15 +148,31 @@ export function CanvasView({
             type="button"
             onClick={() => canvas && setNaming(canvas.name)}
             title={t("canvas.rename")}
-            className="min-w-0 flex-1 truncate rounded-md px-2 py-1 text-left text-ui font-medium text-foreground outline-none transition-colors duration-150 hover:bg-accent/60"
+            className="min-w-0 truncate rounded-md px-2 py-1 text-left text-ui font-medium text-foreground outline-none transition-colors duration-150 hover:bg-accent/60"
           >
             {canvas?.name ?? ""}
           </button>
         )}
+        {naming === null && (
+          <span className="flex min-w-0 flex-1 items-center gap-2.5">
+            {authors.length > 0 && (
+              <span className="flex shrink-0 -space-x-1.5">
+                {authors.slice(0, compact ? 3 : 5).map((bot) => (
+                  <Tip key={bot.id} label={t("canvas.drewHere", { name: bot.name })}>
+                    <button type="button" onClick={() => dispatch({ type: "select", id: bot.id })} aria-label={t("canvas.drewHere", { name: bot.name })} className="rounded-[7px] outline-none ring-2 ring-background transition-transform duration-150 ease-out hover:-translate-y-0.5 focus-visible:-translate-y-0.5">
+                      <AgentAvatar bot={bot} size={22} />
+                    </button>
+                  </Tip>
+                ))}
+              </span>
+            )}
+            <SaveWord state={saving} compact={compact} onRetry={() => board.current?.retry()} />
+          </span>
+        )}
         <Tip label={filesOpen ? t("canvas.hideFiles") : t("canvas.showFiles")}>
           <button
             type="button"
-            onClick={() => setFilesOpen((open) => !open)}
+            onClick={() => showFiles(!filesOpen)}
             aria-label={filesOpen ? t("canvas.hideFiles") : t("canvas.showFiles")}
             aria-pressed={filesOpen}
             className={cn(iconButton, filesOpen && "bg-accent text-foreground")}
@@ -129,6 +193,25 @@ export function CanvasView({
               <Pencil size={14} />
               {t("canvas.rename")}
             </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => canvas && void duplicateCanvas(canvas).then((id) => id && onOpen?.(id))}>
+              <Copy size={14} />
+              {t("canvas.duplicate")}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => canvas && void setStar(canvas, !canvas.starred)}>
+              {canvas?.starred ? <StarFilled size={14} /> : <Star size={14} />}
+              {canvas?.starred ? t("library.unstar") : t("library.star")}
+            </DropdownMenuItem>
+            {canvas?.undo && (
+              <DropdownMenuItem
+                onSelect={() => {
+                  setChange(null);
+                  void undoAgentChange(canvasId, canvas.undo?.id).catch((error: Error) => toast.error(error.message));
+                }}
+              >
+                <Undo2 size={14} />
+                {t("canvas.undoAgent", { name: canvas.undo.by })}
+              </DropdownMenuItem>
+            )}
             <DropdownMenuSeparator />
             <DropdownMenuItem
               className="text-destructive focus:text-destructive"
@@ -143,23 +226,54 @@ export function CanvasView({
         </DropdownMenu>
       </div>
       <div className="relative flex min-h-0 flex-1">
-        <div className="relative min-h-0 min-w-0 flex-1">
+        <div className="@container relative min-h-0 min-w-0 flex-1">
           <Suspense fallback={<div className="h-full w-full animate-pulse bg-muted/40" aria-busy="true" aria-label={t("canvas.opening")} />}>
-            <CanvasBoard canvasId={canvasId} onOpenFile={openFile} handle={board} />
+            <CanvasBoard
+              canvasId={canvasId}
+              surface={compact ? "panel" : "page"}
+              onOpenFile={openFile}
+              onSave={setSaving}
+              onPicked={setPicked}
+              onEmpty={setEmpty}
+              onAgent={setChange}
+              agentColor={agentColor}
+              handle={board}
+            />
           </Suspense>
+          {empty && canvas && <CanvasStarters canvasId={canvasId} compact={compact} />}
+          {canvas && (
+            // over Excalidraw's own controls along the foot of the board,
+            // and between them where the board is wide enough
+            <div className="pointer-events-none absolute inset-x-0 bottom-[4.25rem] z-[4] flex flex-col items-center gap-2 px-3 @[1080px]:bottom-4">
+              <CanvasAsk canvas={canvas} picked={picked} placeKey={placeKey} change={change} onSeen={() => setChange(null)} onShow={(ids) => board.current?.show(ids)} />
+            </div>
+          )}
         </div>
         {filesOpen && (
           <FilesStrip
             files={data?.files ?? null}
             compact={compact}
             onAdd={(file) => void board.current?.addFile(file).catch((error: Error) => toast.error(error.message))}
-            onClose={() => setFilesOpen(false)}
+            onClose={() => showFiles(false)}
           />
         )}
       </div>
       {viewing && <ArtifactViewer botId={viewing.botId} artifact={{ name: viewing.name, mime: viewing.mime, size: viewing.size }} onClose={() => setViewing(null)} />}
     </div>
   );
+}
+
+/** Whether what is drawn is kept, said quietly while it is. */
+function SaveWord({ state, compact, onRetry }: { state: SaveState; compact: boolean; onRetry: () => void }) {
+  if (state === "waiting" || state === "refused") {
+    return (
+      <button type="button" onClick={onRetry} title={t("canvas.notSavedTip")} className="min-w-0 truncate rounded-md px-1.5 py-0.5 text-small font-medium text-destructive outline-none transition-colors duration-150 hover:bg-destructive/10" role="status">
+        {state === "waiting" ? t("canvas.retrying") : t("canvas.notSavedState")}
+      </button>
+    );
+  }
+  if (compact) return null;
+  return <span className="truncate text-small text-muted-foreground">{state === "saving" ? t("canvas.saving") : t("canvas.saved")}</span>;
 }
 
 /** The Library's files beside a canvas, to drag onto it or add with a

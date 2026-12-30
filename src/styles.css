@@ -1221,3 +1221,87 @@
 .bloks-canvas .excalidraw .sidebar-trigger__label-element:has(.default-sidebar-trigger) {
   display: none;
 }
+
+/* Its controls in the app's own colours, type and corners. Excalidraw
+   reads all of these from variables, for the light and again for the dark;
+   the app's tokens flip by themselves, so one set serves both. What is
+   drawn on the board is not touched: that is the person's ink. */
+.bloks-canvas .excalidraw,
+.bloks-canvas .excalidraw.theme--dark {
+  --ui-font: var(--font-sans);
+  --color-primary: var(--brand-ink);
+  --color-primary-darker: color-mix(in oklab, var(--brand-ink) 88%, var(--foreground));
+  --color-primary-darkest: color-mix(in oklab, var(--brand-ink) 76%, var(--foreground));
+  --color-primary-hover: color-mix(in oklab, var(--brand-ink) 88%, var(--foreground));
+  --color-primary-light: var(--brand-soft);
+  --color-primary-light-darker: color-mix(in oklab, var(--brand-soft) 80%, var(--brand));
+  --color-brand-hover: color-mix(in oklab, var(--brand-ink) 88%, var(--foreground));
+  --color-brand-active: var(--brand-ink);
+  --color-on-primary-container: var(--brand-ink);
+  --color-surface-primary-container: var(--brand-soft);
+  --color-surface-lowest: var(--popover);
+  --color-surface-low: var(--secondary);
+  --color-surface-mid: var(--secondary);
+  --color-surface-high: var(--accent);
+  --color-on-surface: var(--foreground);
+  --color-selection: var(--brand);
+  --color-border-outline: var(--muted-foreground);
+  --color-border-outline-variant: var(--border);
+  --island-bg-color: var(--popover);
+  --default-bg-color: var(--popover);
+  --default-border-color: var(--border);
+  --input-bg-color: var(--background);
+  --input-border-color: var(--border);
+  --input-hover-bg-color: var(--accent);
+  --input-label-color: var(--muted-foreground);
+  --popup-bg-color: var(--popover);
+  --popup-secondary-bg-color: var(--secondary);
+  --popup-text-color: var(--foreground);
+  --text-primary-color: var(--foreground);
+  --keybinding-color: var(--muted-foreground);
+  --icon-fill-color: var(--foreground);
+  --button-hover-bg: var(--accent);
+  --button-active-bg: var(--brand-soft);
+  --button-active-border: transparent;
+  --dialog-border-color: var(--border);
+  --sidebar-border-color: var(--border);
+  --border-radius-md: var(--radius-md);
+  --border-radius-lg: var(--radius-lg);
+  --shadow-island: 0 0 0 1px var(--border), 0 4px 14px var(--shadow-color);
+  --modal-shadow: 0 0 0 1px var(--border), 0 18px 50px var(--shadow-color);
+}
+
+/* An agent at work on a board is its cursor on the board; the list of who
+   is here that Excalidraw keeps for a shared drawing would say it twice. */
+.bloks-canvas .excalidraw .UserList {
+  display: none;
+}
+
+/* Its layers sit under the strip where an agent is asked. */
+.bloks-canvas .excalidraw {
+  z-index: 0;
+}
+
+/* Everything in view, beside Excalidraw's own zoom. */
+.bloks-canvas-fit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  margin-left: 0.5rem;
+  color: var(--foreground);
+  background: var(--color-surface-low);
+  border-radius: var(--radius-lg);
+  pointer-events: auto;
+}
+.bloks-canvas-fit:hover {
+  background: var(--accent);
+}
+
+/* Paper nobody has drawn on: the dots of a board. */
+.bloks-canvas-blank {
+  background-color: var(--card);
+  background-image: radial-gradient(var(--border) 1.2px, transparent 1.3px);
+  background-size: 14px 14px;
+}

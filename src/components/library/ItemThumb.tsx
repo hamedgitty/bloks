@@ -1,14 +1,15 @@
 // What a thing in the Library looks like before it is opened: a picture
-// as itself, a text by its first lines, a canvas and everything else by
-// an icon of its kind. Only what is cheap: the picture is the file the
-// browser fetches anyway when it scrolls into view, and the first lines
-// came with the list; nothing renders a page or a PDF to show a corner of
-// it.
+// as itself, a canvas as a small drawing of what is on it, a text by its
+// first lines, and everything else by an icon of its kind. Only what is
+// cheap: a picture is fetched when it scrolls into view, a canvas is drawn
+// by the server without the app that edits it, and the first lines came
+// with the list; nothing renders a page or a PDF to show a corner of it.
 import { useState } from "react";
 import { File, FileCode, FileImage, FileSpreadsheet, FileText, FileVideo, Presentation, Shapes } from "@/components/icons";
 import { cn } from "@/lib/cn";
 import { formatNumber, t } from "@/lib/i18n";
-import { typeOf, type ItemType, type LibraryItem } from "@/lib/library";
+import { canvasPicture, typeOf, type ItemType, type LibraryItem } from "@/lib/library";
+import { useTheme } from "@/lib/theme";
 
 export function TypeIcon({ type, size = 18 }: { type: ItemType; size?: number }) {
   switch (type) {
@@ -43,6 +44,7 @@ export function sizeLabel(bytes: number): string {
 export function ItemThumb({ item, className, small = false }: { item: LibraryItem; className?: string; small?: boolean }) {
   const type = typeOf(item);
   const [broken, setBroken] = useState(false);
+  if (item.kind === "canvas") return <CanvasThumb canvas={item} className={className} small={small} />;
   if (item.kind === "file" && type === "image" && !broken) {
     return (
       <img
@@ -65,9 +67,27 @@ export function ItemThumb({ item, className, small = false }: { item: LibraryIte
     );
   }
   return (
-    <div className={cn("flex size-full flex-col items-center justify-center gap-1.5 text-muted-foreground", item.kind === "canvas" ? "bg-brand-soft text-brand-ink" : "bg-muted/60", className)}>
+    <div className={cn("flex size-full items-center justify-center bg-muted/60 text-muted-foreground", className)}>
       <TypeIcon type={type} size={small ? 15 : 26} />
-      {item.kind === "canvas" && !small && <span className="text-small">{t("library.things", { count: item.elements })}</span>}
     </div>
   );
 }
+
+/** A canvas as what is on it. Paper with nothing on it is drawn as paper,
+ * with the dots of a board nobody has started. */
+export function CanvasThumb({ canvas, className, small = false }: { canvas: { id: string; modifiedAt: number; elements: number }; className?: string; small?: boolean }) {
+  const { resolvedTheme } = useTheme();
+  const src = canvas.elements ? canvasPicture(canvas, resolvedTheme === "dark" ? "dark" : "light") : null;
+  const [broken, setBroken] = useState<string | null>(null);
+  if (src && broken !== src) {
+    return <img src={src} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setBroken(src)} className={cn("size-full object-cover", className)} />;
+  }
+  return (
+    <div className={cn("bloks-canvas-blank flex size-full items-center justify-center text-muted-foreground", className)}>
+      <Shapes size={small ? 15 : 22} />
+    </div>
+  );
+}
+
+/** How much is on a canvas, in words. */
+export const thingsLabel = (count: number) => (count ? t("library.things", { count }) : t("canvas.empty"));

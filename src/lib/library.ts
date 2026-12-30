@@ -34,9 +34,17 @@ export interface LibraryCanvas {
   createdAt: number;
   modifiedAt: number;
   elements: number;
+  /** The agents who drew on it, the one with the most first. */
+  authors: Array<{ id: string; name: string }>;
+  /** The last thing an agent changed on it, while it can be taken back. */
+  undo?: { id: string; by: string; botId: string; at: number };
   starred: boolean;
   collections: string[];
 }
+
+/** A canvas as a picture of itself (server/canvas-preview.ts), good for as
+ * long as the canvas is unchanged. */
+export const canvasPicture = (canvas: { id: string; modifiedAt: number }, theme: "light" | "dark") => `/api/canvases/${canvas.id}/preview?theme=${theme}&v=${canvas.modifiedAt}`;
 
 export type LibraryItem = LibraryFile | LibraryCanvas;
 

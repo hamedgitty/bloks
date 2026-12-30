@@ -4358,6 +4358,52 @@ opened; tabs know their agent, not their conversation, and shells and the
 computer are the agent's whole, so the agent is the narrowest view the
 dock can give.
 
+## The Library and canvases
+
+The Library lists what agents saved, from every agent, and the canvases
+(`server/library.ts` keeps what the person did with them, stars and
+collections; the files stay where they are). `GET /api/library` is all of
+it; a `library` frame on the stream says to read it again.
+
+A canvas is an Excalidraw scene kept as `~/.bloks/canvases/<id>.json`
+(`server/canvases.ts`), with its pictures in a folder beside it. A save
+carries only the elements that changed and is merged element by element,
+the later version winning and a deletion kept as a tombstone, so two
+windows and an agent can draw at once and nobody's stroke is lost. The
+window sends its share a moment after the drawing rests and tries again
+until it goes (`src/lib/canvasSave.ts`), and says so in the canvas's
+header meanwhile.
+
+**Agents draw by naming things, not by coordinates.** `bloks canvas
+diagram` takes what leads to what, and `server/canvas-layout.ts` lays it
+out in layers: loops broken for the layout and drawn all the same, an
+arrow that skips a layer bent round what is between. `board` is columns
+of cards. Everything an agent adds carries who drew it
+(`customData.by`), which is what lets it change or remove agents' things
+later and never the person's, and names the faces in the header. A thing
+the person locked is refused.
+
+**Every change an agent makes can be taken back.** The store keeps the
+last twelve per canvas in `<id>.undo.json`: what was added, and what
+changed as it was before. `POST /api/canvases/:id/undo` is the person's
+only. It leaves alone anything the person has touched since, judged by
+the fields and not the version, because Excalidraw moves an element's
+version on when it only opens it.
+
+A `canvas` frame names the agent, what it added and changed, and the
+change's id. The open board reads the scene again, folds it in, moves
+the agent's cursor over what it drew (`src/lib/canvasCursor.ts` picks the
+visitor id that comes out in the agent's colour) and offers Show and
+Undo. The strip at the foot of the board sends to the agent's own
+conversation with `replyTo.canvas` set, and the server puts the canvas
+and the picked things into words for it (`aboutCanvas`).
+
+A card's picture is an SVG the server draws from the scene
+(`server/canvas-preview.ts`, `GET /api/canvases/:id/preview`): shapes,
+arrows and words in system type, every value read as a number, a checked
+colour or escaped text, and served with a policy that runs nothing. The
+address carries when the canvas changed, so it is cached until it does.
+
 ## Recall and notes about the person
 
 `server/recall.ts` searches an agent's own lanes, the rooms it is in and

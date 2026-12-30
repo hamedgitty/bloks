@@ -9,17 +9,20 @@
 // filters, the order, and grid or list. A file opens in the same viewer a
 // chat card opens (Artifacts.tsx); a canvas opens here, full size.
 //
-// What is picked shows its details beside the list where the window is
-// wide, and over it where it is not. Everything a details pane does is on
-// each item's own menu too, so nothing needs the pane.
-import { useCallback, useEffect, useMemo, useState } from "react";
+// Where the window is wide, what is picked shows its details beside the
+// list, and pressing it twice opens it. Where it is not there is no room
+// for both, so a press opens it, and its details are on its menu, as
+// everything the details do is anyway.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Check,
   ChevronDown,
   Download,
+  Copy,
   Eye,
   FolderPlus,
+  Info,
   LayoutGrid,
   MessageCircle,
   MoreHorizontal,
@@ -79,8 +82,8 @@ import {
   type View,
 } from "@/lib/library";
 import { useLibrary } from "./useLibrary";
-import { deleteCollection, deleteItem, include, newCanvas, newCollection, renameCanvas, renameCollection, setStar } from "./actions";
-import { ItemThumb, sizeLabel, TypeIcon, typeLabel } from "./ItemThumb";
+import { deleteCollection, deleteItem, duplicateCanvas, include, newCanvas, newCollection, renameCanvas, renameCollection, setStar } from "./actions";
+import { ItemThumb, sizeLabel, thingsLabel, TypeIcon, typeLabel } from "./ItemThumb";
 
 const VIEW_KEY = "bloks-library-view";
 const LAYOUT_KEY = "bloks-library-layout";
@@ -112,7 +115,7 @@ export function LibraryPage() {
   if (canvas) {
     return (
       <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background max-md:pt-14">
-        <CanvasView key={canvas} canvasId={canvas} onBack={closeCanvas} onGone={closeCanvas} />
+        <CanvasView key={canvas} canvasId={canvas} onBack={closeCanvas} onGone={closeCanvas} onOpen={(id) => dispatch({ type: "openLibrary", canvas: id })} />
       </main>
     );
   }
@@ -171,6 +174,27 @@ function LibraryList() {
         if (gone && picked === item.key) setPicked(null);
       }),
     origin: (file) => (originPlace(file.origin, state.bots, state.bloks) ? () => goToOrigin(file) : null),
+    ...(wide ? {} : { details: (item: LibraryItem) => setPicked(item.key) }),
+  };
+
+  // The first press of two opens the details, which moves the grid under
+  // the pointer, so the second lands on whatever slid there. What opens is
+  // what was pressed first.
+  const pressed = useRef<LibraryItem | null>(null);
+  const press = (item: LibraryItem) => {
+    if (!wide) return open(item);
+    pressed.current = item;
+    setPicked(item.key);
+  };
+  const pressAgain = (e: React.MouseEvent) => {
+    if (e.detail !== 2 || !pressed.current) {
+      pressed.current = null;
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    open(pressed.current);
+    pressed.current = null;
   };
 
   const totallyEmpty = data !== null && data.files.length === 0 && data.canvases.length === 0;
@@ -196,10 +220,11 @@ function LibraryList() {
             {t("library.newCanvas")}
           </Button>
         </header>
+        {!totallyEmpty && <ShelfRow data={data} counts={counts} shelf={view.shelf} onShelf={(shelf) => setView((v) => ({ ...v, shelf }))} />}
         {!totallyEmpty && (
           <Toolbar data={data} view={view} setView={setView} layout={layout} setLayout={setLayout} />
         )}
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-16 pt-1 sm:px-6 lg:px-8">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-16 pt-1 sm:px-6 lg:px-8" onClickCapture={pressAgain}>
           {failed && !data ? (
             <div className="flex flex-col items-start gap-3 py-10">
               <p className="text-body text-muted-foreground">{t("library.couldNotLoad")}</p>
@@ -210,7 +235,7 @@ function LibraryList() {
           ) : !data ? (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-4">
               {Array.from({ length: 8 }, (_, i) => (
-                <Skeleton key={i} className="aspect-[4/3] rounded-xl" />
+                <Skeleton key={i} className="aspect-[16/10] rounded-xl" />
               ))}
             </div>
           ) : totallyEmpty ? (
@@ -218,13 +243,13 @@ function LibraryList() {
           ) : items.length === 0 ? (
             <EmptyShelf view={view} onClear={() => setView((v) => ({ ...DEFAULT_VIEW, shelf: v.shelf, sort: v.sort }))} onCanvas={() => void startCanvas()} />
           ) : layout === "grid" ? (
-            <ul className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-4" aria-label={t("library.items")}>
+            <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-4 gap-y-5 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]" aria-label={t("library.items")}>
               {items.map((item) => (
-                <GridItem key={item.key} item={item} data={data} picked={picked === item.key} onPick={() => setPicked(item.key)} actions={actions} />
+                <GridItem key={item.key} item={item} data={data} picked={wide && picked === item.key} onPick={() => press(item)} actions={actions} />
               ))}
             </ul>
           ) : (
-            <ListItems items={items} data={data} picked={picked} onPick={setPicked} actions={actions} />
+            <ListItems items={items} data={data} picked={wide ? picked : null} onPick={press} actions={actions} />
           )}
         </div>
       </section>
@@ -287,6 +312,34 @@ function shelfTitle(shelf: Shelf, data: LibraryData | null): string {
 
 // ── the shelves ────────────────────────────────────────────────────────
 
+/** The shelves where there is no room for them down the side: a row to
+ * slide along, over the list. */
+function ShelfRow({ data, counts, shelf, onShelf }: { data: LibraryData | null; counts: ReturnType<typeof shelfCounts> | null; shelf: Shelf; onShelf: (shelf: Shelf) => void }) {
+  const chip = (key: string, label: string, count: number | undefined, here: boolean, onClick: () => void) => (
+    <li key={key} className="shrink-0">
+      <button
+        type="button"
+        onClick={onClick}
+        aria-current={here ? "page" : undefined}
+        className={cn("flex h-8 items-center gap-1.5 rounded-full border px-3 text-body outline-none transition-colors duration-150", here ? "border-transparent bg-primary font-medium text-primary-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground")}
+      >
+        <span className="max-w-40 truncate">{label}</span>
+        {count !== undefined && <span className="text-small tabular-nums opacity-70">{count}</span>}
+      </button>
+    </li>
+  );
+  return (
+    <nav aria-label={t("library.shelves")} className="shrink-0 pb-3 md:hidden">
+      <ul className="flex gap-2 overflow-x-auto px-4 [scrollbar-width:none]">
+        {chip("all", t("library.shelf.all"), counts?.all, shelf.kind === "all", () => onShelf({ kind: "all" }))}
+        {chip("starred", t("library.shelf.starred"), counts?.starred, shelf.kind === "starred", () => onShelf({ kind: "starred" }))}
+        {chip("canvases", t("library.shelf.canvases"), counts?.canvases, shelf.kind === "canvases", () => onShelf({ kind: "canvases" }))}
+        {(data?.collections ?? []).map((c) => chip(c.id, c.name, undefined, shelf.kind === "collection" && shelf.id === c.id, () => onShelf({ kind: "collection", id: c.id })))}
+      </ul>
+    </nav>
+  );
+}
+
 function Shelves({
   data,
   counts,
@@ -329,7 +382,7 @@ function Shelves({
       </ul>
       <div>
         <div className="mb-1 flex items-center justify-between pl-2">
-          <h2 className="text-caption font-semibold uppercase tracking-[0.08em] text-muted-foreground">{t("library.collections")}</h2>
+          <h2 className="text-caption font-semibold text-muted-foreground">{t("library.collections")}</h2>
           <Tip label={t("library.newCollection")}>
             <button type="button" onClick={onNew} aria-label={t("library.newCollection")} className={cn(iconButton, "size-7")}>
               <FolderPlus size={15} />
@@ -397,32 +450,6 @@ function Toolbar({
   const menuButton = "h-8 max-w-[200px] gap-1.5 px-2.5 font-normal text-foreground";
   return (
     <div className="flex flex-wrap items-center gap-2 px-4 pb-4 sm:px-6 lg:px-8">
-      {/* on a narrow window the shelves are not beside the list: here */}
-      <div className="md:hidden">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="sm" className={menuButton}>
-              <span className="truncate">{shelfName(view.shelf, data)}</span>
-              <ChevronDown size={14} />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
-            <DropdownMenuRadioGroup
-              value={view.shelf.kind === "collection" ? `collection:${view.shelf.id}` : view.shelf.kind}
-              onValueChange={(value) => setView((v) => ({ ...v, shelf: value.startsWith("collection:") ? { kind: "collection", id: value.slice(11) } : ({ kind: value } as Shelf) }))}
-            >
-              <DropdownMenuRadioItem value="all">{t("library.shelf.all")}</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="starred">{t("library.shelf.starred")}</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="canvases">{t("library.shelf.canvases")}</DropdownMenuRadioItem>
-              {(data?.collections ?? []).map((c) => (
-                <DropdownMenuRadioItem key={c.id} value={`collection:${c.id}`}>
-                  {c.name}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
       <div className="relative min-w-[180px] flex-1 sm:max-w-[320px]">
         <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
         <Input
@@ -433,60 +460,63 @@ function Toolbar({
           className="h-8 pl-8 text-body"
         />
       </div>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="sm" className={menuButton} aria-label={t("library.filterAgent", { chosen: agentName ?? t("library.everyAgent") })}>
-            <span className="truncate">{agentName ?? t("library.everyAgent")}</span>
-            <ChevronDown size={14} />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="max-h-[320px] overflow-y-auto">
-          <DropdownMenuRadioGroup value={view.agent ?? ""} onValueChange={(value) => setView((v) => ({ ...v, agent: value || null }))}>
-            <DropdownMenuRadioItem value="">{t("library.everyAgent")}</DropdownMenuRadioItem>
-            {(data?.agents ?? []).map((a) => (
-              <DropdownMenuRadioItem key={a.id} value={a.id}>
-                {a.name}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="sm" className={menuButton} aria-label={t("library.filterType", { chosen: view.type ? typeLabel(view.type) : t("library.everyType") })}>
-            <span className="truncate">{view.type ? typeLabel(view.type) : t("library.everyType")}</span>
-            <ChevronDown size={14} />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start">
-          <DropdownMenuRadioGroup value={view.type ?? ""} onValueChange={(value) => setView((v) => ({ ...v, type: (value || null) as View["type"] }))}>
-            <DropdownMenuRadioItem value="">{t("library.everyType")}</DropdownMenuRadioItem>
-            {ITEM_TYPES.map((type) => (
-              <DropdownMenuRadioItem key={type} value={type}>
-                {typeLabel(type)}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="sm" className={menuButton} aria-label={t("library.sortBy", { chosen: t(`library.sort.${view.sort}`) })}>
-            <span className="truncate">{t(`library.sort.${view.sort}`)}</span>
-            <ChevronDown size={14} />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start">
-          <DropdownMenuLabel>{t("library.sortLabel")}</DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={view.sort} onValueChange={(value) => setView((v) => ({ ...v, sort: value as SortKey }))}>
-            {SORT_KEYS.map((key) => (
-              <DropdownMenuRadioItem key={key} value={key}>
-                {t(`library.sort.${key}`)}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      {/* where they do not fit in one line they slide, under the search */}
+      <div className="flex gap-2 max-sm:order-1 max-sm:-mx-4 max-sm:w-[calc(100%+2rem)] max-sm:overflow-x-auto max-sm:px-4 max-sm:[scrollbar-width:none]">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="sm" className={menuButton} aria-label={t("library.filterAgent", { chosen: agentName ?? t("library.everyAgent") })}>
+              <span className="truncate">{agentName ?? t("library.everyAgent")}</span>
+              <ChevronDown size={14} />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="max-h-[320px] overflow-y-auto">
+            <DropdownMenuRadioGroup value={view.agent ?? ""} onValueChange={(value) => setView((v) => ({ ...v, agent: value || null }))}>
+              <DropdownMenuRadioItem value="">{t("library.everyAgent")}</DropdownMenuRadioItem>
+              {(data?.agents ?? []).map((a) => (
+                <DropdownMenuRadioItem key={a.id} value={a.id}>
+                  {a.name}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="sm" className={menuButton} aria-label={t("library.filterType", { chosen: view.type ? typeLabel(view.type) : t("library.everyType") })}>
+              <span className="truncate">{view.type ? typeLabel(view.type) : t("library.everyType")}</span>
+              <ChevronDown size={14} />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuRadioGroup value={view.type ?? ""} onValueChange={(value) => setView((v) => ({ ...v, type: (value || null) as View["type"] }))}>
+              <DropdownMenuRadioItem value="">{t("library.everyType")}</DropdownMenuRadioItem>
+              {ITEM_TYPES.map((type) => (
+                <DropdownMenuRadioItem key={type} value={type}>
+                  {typeLabel(type)}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="sm" className={menuButton} aria-label={t("library.sortBy", { chosen: t(`library.sort.${view.sort}`) })}>
+              <span className="truncate">{t(`library.sort.${view.sort}`)}</span>
+              <ChevronDown size={14} />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuLabel>{t("library.sortLabel")}</DropdownMenuLabel>
+            <DropdownMenuRadioGroup value={view.sort} onValueChange={(value) => setView((v) => ({ ...v, sort: value as SortKey }))}>
+              {SORT_KEYS.map((key) => (
+                <DropdownMenuRadioItem key={key} value={key}>
+                  {t(`library.sort.${key}`)}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
       {filtered(view) && (
         <Button variant="ghost" size="sm" onClick={() => setView((v) => ({ ...v, agent: null, type: null, search: "" }))}>
           <X size={14} />
@@ -509,11 +539,6 @@ function Toolbar({
   );
 }
 
-function shelfName(shelf: Shelf, data: LibraryData | null): string {
-  if (shelf.kind === "collection") return data?.collections.find((c) => c.id === shelf.id)?.name ?? t("library.shelf.all");
-  return t(`library.shelf.${shelf.kind}`);
-}
-
 // ── an item ────────────────────────────────────────────────────────────
 
 interface ItemActions {
@@ -523,6 +548,8 @@ interface ItemActions {
   newCollectionFor: (item: LibraryItem) => void;
   rename: (item: LibraryItem) => void;
   remove: (item: LibraryItem) => void;
+  /** The details over the list, where they are not beside it. */
+  details?: (item: LibraryItem) => void;
   /** The way back to where a file was made, when it is known. */
   origin: (file: LibraryFile) => (() => void) | null;
 }
@@ -540,7 +567,7 @@ function dragProps(item: LibraryItem) {
 }
 
 function meta(item: LibraryItem): string {
-  return item.kind === "file" ? `${item.agent} · ${formatWhen(item.modifiedAt)}` : `${t("library.type.canvas")} · ${formatWhen(item.modifiedAt)}`;
+  return item.kind === "file" ? `${item.agent} · ${formatWhen(item.modifiedAt)}` : `${thingsLabel(item.elements)} · ${formatWhen(item.modifiedAt)}`;
 }
 
 function StarButton({ item, onStar, className }: { item: LibraryItem; onStar: () => void; className?: string }) {
@@ -579,6 +606,12 @@ function ItemMenu({ item, data, actions, className }: { item: LibraryItem; data:
           <Eye size={14} />
           {t("library.open")}
         </DropdownMenuItem>
+        {actions.details && (
+          <DropdownMenuItem onSelect={() => actions.details?.(item)}>
+            <Info size={14} />
+            {t("library.details")}
+          </DropdownMenuItem>
+        )}
         {item.kind === "file" && (
           <DropdownMenuItem asChild>
             <a href={`${item.href}?download`} download={titleOf(item)}>
@@ -622,6 +655,12 @@ function ItemMenu({ item, data, actions, className }: { item: LibraryItem; data:
             {t("library.rename")}
           </DropdownMenuItem>
         )}
+        {item.kind === "canvas" && (
+          <DropdownMenuItem onSelect={() => void duplicateCanvas(item)}>
+            <Copy size={14} />
+            {t("library.duplicate")}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => actions.remove(item)}>
           <Trash2 size={14} />
@@ -638,7 +677,6 @@ function GridItem({ item, data, picked, onPick, actions }: { item: LibraryItem; 
       <button
         type="button"
         onClick={onPick}
-        onDoubleClick={() => actions.open(item)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey || picked)) {
             e.preventDefault();
@@ -651,7 +689,7 @@ function GridItem({ item, data, picked, onPick, actions }: { item: LibraryItem; 
       >
         <span
           className={cn(
-            "block aspect-[4/3] overflow-hidden rounded-xl border bg-card transition-[border-color,box-shadow] duration-150",
+            "block aspect-[16/10] overflow-hidden rounded-xl border bg-card transition-[border-color,box-shadow] duration-150",
             picked ? "border-brand ring-2 ring-brand/30" : "group-hover:border-foreground/20",
           )}
         >
@@ -675,7 +713,7 @@ function GridItem({ item, data, picked, onPick, actions }: { item: LibraryItem; 
   );
 }
 
-function ListItems({ items, data, picked, onPick, actions }: { items: LibraryItem[]; data: LibraryData; picked: string | null; onPick: (key: string) => void; actions: ItemActions }) {
+function ListItems({ items, data, picked, onPick, actions }: { items: LibraryItem[]; data: LibraryData; picked: string | null; onPick: (item: LibraryItem) => void; actions: ItemActions }) {
   return (
     <div role="table" aria-label={t("library.items")} className="min-w-0 text-body">
       <div role="row" className="grid grid-cols-[minmax(0,1fr)_64px] gap-3 border-b px-2 pb-2 text-small text-muted-foreground md:grid-cols-[minmax(0,1fr)_110px_140px_80px_100px_64px]">
@@ -699,8 +737,7 @@ function ListItems({ items, data, picked, onPick, actions }: { items: LibraryIte
           <span role="cell" className="min-w-0">
             <button
               type="button"
-              onClick={() => onPick(item.key)}
-              onDoubleClick={() => actions.open(item)}
+              onClick={() => onPick(item)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && (e.metaKey || e.ctrlKey || picked === item.key)) {
                   e.preventDefault();
@@ -745,7 +782,7 @@ function Details({ item, data, actions, onClose, inDialog = false }: { item: Lib
           [t("library.column.size"), sizeLabel(item.size)],
           [t("library.inFolder"), item.name],
         ] as Array<[string, string]>)
-      : ([[t("library.thingsLabel"), t("library.things", { count: item.elements })]] as Array<[string, string]>)),
+      : ([[t("library.thingsLabel"), thingsLabel(item.elements)]] as Array<[string, string]>)),
     [t("library.column.modified"), formatDate(item.modifiedAt, { dateStyle: "medium", timeStyle: "short" })],
   ];
   const Title = inDialog ? DialogTitle : "h2";
@@ -762,7 +799,7 @@ function Details({ item, data, actions, onClose, inDialog = false }: { item: Lib
           </Tip>
         )}
       </div>
-      <div className="mx-4 aspect-[4/3] overflow-hidden rounded-xl border">
+      <div className="mx-4 aspect-[16/10] overflow-hidden rounded-xl border">
         <ItemThumb item={item} />
       </div>
       <div className="flex flex-wrap gap-2 p-4">
