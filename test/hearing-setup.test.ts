@@ -38,13 +38,15 @@ test("owner-device approval alone activates the approved source, and changed byt
   const card = (await f.messages(bot)).find((m: any) => m.card?.hearingOffer);
   assert.ok(card, "the server presented an owner card");
   assert.ok(card.card.hearingOffer.text.includes(source));
-  assert.equal((await f.agent(turn, "/api/speech/hearing-key", { source: "path", id: result.offer.id }, "PUT")).status, 403);
+  assert.equal((await f.agent(turn, "/api/speech/hearing-key", { offer: result.offer.id }, "PUT")).status, 403);
   assert.equal(requests.length, 0);
-  const approve = await f.h.fetchRemote("/api/speech/hearing-key", { method: "PUT", token, body: JSON.stringify({ source: "path", id: result.offer.id }) });
+  const approve = await f.h.fetchRemote("/api/speech/hearing-key", { method: "PUT", token, body: JSON.stringify({ offer: result.offer.id }) });
   assert.equal(approve.status, 200, JSON.stringify(approve.body));
   assert.deepEqual(requests, [{ path: "/v1/models", authorization: "Bearer synthetic-hearing-key" }]);
   assert.equal(approve.body.offer.state, "approved");
-  assert.equal((await f.h.json("/api/config")).speech.hearing.engine, "openai");
+  const { speech } = await f.h.json("/api/config");
+  assert.equal(speech.hearing.engine, "openai");
+  assert.ok(!speech.openai, "approving hearing turned on voices");
   assert.ok(!readFileSync(join(f.home, ".bloks", "config.json"), "utf8").includes("synthetic-hearing-key"));
   const agentView = await (await f.agent(turn, "/api/agent/settings?category=workspace.voices", undefined, "GET")).text();
   assert.ok(!agentView.includes("synthetic-hearing-key") && !agentView.includes(source));
@@ -53,7 +55,7 @@ test("owner-device approval alone activates the approved source, and changed byt
   const backup = (await f.h.json("/api/backups", { method: "POST", body: "{}" })).backup;
   const contents = execFileSync("/usr/bin/tar", ["-xOzf", join(f.home, ".bloks-backups", backup.name)], { maxBuffer: 20_000_000 });
   assert.ok(!contents.includes(Buffer.from("synthetic-hearing-key")), "a plain backup does not contain the key");
-  assert.equal((await f.h.fetchRemote("/api/speech/hearing-key", { method: "PUT", token, body: JSON.stringify({ source: "path", id: result.offer.id }) })).status, 409, "a second tap does nothing");
+  assert.equal((await f.h.fetchRemote("/api/speech/hearing-key", { method: "PUT", token, body: JSON.stringify({ offer: result.offer.id }) })).status, 409, "a second tap does nothing");
   await f.finish(turn, bot);
   // the approved source, asked for again after another hearer was chosen,
   // is a new prompt: an earlier yes selects nothing by itself
@@ -100,7 +102,7 @@ async function world(t: TestContext, env: Record<string, string> = {}, preloads:
       await f.finish(turn, bot);
       return { status: res.status, body: said };
     },
-    approve: (id: string) => f.h.fetchRemote("/api/speech/hearing-key", { method: "PUT", token, body: JSON.stringify({ source: "path", id }) }),
+    approve: (id: string) => f.h.fetchRemote("/api/speech/hearing-key", { method: "PUT", token, body: JSON.stringify({ offer: id }) }),
     cards: async () => (await f.messages(bot)).filter((m: any) => m.card?.hearingOffer).map((m: any) => m.card.hearingOffer),
     saved: () => JSON.parse(readFileSync(join(f.home, ".bloks", "config.json"), "utf8")).speech ?? {},
   };
@@ -140,9 +142,9 @@ test("a file the owner did not write alone is never put to them, and one that ch
   const asked = await w.ask("Set up voice messages", { file: link });
   assert.equal(asked.body.waiting, true, JSON.stringify(asked.body));
   const [card] = await w.cards();
-  assert.equal(card.path, link);
-  assert.equal(card.resolved, realpathSync(file), "the card says where the path leads");
-  assert.ok(Math.abs(card.changedAt - Date.now()) < 60_000, "and when the file last changed");
+  assert.equal(card.key.path, link);
+  assert.equal(card.key.resolved, realpathSync(file), "the card says where the path leads");
+  assert.ok(Math.abs(card.key.changedAt - Date.now()) < 60_000, "and when the file last changed");
   assert.ok(card.text.includes(realpathSync(file)));
 
   // another file under the same name, after the owner was shown the first
@@ -204,7 +206,7 @@ for (const change of ["settings", "remove", "no", "restore"] as const) test(`${c
   const backup = change === "restore" ? (await f.h.json("/api/backups", { method: "POST", body: "{}" })).backup : null;
   const turn = await f.begin(bot, "Set up voice transcription");
   const requested = await (await f.agent(turn, "/api/agent/hearing/setup", { file: source })).json();
-  const pending = f.h.fetchRemote("/api/speech/hearing-key", { method: "PUT", token, body: JSON.stringify({ source: "path", id: requested.offer.id }) });
+  const pending = f.h.fetchRemote("/api/speech/hearing-key", { method: "PUT", token, body: JSON.stringify({ offer: requested.offer.id }) });
   await waitFor(() => checks === 1 && release, "provider check did not start");
   if (change === "settings") {
     const changed = await f.h.fetch("/api/config", { method: "PUT", body: JSON.stringify({ speech: { hearing: "whisper", whisperUrl: "http://127.0.0.1:9000" } }) });
@@ -312,7 +314,7 @@ test("no candidate file access or provider call precedes consent, and a 403 acti
   assert.equal(offer.waiting, true, JSON.stringify(offer));
   assert.equal(existsSync(audit), false, "the file was looked at, never opened");
   assert.equal(calls, 0);
-  const answered = await f.h.fetchRemote("/api/speech/hearing-key", { method: "PUT", token, body: JSON.stringify({ source: "path", id: offer.offer.id }) });
+  const answered = await f.h.fetchRemote("/api/speech/hearing-key", { method: "PUT", token, body: JSON.stringify({ offer: offer.offer.id }) });
   assert.equal(answered.status, 502);
   assert.equal(calls, 1);
   assert.match(readFileSync(audit, "utf8"), /openSync/);
@@ -344,7 +346,7 @@ test("two different approvals racing perform at most one validation and one comm
   const secondTurn = await f.begin(secondBot, "Set up voice transcription");
   const first = await (await f.agent(firstTurn, "/api/agent/hearing/setup", { file: firstFile })).json();
   const second = await (await f.agent(secondTurn, "/api/agent/hearing/setup", { file: secondFile })).json();
-  const send = (id: string) => f.h.fetchRemote("/api/speech/hearing-key", { method: "PUT", token, body: JSON.stringify({ source: "path", id }) });
+  const send = (id: string) => f.h.fetchRemote("/api/speech/hearing-key", { method: "PUT", token, body: JSON.stringify({ offer: id }) });
   const pending = send(first.offer.id);
   await waitFor(() => checks === 1 && release, "first validation did not start");
   const other = await send(second.offer.id);

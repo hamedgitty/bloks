@@ -237,3 +237,16 @@ test("a genuinely absent config or binding is left alone", async (t) => {
     else assert.equal(readFileSync(join(data, "config.json"), "utf8"), bytes, "no binding needs no rewrite");
   }
 });
+
+test("a backup made while an agent could reconnect hearing does not give that back", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "hearing-restore-grant-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const live = join(root, "config.json");
+  const speech = { hearing: "openai", openaiKey: key };
+  writeFileSync(live, JSON.stringify({ speech: { ...speech, hearingGrant: { id: "g", botId: "b", agent: "Ada", source: "pasted", keyHash: createHash("sha256").update(key).digest("hex"), at: 1 } } }));
+  const saved = await backup.createBackup({ dataDir: root });
+  writeFileSync(live, JSON.stringify({ speech }));
+  await backup.stageRestore(saved.path, { dataDir: root });
+  assert.ok(withoutProcfs(() => backup.applyPendingRestore({ dataDir: root, log: () => {} })));
+  assert.deepEqual(JSON.parse(readFileSync(live, "utf8")).speech, speech);
+});

@@ -10,8 +10,14 @@
 // own device or chat, lets Bloks read the file and send its OpenAI key
 // anywhere, and then only to OpenAI's own HTTPS endpoint.
 //
-// What the owner approves is one file, one key and one destination.
-// Bloks reads OPENAI_API_KEY from that file each time it hears and sends
+// A key the owner gave Bloks already, saved in Settings or in a file they
+// approved, is what the prompt offers when there is one, and Approve then
+// only selects it. On the card, and nowhere else, they may also let that
+// agent check and select that same key again later (HearingGrant,
+// `bloks hearing repair`).
+//
+// What the owner approves of a file is that file, one key and one
+// destination. Bloks reads OPENAI_API_KEY from that file each time it hears and sends
 // it only while the bytes are the ones approved (server/speech.ts). A
 // changed key is another key: a path or a suffix says nothing about its
 // project, access or billing, so it waits for a new yes.
@@ -128,16 +134,32 @@ export function checkSourcePath(raw: unknown): { ok: true; path: string } | { ok
 
 // ── what the owner is shown ───────────────────────────────────────────
 
+/** The keys the owner gave Bloks themselves: pasted in Settings, in the
+ * keys file named at launch, or in a file they approved here before. */
+export type OwnersKeySource = "pasted" | "file" | "path";
+
+/** What the owner is asked to let hear: a file nobody has read yet, with
+ * how it stood when they were asked, or a key Bloks holds already, by its
+ * hash, so that another in its place is not what they said yes to. */
+export type OfferKey =
+  | { kind: "path"; path: string; shown: OwnKeyFile; /** When they approved the key this one replaces. */ changedSince?: number }
+  | { kind: "held"; source: OwnersKeySource; keyHash: string; label?: string };
+
 export interface OfferWords {
   agentName: string;
-  path: string;
-  /** The file as it stood when the owner was asked. */
-  shown: OwnKeyFile;
-  /** When the owner approved the key this one replaces, if it does. */
-  changedSince?: number;
+  key: OfferKey;
+  /** Where the key is sent, to be checked and then to hear. */
+  base: string;
 }
 
-export const OFFER_TITLE = "Set up OpenAI transcription with a key file?";
+export const offerTitle = (o: OfferWords) => (o.key.kind === "path" ? "Set up OpenAI transcription with a key file?" : "Turn speech into text with your OpenAI key?");
+
+/** A held key as agents are told of it: what it is, never where. */
+export const HELD_KEYS: Record<OwnersKeySource, string> = {
+  pasted: "the OpenAI key saved in Settings",
+  file: "the OpenAI key in the server's keys file, which the owner approved for hearing",
+  path: "the OpenAI key in a file the owner approved for hearing",
+};
 
 /** Where the card's Approve works. Not said in Telegram, whose own
  * buttons answer there. */
@@ -145,23 +167,90 @@ export const APPROVE_WHERE = "Approve works from Bloks on your phone, or in a br
 
 const day = (at: number) => new Date(at).toISOString().slice(0, 10);
 
-/** The prompt, every word of it the server's. The file is on a line of
- * its own, exactly as it was named, and where it leads on another. */
+/** The prompt, every word of it the server's. A file is on a line of its
+ * own, exactly as it was named, and where it leads on another. */
 export function offerText(o: OfferWords): string {
-  const changed = o.changedSince
-    ? `The OpenAI key in this file changed since you approved it on ${day(o.changedSince)}, so Bloks stopped using it.\n`
+  const { key } = o;
+  if (key.kind === "held") {
+    const which = key.source === "pasted" ? "the OpenAI key saved in Settings" : `the OpenAI key in ${key.label}, which you approved for hearing`;
+    return [
+      `${o.agentName} asks to turn your speech into text with ${which}.`,
+      `Approve lets Bloks send that key to ${o.base} once to check it, before any recording. Then it selects OpenAI for hearing: your calls, meeting notes, dictation and voice messages go there to be turned into text.`,
+      "OpenAI bills the project that owns the key for each recording it transcribes.",
+      "This never gives the key to agents, and it turns on no voices.",
+    ].join("\n");
+  }
+  const changed = key.changedSince
+    ? `The OpenAI key in this file changed since you approved it on ${day(key.changedSince)}, so Bloks stopped using it.\n`
     : "";
   return [
     `${changed}${o.agentName} asks to set up hearing with the OpenAI API key in this file:`,
-    o.path,
-    ...(o.shown.resolved !== o.path ? ["That path leads to:", o.shown.resolved] : []),
-    `The file last changed on ${new Date(o.shown.changedAt).toISOString().slice(0, 16).replace("T", " at ")} UTC.`,
-    `Approve lets Bloks read OPENAI_API_KEY from that file and send it to OpenAI (${OPENAI_ORIGIN}) once to check it, before any recording. ` +
+    key.path,
+    ...(key.shown.resolved !== key.path ? ["That path leads to:", key.shown.resolved] : []),
+    `The file last changed on ${new Date(key.shown.changedAt).toISOString().slice(0, 16).replace("T", " at ")} UTC.`,
+    `Approve lets Bloks read OPENAI_API_KEY from that file and send it to OpenAI (${o.base}) once to check it, before any recording. ` +
       "Then Bloks reads it there each time and sends it only to OpenAI to turn your calls, meeting notes, dictation and voice messages into text, and selects OpenAI for hearing.",
     "Bloks has not verified which OpenAI project this key belongs to. OpenAI bills the project that owns the key for each recording it transcribes.",
     "This setup never gives the key to agents, though Bloks does not control who else can read the file. Voices and models never use it. " +
       "If the key in the file changes, Bloks stops using it until you approve again.",
   ].join("\n");
+}
+
+// ── what the agent may do later ───────────────────────────────────────
+
+/** The owner's yes, ticked on the card, to one agent looking after one
+ * key for hearing: checking it with OpenAI again, and selecting it again
+ * where nothing is selected. Kept with the setting, so it outlives a
+ * restart, and good only while everything in it still holds. */
+export interface HearingGrant {
+  id: string;
+  botId: string;
+  /** The agent's name then, for a list that cannot find it now. */
+  agent: string;
+  source: OwnersKeySource;
+  /** The approved file, for a key in one. */
+  sourceId?: string;
+  keyHash: string;
+  at: number;
+}
+
+interface HearingFields {
+  hearing?: string;
+  openaiKey?: string;
+  hearingKey?: { source: string; id: string; keyHash?: string };
+  hearingGrant?: HearingGrant;
+}
+
+/** The grant while its key is still the one the owner has here. Asked
+ * wherever one is used or shown: a key replaced, removed or taken back by
+ * any way at all leaves nothing to reconnect. */
+export function standingGrant(speech: HearingFields | undefined): HearingGrant | null {
+  const g = speech?.hearingGrant;
+  if (!g || typeof g.id !== "string" || typeof g.botId !== "string" || typeof g.keyHash !== "string") return null;
+  const bound = speech!.hearingKey;
+  if (g.source === "pasted") return bound?.source !== "path" && speech!.openaiKey && keyHash(speech!.openaiKey) === g.keyHash ? g : null;
+  if (bound?.source !== g.source || bound.id !== g.sourceId) return null;
+  return bound.source === "file" || bound.keyHash === g.keyHash ? g : null;
+}
+
+/**
+ * What a change saved in Settings ends, as fields to drop with it. A key
+ * pasted there later is the owner's newer word on whose account pays, so
+ * an earlier yes to a key file goes. Any other key or hearer they choose,
+ * or a found key they allow ahead of the one an agent looks after, ends
+ * that agent's leave to put it back.
+ */
+export function endedByChoice(
+  speech: HearingFields | undefined,
+  change: { openaiKey?: unknown; hearing?: unknown; useDiscoveredOpenAI?: unknown },
+): { hearingKey?: undefined; hearingGrant?: undefined } {
+  const pasted = typeof change.openaiKey === "string" && Boolean(change.openaiKey);
+  const newKey = change.openaiKey !== undefined || (change.useDiscoveredOpenAI === true && speech?.hearingGrant?.source === "file");
+  const newHearer = change.hearing !== undefined && change.hearing !== "openai";
+  return {
+    ...(pasted && speech?.hearingKey?.source === "path" ? { hearingKey: undefined } : {}),
+    ...(speech?.hearingGrant && (newKey || newHearer) ? { hearingGrant: undefined } : {}),
+  };
 }
 
 // ── the one check before any recording ─────────────────────────────────
@@ -170,16 +259,17 @@ export type KeyCheck = { ok: true } | { ok: false; rejected: boolean; status?: n
 
 /**
  * Whether OpenAI lists models for this key: the one request made before
- * the owner's first recording, to OpenAI's own endpoint, with no
- * redirect followed. Only a 200 counts, and it shows only that the key
+ * the owner's first recording, to where the key will hear (OpenAI's own
+ * endpoint, unless the operator set another for a key saved in Settings),
+ * with no redirect followed. Only a 200 counts, and it shows only that the key
  * lists models; whether it may transcribe shows on the first recording.
  * Any other answer, a 403 included, proves nothing about the key and
  * leaves it unused. Never the provider's words: they can echo the key.
  */
-export async function checkWithOpenAI(key: string, request: typeof fetch = fetch): Promise<KeyCheck> {
+export async function checkWithOpenAI(key: string, base = OPENAI_ORIGIN, request: typeof fetch = fetch): Promise<KeyCheck> {
   let res: Response;
   try {
-    res = await request(`${OPENAI_ORIGIN}/v1/models`, {
+    res = await request(`${base}/v1/models`, {
       headers: { authorization: `Bearer ${key}` },
       redirect: "error",
       signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
@@ -195,26 +285,19 @@ export async function checkWithOpenAI(key: string, request: typeof fetch = fetch
 
 // ── who hears and who pays, as one value ────────────────────────────────
 
-/** Everything that decides who turns speech into text and whose account
- * pays, folded into one value: an approval is written only if this has
- * not moved since the prompt was made. Keys enter it as hashes. */
+/** Everything that decides who turns speech into text, whose account pays
+ * and who may put that back, folded into one value: an approval or a
+ * repair is written only if this has not moved since it was asked for.
+ * Keys enter it as hashes. */
 export function hearingBasis(speech: Record<string, unknown> | undefined): string {
   const s = speech ?? {};
   const secret = (v: unknown) => (typeof v === "string" && v ? keyHash(v) : null);
   return createHash("sha256")
     .update(JSON.stringify([
       s.hearing ?? null, secret(s.openaiKey), Boolean(s.useDiscoveredOpenAI), secret(s.elevenlabsKey), s.whisperUrl ?? null, s.hearingKey ?? null,
+      (s.hearingGrant as HearingGrant | undefined)?.id ?? null,
     ]))
     .digest("hex");
-}
-
-/**
- * What a change saved in Settings ends. A key pasted there later is the
- * owner's newer word on whose account pays, so an earlier yes to a key
- * file goes with it. Fields set to undefined are dropped by the save.
- */
-export function endedByChoice(speech: { hearingKey?: { source: string } } | undefined, change: { openaiKey?: unknown }): { hearingKey?: undefined } {
-  return typeof change.openaiKey === "string" && change.openaiKey && speech?.hearingKey?.source === "path" ? { hearingKey: undefined } : {};
 }
 
 // ── the prompts waiting on the owner ───────────────────────────────────
@@ -232,11 +315,16 @@ export interface HearingOffer extends OfferWords {
   /** Where the instruction came from, and so where the prompt is shown. */
   channel: "app" | "telegram";
   basis: string;
+  /** The key file by the name the agent has for it, from the owner's words
+   * or its own. Without it the agent is told only that there is one. */
+  agentFile?: string;
   /** The registry's epoch when it was made: Remove and restore move it. */
   epoch: number;
   state: OfferState;
   /** What happened, in words for the owner and the agent. */
   outcome?: string;
+  /** Approved with leave for the agent to reconnect it. */
+  reconnect?: true;
   /** The prompt in the conversation. */
   cardMessageId?: string;
   /** The prompt in the owner's private Telegram chat: shown once Telegram
@@ -251,16 +339,43 @@ export interface HearingOfferCard {
   id: string;
   laneId: string;
   agentName: string;
-  path: string;
-  /** Where the path leads, when that is somewhere else. */
-  resolved?: string;
-  /** The file's last change, as it was when this was asked. */
-  changedAt?: number;
-  /** When the key this one replaces was approved. */
-  changedSince?: number;
+  /** The key: a file as it was named, or one Bloks holds, with its file
+   * when it is in one. */
+  key:
+    | { kind: "path"; path: string; /** Where it leads, when somewhere else. */ resolved?: string; changedAt: number; changedSince?: number }
+    | { kind: "held"; source: OwnersKeySource; label?: string };
+  /** The host the key and the recordings go to. */
+  sendsTo: string;
   text: string;
   state: OfferState;
   outcome?: string;
+  /** Approved with leave to reconnect it. */
+  reconnect?: true;
+}
+
+/** Said of a prompt this process does not hold: a press on it, and its
+ * card, which is settled as Bloks starts (server/store.ts settleOpenAsks). */
+export const LOST_OFFER = "This prompt is no longer open: it expired, or Bloks restarted. Nothing changed. Ask the agent again if you still want it.";
+
+export function offerCard(o: HearingOffer): HearingOfferCard {
+  const { key } = o;
+  return {
+    id: o.id,
+    laneId: o.laneId,
+    agentName: o.agentName,
+    key: key.kind === "held"
+      ? { kind: "held", source: key.source, ...(key.label ? { label: key.label } : {}) }
+      : {
+          kind: "path",
+          path: key.path,
+          ...(key.shown.resolved !== key.path ? { resolved: key.shown.resolved } : {}),
+          changedAt: key.shown.changedAt,
+          ...(key.changedSince ? { changedSince: key.changedSince } : {}),
+        },
+    sendsTo: o.base.replace(/^https?:\/\//u, ""),
+    text: `${offerText(o)}\n${APPROVE_WHERE}`,
+    state: o.state,
+  };
 }
 
 /** Offers in memory: a restart ends every one, which is what the owner

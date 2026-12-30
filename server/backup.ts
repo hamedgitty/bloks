@@ -1756,8 +1756,9 @@ function forgetRestoredHearingKey(staging: string): void {
           nowFile.size !== initial.size || nowFile.mtimeMs !== initial.mtimeMs || nowFile.ctimeMs !== initial.ctimeMs ||
           realpathSync(staging) !== realRoot) throw refused();
     };
-    if (!isRecord(config.speech) || !Object.hasOwn(config.speech, "hearingKey")) { assertUnchanged(); return; }
+    if (!isRecord(config.speech) || !["hearingKey", "hearingGrant"].some((field) => Object.hasOwn(config.speech as object, field))) { assertUnchanged(); return; }
     delete config.speech.hearingKey;
+    delete config.speech.hearingGrant;
     temp = join(staging, `.config-restore-${randomBytes(16).toString("hex")}.tmp`);
     fd = openSync(temp, "wx", 0o600);
     writeFileSync(fd, JSON.stringify(config, null, 2));

@@ -20,7 +20,7 @@ import { Readable } from "node:stream";
 
 import type { AppConfig } from "./config.ts";
 import { isHosted } from "./hosted.ts";
-import { keyHash, OPENAI_ORIGIN } from "./hearing-setup.ts";
+import { keyHash, OPENAI_ORIGIN, type OwnersKeySource } from "./hearing-setup.ts";
 import { keysFileSnapshot, ownKeyFileSnapshot, type KeysFileSnapshot } from "./keys-file.ts";
 
 export const VOICE_PROVIDERS = ["elevenlabs", "openai", "fish", "xai", "chatterbox", "system"] as const;
@@ -268,6 +268,22 @@ function hearingOpenAI(cfg: AppConfig, keys = hearingKeys(cfg)): { key: string; 
   if (hearingChoice(cfg) !== "openai" || !hearingKeyAllowed(cfg)) return undefined;
   const snapshot = keys.launch();
   return snapshot && snapshot.id === cfg.speech?.hearingKey?.id ? { key: snapshot.key, source: "file" } : undefined;
+}
+
+/** The key hearing would use with OpenAI chosen, when the owner gave it to
+ * Bloks themselves: saved in Settings, or in a file they approved. It is
+ * what an agent's request may offer them (server/hearing-setup.ts). A key
+ * found in the environment or in Codex is not one they added: choosing
+ * that is for Settings. `base` is where the key goes when it hears. */
+export function ownersHearingKey(cfg: AppConfig): { key: string; source: OwnersKeySource; label?: string; base: string } | null {
+  const found = hearingOpenAI({ ...cfg, speech: { ...cfg.speech, hearing: "openai" } });
+  if (!found || found.source === "env" || found.source === "codex") return null;
+  return {
+    key: found.key,
+    source: found.source,
+    ...(found.source === "pasted" ? {} : { label: cfg.speech?.hearingKey?.label }),
+    base: found.source === "path" ? OPENAI_ORIGIN : openaiBase(),
+  };
 }
 
 /** The key for hearing alone as the owner's Settings shows it: allowed or

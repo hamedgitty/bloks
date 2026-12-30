@@ -82,7 +82,7 @@ async function world(t: TestContext, opts: { telegram?: boolean; crashAfterGrant
       await f.finish(turn, bot);
       return asked.body.offer.id as string;
     },
-    approve: (id: string, as: string) => f.h.fetchRemote("/api/speech/hearing-key", { method: "PUT", token: as, body: JSON.stringify({ source: "path", id }) }),
+    approve: (id: string, as: string) => f.h.fetchRemote("/api/speech/hearing-key", { method: "PUT", token: as, body: JSON.stringify({ offer: id }) }),
     unpairDevice: async (id: string) => (await f.h.fetch(`/api/pair/devices/${id}`, { method: "DELETE" })).status,
     /** A prompt's state as its card in Bloks shows it. */
     async offerState(id: string) {

@@ -206,8 +206,13 @@ export const RULES: Rule[] = [
   { method: "POST", path: "/api/agent/models/instruction", why: "carry out the owner's own instruction in this conversation to change agents' primary models on the engines they are on, read and checked by the server from the owner's message" },
   // The owner's own instruction to set up hearing (server/hearing-setup.ts).
   // The credential names a message and a key file and nothing more: the
-  // server reads the owner's words, and the file is read only after the
-  // owner's own Approve, which goes to /api/speech/hearing-key (NEVER).
+  // server reads the owner's words, and a key is read or sent only after
+  // the owner's own Approve, which goes to /api/speech/hearing-key (NEVER).
+  // Reading says what hears by label, never a key or where one is.
+  // Repair works only for the agent the owner ticked it for, on that card,
+  // and only on the key it was given for.
+  { method: "GET", path: "/api/agent/hearing", why: "say whether hearing (voice transcription) is set up and what is missing, by label only" },
+  { method: "POST", path: "/api/agent/hearing/repair", why: "check again the one key the owner let this agent reconnect hearing with, and select it again where nothing is chosen; another key, hearer or use, or a choice of the owner's undone, is refused" },
   { method: "POST", path: "/api/agent/hearing/setup", why: "carry out the owner's own instruction in this conversation to set up hearing (voice transcription): the server reads their message, and asks them itself before any key file is read or any key sent" },
   // The goal the person set for the conversation this turn runs in, if
   // any. Reading only: a goal starts turns unattended and can run a

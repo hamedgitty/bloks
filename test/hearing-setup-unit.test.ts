@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { AppConfig } from "../server/config.ts";
-import { checkSourcePath, checkWithOpenAI, endedByChoice, hearingBasis, HearingOffers, keyHash, OPENAI_ORIGIN, offerText, readHearingWords, type HearingOffer } from "../server/hearing-setup.ts";
+import { checkSourcePath, checkWithOpenAI, endedByChoice, hearingBasis, HearingOffers, keyHash, OPENAI_ORIGIN, offerText, readHearingWords, standingGrant, type HearingGrant, type HearingOffer } from "../server/hearing-setup.ts";
 import { keysFileSnapshot, ownKeyFile, ownKeyFileSnapshot } from "../server/keys-file.ts";
 import { hear, hearer, nobodyHears, pathGrantKey, speechConfigured } from "../server/speech.ts";
 
@@ -41,14 +41,14 @@ test("the source is one exact path, and the prompt says where it leads and when 
   }
   assert.deepEqual(checkSourcePath("/tmp/key file"), { ok: true, path: "/tmp/key file" });
   const shown = { resolved: "/tmp/key file", dev: 1, ino: 2, changedAt: Date.UTC(2026, 11, 3, 10, 12) };
-  const offer = offerText({ agentName: "Test", path: "/tmp/key file", shown });
+  const offer = offerText({ agentName: "Test", base: OPENAI_ORIGIN, key: { kind: "path", path: "/tmp/key file", shown } });
   assert.ok(offer.includes("\n/tmp/key file\n"));
   assert.ok(!offer.includes("leads to"));
   assert.match(offer, /last changed on 2026-12-03 at 10:12 UTC/);
   assert.match(offer, /has not verified which OpenAI project/);
   assert.match(offer, /bills the project/);
   assert.ok(offer.includes(OPENAI_ORIGIN));
-  assert.match(offerText({ agentName: "Test", path: "/tmp/link", shown }), /\/tmp\/link\nThat path leads to:\n\/tmp\/key file\n/);
+  assert.match(offerText({ agentName: "Test", base: OPENAI_ORIGIN, key: { kind: "path", path: "/tmp/link", shown } }), /\/tmp\/link\nThat path leads to:\n\/tmp\/key file\n/);
 });
 
 test("a key file is taken only as it was shown, from this account's own file, asked of the file that was opened", { skip: process.platform !== "linux" }, () => {
@@ -105,18 +105,40 @@ test("one look at Settings reads the approved file once", { skip: process.platfo
 });
 
 test("a key pasted later ends a yes to a key file, and nothing else does", () => {
-  const path = { hearingKey: { source: "path" } };
+  const path = { hearingKey: { source: "path", id: "f" } };
   assert.deepEqual(endedByChoice(path, { openaiKey: "k" }), { hearingKey: undefined });
   assert.ok("hearingKey" in endedByChoice(path, { openaiKey: "k" }));
   assert.deepEqual(endedByChoice(path, { openaiKey: "" }), {});
   assert.deepEqual(endedByChoice(path, {}), {});
-  assert.deepEqual(endedByChoice({ hearingKey: { source: "file" } }, { openaiKey: "k" }), {});
+  assert.deepEqual(endedByChoice({ hearingKey: { source: "file", id: "f" } }, { openaiKey: "k" }), {});
+});
+
+test("an agent's leave to reconnect lasts exactly as long as the key it was given for", () => {
+  const grant = (over: Partial<HearingGrant>): HearingGrant => ({ id: "g", botId: "bot", agent: "Test", source: "pasted", keyHash: keyHash("mine"), at: 1, ...over });
+  const pasted = { hearing: "openai", openaiKey: "mine", hearingGrant: grant({}) };
+  assert.equal(standingGrant(pasted)?.id, "g");
+  assert.equal(standingGrant({ ...pasted, openaiKey: "another" }), null);
+  assert.equal(standingGrant({ ...pasted, openaiKey: undefined }), null);
+  // a file approved since is the key that hears now, and not the one it was given for
+  assert.equal(standingGrant({ ...pasted, hearingKey: { source: "path", id: "f", keyHash: keyHash("mine") } }), null);
+  const path = { hearingKey: { source: "path", id: "f", keyHash: keyHash("mine") }, hearingGrant: grant({ source: "path", sourceId: "f" }) };
+  assert.equal(standingGrant(path)?.id, "g");
+  assert.equal(standingGrant({ ...path, hearingKey: { ...path.hearingKey, id: "other" } }), null);
+  assert.equal(standingGrant({ ...path, hearingKey: { ...path.hearingKey, keyHash: keyHash("another") } }), null);
+  assert.equal(standingGrant({ hearingGrant: path.hearingGrant }), null);
+  assert.equal(standingGrant(undefined), null);
+  assert.equal(standingGrant({ hearingGrant: { botId: "bot" } as HearingGrant, openaiKey: "mine" }), null, "half a grant is none");
+
+  const ends = (speech: Parameters<typeof endedByChoice>[0], change: Parameters<typeof endedByChoice>[1]) => "hearingGrant" in endedByChoice(speech, change);
+  for (const change of [{ openaiKey: "new" }, { openaiKey: "" }, { hearing: "whisper" }, { hearing: "auto" }, { hearing: "mac" }]) assert.ok(ends(pasted, change), JSON.stringify(change));
+  for (const change of [{}, { hearing: "openai" }, { useDiscoveredOpenAI: true }]) assert.ok(!ends(pasted, change), JSON.stringify(change));
+  assert.ok(ends({ hearingKey: { source: "file", id: "f" }, hearingGrant: grant({ source: "file", sourceId: "f" }) }, { useDiscoveredOpenAI: true }), "a found key comes before the keys file");
 });
 
 test("checking a key uses the fixed destination and only 200 establishes model listing", async () => {
   for (const status of [200, 401, 403, 429, 500]) {
     const seen: { url?: string; init?: RequestInit } = {};
-    const result = await checkWithOpenAI("fixture-key", async (url, init) => {
+    const result = await checkWithOpenAI("fixture-key", undefined, async (url, init) => {
       seen.url = String(url);
       seen.init = init;
       return new Response(null, { status });
@@ -127,13 +149,13 @@ test("checking a key uses the fixed destination and only 200 establishes model l
     assert.equal(result.ok, status === 200);
     if (!result.ok && status === 403) assert.equal(result.rejected, false);
   }
-  const failed = await checkWithOpenAI("fixture-key", async () => { throw new Error("redirect or network failure"); });
+  const failed = await checkWithOpenAI("fixture-key", undefined, async () => { throw new Error("redirect or network failure"); });
   assert.equal(failed.ok, false);
 });
 
 test("offers replace only their own lane and revoke includes an in-flight approval", () => {
   const registry = new HearingOffers(() => 100);
-  const offer = (id: string, laneId: string): HearingOffer => ({ id, botId: "bot", laneId, instructionId: id, createdAt: 1, expiresAt: 200, channel: "app", basis: "before", epoch: registry.epoch, state: "pending", agentName: "Test", path: "/tmp/key", shown: { resolved: "/tmp/key", dev: 1, ino: 1, changedAt: 1 } });
+  const offer = (id: string, laneId: string): HearingOffer => ({ id, botId: "bot", laneId, instructionId: id, createdAt: 1, expiresAt: 200, channel: "app", basis: "before", epoch: registry.epoch, state: "pending", agentName: "Test", base: OPENAI_ORIGIN, key: { kind: "path", path: "/tmp/key", shown: { resolved: "/tmp/key", dev: 1, ino: 1, changedAt: 1 } } });
   const first = offer("one", "lane");
   const second = offer("two", "lane");
   registry.add(first);

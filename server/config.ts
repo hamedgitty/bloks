@@ -129,6 +129,11 @@ export interface AppConfig {
     hearingKey?:
       | { source: "file"; id: string; label: string; at: number }
       | { source: "path"; id: string; label: string; at: number; path: string; keyHash: string; origin: string; by?: string; via?: "app" | "telegram" };
+    /** The owner's yes to one agent checking the key that hears again,
+     * and selecting it again, without a new card (server/hearing-setup.ts
+     * standingGrant). Given on that card alone, and never written by a
+     * config write. */
+    hearingGrant?: import("./hearing-setup.ts").HearingGrant;
   };
   /** `sleepAfter`: minutes without work before Bloks puts an agent's
    * cloud computer to sleep (billing stops, the disk stays). 0 never. */

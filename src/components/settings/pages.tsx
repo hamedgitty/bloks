@@ -17,7 +17,7 @@ import { RulesPanel } from "../RulesPanel";
 import { SavedSecrets } from "../SavedSecrets";
 import { UseFromOtherApps } from "../UseFromOtherApps";
 import { SavedMark, SettingRow, SettingsGroup, SettingsSelect } from "../SettingsLayout";
-import { t, type MessageKey } from "@/lib/i18n";
+import { formatDate, t, type MessageKey } from "@/lib/i18n";
 import type { HearingChoice } from "@/lib/hearing";
 import { missingText, useEars } from "@/lib/hearingWords";
 
@@ -332,6 +332,7 @@ function HearingGroup() {
         />
       )}
       <HearingKeyRow />
+      <HearingGrantRow />
       <LocalServerRow
         field="whisperUrl"
         rowId="whisper-server"
@@ -341,6 +342,38 @@ function HearingGroup() {
         removeLabel={t("pages.removeTheWhisperServer")}
       />
     </SettingsGroup>
+  );
+}
+
+/** The agent the owner let reconnect hearing, ticked on its card
+ * (HearingOfferCard): who, since when, and the way to take it back, which
+ * leaves what hears as it is. */
+function HearingGrantRow() {
+  const { state, dispatch } = useStore();
+  const grant = state.config?.speech?.hearingGrant;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!grant) return null;
+  const revoke = () => {
+    setBusy(true);
+    setError(null);
+    api("/api/speech/hearing-key", { method: "DELETE", body: JSON.stringify({ grant: true }) })
+      .then((status) => dispatch({ type: "configStatus", config: status }))
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <SettingRow
+      label={t("settingsPages.voices.row.hearingGrant")}
+      error={error}
+      description={t("pages.hearingGrant.given", { name: grant.agent, date: formatDate(grant.at, { month: "short", day: "numeric", year: "numeric" }) })}
+      control={
+        <Button variant="ghost" size="sm" disabled={busy} onClick={revoke} aria-label={t("pages.hearingGrant.revokeFrom", { name: grant.agent })}>
+          {busy && <Loader2 size={13} className="animate-spin" />}
+          {t("pages.hearingGrant.revoke")}
+        </Button>
+      }
+    />
   );
 }
 
@@ -387,7 +420,7 @@ function HearingKeyRow() {
         {bound ? (
           <>
             <span className={bound.found ? "text-success" : undefined}>
-              {bound.changed ? t("pages.hearingKey.changed", { file }) : bound.found ? t("pages.hearingKey.using", { file }) : t("pages.hearingKey.missing", { file })}
+              {bound.changed ? t("pages.hearingKey.changed", { file }) : bound.found ? t("pages.hearingKey.using", { file }) : bound.source === "path" ? t("pages.hearingKey.missingPath", { file }) : t("pages.hearingKey.missing", { file })}
             </span>
             {bound.found && speech?.hearing?.choice !== "openai" && <span className="block">{t("pages.hearingKey.select")}</span>}
             {offer && <span className="block">{t("pages.hearingKey.found", { file: offer.label })} {t("pages.hearingKey.offer")}</span>}

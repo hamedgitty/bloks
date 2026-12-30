@@ -97,20 +97,28 @@ export interface OptionCardData {
    * use it (server/skill-requests.ts). Answered through its own route. */
   skillRequest?: SkillRequestPlan;
   /** Present when an agent asked, on the owner's word, to set up hearing
-   * with an OpenAI key file (server/hearing-setup.ts). Answered through
-   * its own route, by the owner alone. */
+   * (server/hearing-setup.ts). Answered through its own route, by the
+   * owner alone. */
   hearingOffer?: HearingOfferPlan;
 }
 
-/** A prompt to set up hearing with a key file, as the server wrote it. */
+/** A prompt to set up hearing with an OpenAI key, as the server made it. */
 export interface HearingOfferPlan {
   id: string;
   laneId: string;
   agentName: string;
-  path: string;
+  /** A file the agent was told of, not read yet, or a key Bloks holds. */
+  key:
+    | { kind: "path"; path: string; resolved?: string; changedAt: number; changedSince?: number }
+    | { kind: "held"; source: "pasted" | "file" | "path"; label?: string };
+  /** The host the key and the recordings go to. */
+  sendsTo: string;
+  /** The whole of it in the server's words, for an app without this card. */
   text: string;
   state: "pending" | "applying" | "approved" | "declined" | "withdrawn" | "replaced" | "expired" | "failed" | "revoked";
   outcome?: string;
+  /** Approved, with leave for the agent to reconnect it. */
+  reconnect?: true;
 }
 
 /** A place an agent's card opens, as server/where.ts writes it. */
@@ -631,6 +639,8 @@ export interface ConfigStatus {
     hearingKey?: { source: "file" | "path"; label: string; found: boolean; changed?: true };
     /** The same, found and not yet allowed. */
     hearingKeyOffer?: { source: "file"; label: string; id: string };
+    /** The one agent the owner let reconnect hearing, and since when. */
+    hearingGrant?: { botId: string; agent: string; at: number };
   };
   /** Shared context for every agent, not a secret, so it round-trips;
    * `name` is what the owner is called, empty until they say. */

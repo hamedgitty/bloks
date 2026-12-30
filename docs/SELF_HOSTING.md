@@ -89,6 +89,15 @@ source again. A raw data-directory or whole-machine restore is outside
 that safeguard: keep the source unqualified until its storage permission,
 complete provenance and current approval have been checked independently.
 
+An agent can also ask for a key file on your word: say "set up voice
+messages" to it, and it shows you a card with the file, where it leads and
+when it last changed. This too needs Linux with procfs, and a file that
+belongs to the account Bloks runs as and that nobody else can write
+(`chmod 600`). Approve works from a paired device or a signed-in owner
+browser, not from the window on the server itself. The approval is for the
+key that is in the file then: after a rotation, ask and approve again. On
+any computer the agent offers the OpenAI key you saved in Settings instead.
+
 ## What stays with managed hosting, and why
 
 Some behaviour depends on infrastructure a provider runs, not on the

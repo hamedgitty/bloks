@@ -13,6 +13,7 @@ import { DATA_DIR } from "./config.ts";
 import { compactedNotice, readingFor, type Reading } from "./context.ts";
 import { newId, type ModelSelection, type ThreadId } from "./contracts.ts";
 import { readGoal, type Goal } from "./goals.ts";
+import { LOST_OFFER } from "./hearing-setup.ts";
 import { withNotice } from "./telegram-notices.ts";
 
 export type BlokColor =
@@ -1717,14 +1718,18 @@ export class Store {
    * waiting on, settled as cut off. The engine process that held each
    * request is gone, and a new one may number its own requests the same
    * way, so an answer to an old card must never reach it as permission.
-   * A workflow's card waits on disk rather than on an engine, and stays. */
+   * A workflow's card waits on disk rather than on an engine, and stays.
+   * A prompt to set up hearing was held in memory, and went the same way. */
   settleOpenAsks(threadId: string): Message[] {
     // in one write, as settleOpenTools
+    const hearing = (m: Message) => m.card?.hearingOffer?.state === "pending" || m.card?.hearingOffer?.state === "applying";
     const open = this.messagesFor(threadId).filter(
-      (m) => m.kind === "options" && m.card?.requestId && !m.card.runId && !m.card.answered && !m.card.dismissed,
+      (m) => m.kind === "options" && !m.card?.answered && !m.card?.dismissed && ((m.card?.requestId && !m.card.runId) || hearing(m)),
     );
     return this.patchMessages(threadId, open.map((m) => m.id), (m) => ({
-      card: { ...m.card!, answered: "Cut off when Bloks stopped", cutOff: true },
+      card: hearing(m)
+        ? { ...m.card!, answered: "Closed", hearingOffer: { ...m.card!.hearingOffer!, state: "expired" as const, outcome: LOST_OFFER } }
+        : { ...m.card!, answered: "Cut off when Bloks stopped", cutOff: true },
     }));
   }
 

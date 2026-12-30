@@ -130,15 +130,19 @@ const COMMANDS = {
     },
   },
   hearing: {
-    use: "hearing setup [--message <id>] [--file <absolute path>]",
+    use: "hearing status | setup [--message <id>] [--file <absolute path>] | repair",
     about:
-      "setup carries out the owner's own instruction in this conversation to set up hearing, which turns their calls, meeting notes, dictation and voice messages into text (\"set up voice messages\"): " +
-      "--message names their message (default: their newest here); --file names the file that holds OPENAI_API_KEY, as an absolute path, when hearing needs a key. The server reads their words itself. " +
+      "status says what turns the owner's voice into text, what is missing, and whether you may repair it. " +
+      "setup carries out the owner's own instruction in this conversation to set up hearing, which turns their calls, meeting notes, dictation and voice messages into text (\"set up voice messages\", \"fix voice messages\"): " +
+      "--message names their message (default: their newest here); --file names the file that holds OPENAI_API_KEY, as an absolute path, when they have given Bloks no key yet (on Linux only). The server reads their words itself. " +
       "Hearing that is set up stays as it is. " +
       "Otherwise Bloks shows them its own prompt, Approve or Decline, on a card here and, when they wrote from Telegram, in that chat: nothing is read or sent unless they approve it there. " +
-      "You never see or send the key. Each message is carried out once; the same --message again says where its prompt stands",
+      "You never see or send the key. Each message is carried out once; the same --message again says where its prompt stands. " +
+      "repair checks the same key again after a failure, only when the owner ticked that you may on that card",
     run: (args) => {
-      if (args[0] !== "setup") throw new Error("hearing takes setup, like `hearing setup --file /home/me/project/.env`");
+      if (args[0] === "status" && args.length === 1) return request("GET", "/api/agent/hearing");
+      if (args[0] === "repair" && args.length === 1) return request("POST", "/api/agent/hearing/repair", {});
+      if (args[0] !== "setup") throw new Error("hearing takes status, setup or repair, like `hearing setup`");
       const flags = parseFlags(args.slice(1));
       const message = flags.message && flags.message !== "true" ? flags.message : undefined;
       const file = flags.file && flags.file !== "true" ? flags.file : undefined;

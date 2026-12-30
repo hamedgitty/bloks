@@ -5364,7 +5364,8 @@ The authority is the message, read by the server as stored
   notice, anything that came in `via` mail, a webhook or a bridge, a
   Telegram contact, delegate or group, Signal, a message sent on
   somebody's behalf, brought over from another conversation, queued,
-  taken back or with its delivery unsettled.
+  taken back or with its delivery unsettled, nor one forwarded, quoted or
+  sent by way of a bot on Telegram (`telegramBinding.secondhand`).
 - `instructionMessage`: in the calling agent's own conversation (not a
   member's, a team's or a room's), at most `INSTRUCTION_MAX_AGE_MS` (30
   minutes) since it was written, not edited after it was heard, and the
@@ -5427,6 +5428,46 @@ as saved: `changed` (agent, engine, from, to), `skipped` with why,
 change is `settings.changed` with actor `you`. The agent tells the owner
 from that answer. Proposals stay for engine switches, other people's
 agents and anything unclear.
+
+### Hearing set up with an OpenAI key, on the owner's Approve
+
+`bloks hearing status | setup | repair` (GitHub 586, 604;
+`server/hearing-setup.ts`, `setupHearing` in `server/index.ts`). The
+owner says plainly in the agent's own conversation with them "set up
+voice messages" or "fix voice messages"; whose words count is the rule
+above, read whole by `readHearingWords` or not at all. The words only
+lead to a card the server writes. Nothing is read, sent or changed before
+Approve, which is the owner's alone: a paired device, a browser signed in
+at the web door, or, when the words came from Telegram, the buttons in
+that private chat. The window on the server's own computer proves nobody,
+so its card says where to answer.
+
+- **Which key.** A file the owner named; else the key they gave Bloks
+  already (`ownersHearingKey`: saved in Settings, or in a file they
+  approved); else a file the agent names with `--file`. A key found in the
+  environment or in Codex is not offered.
+- **A key file** is Linux only (`keyFilesReadable`), as the keys file
+  named at launch is: elsewhere an agent is told so and no card is shown.
+  The file has to belong to the account Bloks runs as and be writable by
+  nobody else, asked of the opened file (`ownKeyFileSnapshot`), and be the
+  very file the card showed, with its resolved path and last change.
+  What is saved is its id and the key's hash, never the key; another key
+  in it is not used until a new card is approved. A key pasted in Settings
+  later ends it (`endedByChoice`).
+- **Approve** checks the key once (`checkWithOpenAI`), asks again that
+  nothing that decides who hears or pays has moved (`hearingBasis`), then
+  selects OpenAI for hearing in one save. It turns on no voices.
+- **`HearingGrant`** is the tick on that card, off by default and given
+  nowhere else: this agent may check this key again, and select OpenAI
+  again where no hearer is chosen. It is kept with the setting and holds
+  the key's hash. `standingGrant` asks whether it still stands wherever it
+  is used or shown. It ends with its key, with its agent (archived too),
+  with a restore, with Revoke in Settings, Voices, and with any other key
+  or hearer the owner chooses. `repairHearing` asks all of it again after
+  OpenAI answers and right before the save, so a revoke meanwhile wins.
+
+An agent hears of all this by label: never a key, a hash, or where a file
+is that neither it nor the owner's words named.
 
 ## Rule suggestions
 

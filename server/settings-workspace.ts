@@ -3,6 +3,7 @@ import { own, type InspectionContext } from "./settings-records.ts";
 import { parseBriefTime } from "./brief.ts";
 import type { SettingsCategory } from "./settings-pages.ts";
 import { keysFileSnapshot } from "./keys-file.ts";
+import { standingGrant } from "./hearing-setup.ts";
 import { pathGrantKey } from "./speech.ts";
 import type { AppConfig } from "./config.ts";
 
@@ -39,6 +40,7 @@ export function inspectWorkspaceCategory(category:SettingsCategory,input:Workspa
     // anything in the file.
     const hearingSource=read('speech','hearingKey','source');
     plain(['speech','hearingKey','source'],'Settings > Voices > OpenAI key for hearing',hearingSource==='file'||hearingSource==='path'?hearingSource:null);
+    add(['speech','hearingGrant'],'Settings > Voices > Reconnecting hearing',configured(standingGrant((input.runtime as AppConfig).speech)),true);
     const hearingSnapshot=hearingSource==='path'?null:keysFileSnapshot();
     const hearingBinding=read('speech','hearingKey','id');
     add(['speech','hearingKeyFound'],'Settings > Voices > OpenAI key for hearing',{status:'value',value:hearingSource==='path'

@@ -238,12 +238,14 @@ function nameFrom(body: string, fallback: string): string {
 // ── the bundled pack ──────────────────────────────────────────────────
 // Starter skills every install gets. Read-only: editing one produces a
 // user copy rather than mutating the original.
-/** Only what works on this computer: a key file is read safely on Linux
- * alone (server/keys-file.ts), and an agent told of it elsewhere would
- * promise what then fails. */
-const HEARING_GUIDE = keyFilesReadable()
-  ? "When the owner tells you plainly here to set up voice transcription (\"set up voice messages\"), `hearing setup --file <their key file>` shows them Bloks' own Approve or Decline prompt, here and in their Telegram chat when they wrote from there; tell them it is there. "
-  : "`hearing setup` works only where Bloks can read a key file safely, which is not this computer: for voice messages the owner adds an OpenAI key in Settings, Voices. ";
+/** Voice messages, calls and dictation as an agent may help with them. A
+ * key file is named only where one can be read safely, which is Linux
+ * (server/keys-file.ts): told of it elsewhere, an agent would promise what
+ * then fails. */
+const HEARING_GUIDE =
+  "`hearing status` says whether voice messages, calls and dictation are turned into text, and what is missing. When the owner tells you plainly here to set that up or to fix it (\"set up voice messages\"), `hearing setup` shows them Bloks' own card to approve the OpenAI key they gave Bloks already; tell them it is there. " +
+  (keyFilesReadable() ? "With none, add `--file <their key file>`. " : "With none, they add one in Settings, Voices. ") +
+  "`hearing repair` checks that key again after a failure, only when status says you may. ";
 
 const BUILTIN: Array<Omit<Skill, "source">> = [
   {
