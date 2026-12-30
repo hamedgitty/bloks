@@ -423,7 +423,8 @@ function HearingKeyRow() {
               {bound.changed ? t("pages.hearingKey.changed", { file }) : bound.found ? t("pages.hearingKey.using", { file }) : bound.source === "path" ? t("pages.hearingKey.missingPath", { file }) : t("pages.hearingKey.missing", { file })}
             </span>
             {bound.found && speech?.hearing?.choice !== "openai" && <span className="block">{t("pages.hearingKey.select")}</span>}
-            {offer && <span className="block">{t("pages.hearingKey.found", { file: offer.label })} {t("pages.hearingKey.offer")}</span>}
+            {offer && <span className="mt-0.5 block font-medium text-foreground">{t("pages.hearingKey.found", { file: offer.label })}</span>}
+            {offer && <span className="block">{t("pages.hearingKey.offer")}</span>}
           </>
         ) : (
           <>

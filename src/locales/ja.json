@@ -5191,7 +5191,7 @@
   "pages.hearingGrant.revokeFrom": "{name} による聞き取りの再接続を取り消す",
   "pages.hearingKey.changed": "{file} の OpenAI キーは承認後に変わったため、Bloks は使っていません。新しいキーを承認するには、エージェントに聞き取りの再設定を頼んでください。",
   "pages.hearingKey.effective": "サーバーの聞き取りプロバイダ: {provider}。OpenAI を使う場合の請求先: {source}。",
-  "pages.hearingKey.found": "{file} に OpenAI API キーが見つかりました。",
+  "pages.hearingKey.found": "{file} に OpenAI API キーが見つかりました",
   "pages.hearingKey.missing": "文字起こし用に承認した {file} のキーを利用できません。",
   "pages.hearingKey.missingPath": "{file} の承認済みキーを利用できません。ファイルが存在し、Bloks を実行しているアカウントのもので、ほかの誰も書き込めない必要があります。",
   "pages.hearingKey.none": "なし",
