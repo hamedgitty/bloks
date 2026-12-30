@@ -20,7 +20,7 @@ import { InlineMarkdown } from "./Markdown";
 import { TableScroll } from "./TableScroll";
 import { useRef, useState } from "react";
 import { api, useStore, type Message } from "@/state/store";
-import { formatNumber, t } from "@/lib/i18n";
+import { formatNumber, t, type MessageKey } from "@/lib/i18n";
 
 interface Bar {
   label: string;
@@ -256,41 +256,58 @@ function Decision({ component, onChoose, chosen, pending }: {
   );
 }
 
+const STEP_WORDS: Record<Step["state"], MessageKey> = {
+  done: "gallery.step.done",
+  doing: "gallery.step.doing",
+  todo: "gallery.step.todo",
+  failed: "gallery.step.failed",
+};
+
+/** The steps themselves, for the card here and for the side dock's Plan
+ * panel (dock/PlanPanel.tsx). `live` is a plan being worked through now:
+ * the step in hand breathes. */
+export function StepRows({ steps, live = false }: { steps: readonly Step[]; live?: boolean }) {
+  return (
+    <ol className="flex flex-col gap-1.5">
+      {steps.map((step, i) => (
+        <li key={`${step.label}-${i}`} className="flex items-start gap-2.5">
+          <span className="mt-[3px] flex w-3 shrink-0 justify-center">
+            {step.state === "done" ? (
+              <Check size={12} className="text-success" />
+            ) : step.state === "failed" ? (
+              <X size={12} className="text-destructive" />
+            ) : step.state === "doing" ? (
+              <CircleDot size={12} className={cn("text-brand-ink", live && "motion-safe:animate-pulse")} />
+            ) : (
+              <span className="mt-px block size-[10px] rounded-full border border-muted-foreground/40" />
+            )}
+            <span className="sr-only">{t(STEP_WORDS[step.state])}</span>
+          </span>
+          <span className="min-w-0 flex-1">
+            <span
+              className={cn(
+                "block break-words text-body [overflow-wrap:anywhere]",
+                step.state === "todo" ? "text-muted-foreground" : "text-foreground",
+              )}
+            >
+              {step.label}
+            </span>
+            {step.detail && (
+              <span className="mt-0.5 block break-words text-small leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+                {step.detail}
+              </span>
+            )}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 function Steps({ component }: { component: Extract<Component, { kind: "steps" }> }) {
   return (
     <Frame title={component.title}>
-      <div className="flex flex-col gap-1.5">
-        {component.steps.map((step, i) => (
-          <div key={`${step.label}-${i}`} className="flex items-start gap-2.5">
-            <span className="mt-[3px] shrink-0">
-              {step.state === "done" ? (
-                <Check size={12} className="text-success" />
-              ) : step.state === "failed" ? (
-                <X size={12} className="text-destructive" />
-              ) : step.state === "doing" ? (
-                <CircleDot size={12} className="text-brand-ink" />
-              ) : (
-                <span className="block size-[10px] rounded-full border border-muted-foreground/40" />
-              )}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span
-                className={cn(
-                  "block text-body",
-                  step.state === "todo" ? "text-muted-foreground" : "text-foreground",
-                )}
-              >
-                {step.label}
-              </span>
-              {step.detail && (
-                <span className="mt-0.5 block text-small leading-relaxed text-muted-foreground">
-                  {step.detail}
-                </span>
-              )}
-            </span>
-          </div>
-        ))}
-      </div>
+      <StepRows steps={component.steps} />
     </Frame>
   );
 }

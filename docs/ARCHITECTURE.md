@@ -4379,6 +4379,21 @@ untracked files read only when plain and inside the folder. These routes
 are the owner's, like the turn diffs; an agent's credential and a
 member's device reach neither. Undo stays on each turn's card.
 
+**Plan** (`plan`, `src/components/dock/PlanPanel.tsx`,
+`src/lib/stepPlan.ts`): the newest list of steps the agent showed in the
+conversation (`bloks show steps`, or the fenced block an API engine
+writes), with where each step stands and how many are done, drawn by the
+same rows as the card (`StepRows`, `src/components/Gallery.tsx`). It is
+read off the messages the app already has, so it moves when the agent
+shows its steps again and nothing is asked of a driver. A plan is live
+while the agent works and nobody has said anything since; one from an
+earlier turn stays as the last one, says when it was shown, and nothing in
+it moves. The to-do list an engine keeps for itself (Claude Code's
+TodoWrite, Codex's plan, an ACP agent's plan updates) is not in the
+runtime events, so it is not here. An agent told not to show steps is
+offered no Plan until there is one to read. In a room the plan is the
+chosen agent's own rows'.
+
 **Background tasks** (`tasks`, `src/components/dock/TasksPanel.tsx`,
 `src/lib/backgroundTasks.ts`) lists what the conversation's agent has
 running beside the chat: its own terminal tabs, with what each runs,

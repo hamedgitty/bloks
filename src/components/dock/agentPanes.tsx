@@ -1,6 +1,6 @@
 // The panels one agent's conversation offers a side dock: its files, what
-// the conversation changed, the browser, its terminal, what it has running
-// in the background, its computer, a turn's timeline, a canvas and the
+// the conversation changed, the browser, its terminal, the plan it is on,
+// what it has running in the background, its computer, a turn's timeline, a canvas and the
 // running extensions' panels.
 //
 // One list for the two places that show an agent's tools: its own chat
@@ -9,7 +9,7 @@
 // differ is said by whoever asks: where the terminal is drawn (a chat's
 // can sit outside the dock), and what only a chat has (meeting notes).
 import { useMemo, type ReactNode } from "react";
-import { Activity, Bot as BotIcon, FileDiff, Folder, Globe, Hourglass, Monitor, Shapes, SquareTerminal } from "@/components/icons";
+import { Activity, Bot as BotIcon, FileDiff, Folder, Globe, Hourglass, ListChecks, Monitor, Shapes, SquareTerminal } from "@/components/icons";
 import { act as browserAct, DockedBrowser, MiniBrowser, MiniViewport, showPage, useBrowserState, useBrowserWhere, useMiniAspect, useTabScope } from "@/components/browser/BrowserPanel";
 import { CanvasPanel } from "@/components/canvas/CanvasPanel";
 import { ComputerPanel } from "@/components/ComputerPanel";
@@ -22,11 +22,13 @@ import { dock, shownAnywhere, type DockPlace } from "@/lib/dock";
 import { browserStatus, computerStatus, pageOpen, strongest, tabsInScope } from "@/lib/dockActivity";
 import { t } from "@/lib/i18n";
 import { changesRound, changeTotals, totalsLabel } from "@/lib/laneChanges";
+import { planCount, planIn } from "@/lib/stepPlan";
 import { keysFor, platformOf } from "@/lib/shortcuts";
 import type { TraceAsk } from "@/lib/traceView";
 import { api, useStore, type Bot, type Message } from "@/state/store";
 import { ChangesPanel, useLaneChanges } from "./ChangesPanel";
 import { FilesPanel } from "./FilesPanel";
+import { PlanPanel } from "./PlanPanel";
 import type { DockPane } from "./SideDock";
 import { TasksPanel, useBackgroundTasks } from "./TasksPanel";
 
@@ -119,6 +121,10 @@ export function useAgentPanes({
   // count beside it in the + menu
   const round = useMemo(() => changesRound(messages), [messages]);
   const changes = useLaneChanges(laneId, round, shownAnywhere(place, "changes"));
+  // the steps it last showed; an agent told not to show steps has a plan
+  // only if an older one is still here to read
+  const plan = useMemo(() => planIn(messages, working), [messages, working]);
+  const plans = plan !== null || !bot.withoutComponents?.includes("steps");
   const key = (id: "dockFiles" | "dockChanges" | "dockBrowser" | "dockTerminal") => (keys ? keysFor(id, platformOf(), Boolean(window.bloks))[0] : undefined);
   const browserWindow = laneId ? panelWindow("browser", bot.id, laneId) : undefined;
 
@@ -214,6 +220,17 @@ export function useAgentPanes({
       popOut: terminal.popOut,
       render: terminal.render,
     },
+    ...(plans
+      ? [
+          {
+            id: "plan" as const,
+            label: t("dock.plan.label"),
+            icon: <ListChecks size={15} />,
+            count: planCount(plan),
+            render: () => <PlanPanel plan={plan} agentName={bot.name} />,
+          },
+        ]
+      : []),
     {
       id: "tasks",
       label: t("dock.tasks.label"),

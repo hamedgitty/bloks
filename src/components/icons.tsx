@@ -59,6 +59,7 @@ import ChevronRightHero from "@heroicons/react/24/outline/ChevronRightIcon.js";
 import ChevronUpHero from "@heroicons/react/24/outline/ChevronUpIcon.js";
 import ChevronUpDownHero from "@heroicons/react/24/outline/ChevronUpDownIcon.js";
 import ClipboardDocumentHero from "@heroicons/react/24/outline/ClipboardDocumentIcon.js";
+import ClipboardDocumentListHero from "@heroicons/react/24/outline/ClipboardDocumentListIcon.js";
 import ClockHero from "@heroicons/react/24/outline/ClockIcon.js";
 import CloudHero from "@heroicons/react/24/outline/CloudIcon.js";
 import CodeBracketHero from "@heroicons/react/24/outline/CodeBracketIcon.js";
@@ -457,6 +458,7 @@ export const FolderPlus = icon(FolderPlusHero, "FolderPlus");
 export const Star = icon(StarHero, "Star");
 // A star that is on: filled, the way every app draws a kept one.
 export const StarFilled = icon(StarSolidHero, "StarFilled");
+export const ListChecks = icon(ClipboardDocumentListHero, "ListChecks");
 export const ListTree = icon(ListBulletHero, "ListTree");
 export const Loader2 = icon(ArrowPathHero, "Loader2");
 export const Lock = icon(LockClosedHero, "Lock");

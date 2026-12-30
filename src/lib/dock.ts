@@ -42,16 +42,17 @@ import { useSyncExternalStore } from "react";
 // "docs" is the Files panel: the agent's shared files as a tree, and the
 // ones opened beside it. Its id is older than its name, and stays so
 // what a conversation remembered still opens.
-export type DockPanel = "docs" | "changes" | "browser" | "terminal" | "tasks" | "meeting" | "computer" | "trace" | "topic" | "canvas" | "extensions";
+export type DockPanel = "docs" | "changes" | "browser" | "terminal" | "plan" | "tasks" | "meeting" | "computer" | "trace" | "topic" | "canvas" | "extensions";
 
 /** The order the + menu lists panels in, whichever are offered. */
 // "extensions" holds every running workspace extension's panels, as tabs
 // of its own (src/components/extensions/ExtensionDock.tsx, GitHub 507).
+// "plan" is the newest list of steps the agent showed (src/lib/stepPlan.ts).
 // "tasks" is Background tasks: the agent's own terminal tabs and the jobs
 // it took (src/components/dock/TasksPanel.tsx).
 // "canvas" is one of the workspace's canvases, drawn on beside the chat
 // (src/components/canvas/CanvasPanel.tsx).
-export const DOCK_PANELS: readonly DockPanel[] = ["topic", "docs", "changes", "browser", "terminal", "tasks", "meeting", "computer", "trace", "canvas", "extensions"];
+export const DOCK_PANELS: readonly DockPanel[] = ["topic", "docs", "changes", "browser", "terminal", "plan", "tasks", "meeting", "computer", "trace", "canvas", "extensions"];
 
 /** A file open in the dock: an agent's shared file, by its name. */
 export interface DockDoc {
