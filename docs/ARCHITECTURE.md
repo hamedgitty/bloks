@@ -1357,7 +1357,12 @@ already new is not asked again. An engine that is out is not asked
 again. Anything else is asked again once in the same session after
 `RETRY_WAIT_MS` (a minute; `BLOKS_RETRY_WAIT_MS` in tests), with the
 lane kept busy so new messages queue; Stop, an archive or a hold cancels
-the wait. When the retry fails, or there was none to make, the backup
+the wait. An engine that can go on from where it failed spends that one
+retry inside the running turn instead (`takeRetry`, for an adapter with
+`inSessionRetry`). That is Devin, which can end a turn on a retryable
+empty reply after its tools have run: a turn the person started is told
+to continue in the session that is still open, so the request is not
+sent again. When the retry fails, or there was none to make, the backup
 takes the message once, with `fallback: true`, for whoever asked: any
 `backupSelection` that is usable and is not what just failed (another
 engine, or another model on the same engine, which resumes the same
@@ -1382,7 +1387,9 @@ backup, the first turn back, the next turn after a stop or after the
 agent gave up) opens with one line in its own words saying what failed,
 when, on which engine and model, and what Bloks did (`failureNotes`).
 All of this is in memory: after a restart the own engine is simply tried
-again.
+again. The one thing kept is that a turn was already its message's retry
+or handover (`failed` in `turns-in-flight.json`), so picking it up does
+not give the message another retry.
 
 ### More than one account of an engine
 
@@ -1624,11 +1631,14 @@ and system prompt, through the idle compaction's books (`compactThenSend`),
 and the turn goes on once it ends; a person who stops the turn meanwhile
 stops both. Codex is asked in the same process with
 `thread/compact/start`, and an ACP agent with its own `/compact` when it
-lists that command. When the engine cannot (an older app-server, an agent
-without the command, a compaction that fails), the driver opens a new
-session and sends the turn's `handoff` instead; an engine with no way to
-compact at all gets a new session from the start. This applies to direct
-and room lanes alike. A compaction that did not bring a lane under the
+lists that command. Devin answers that before it has compacted anything,
+so its own notification that it finished is waited for, within the same
+ten minutes, and none at all two seconds after the answer counts as a
+compaction that failed (`observeCompaction`). When the engine cannot (an
+older app-server, an agent without the command, a compaction that fails),
+the driver opens a new session and sends the turn's `handoff` instead; an
+engine with no way to compact at all gets a new session from the start.
+This applies to direct and room lanes alike. A compaction that did not bring a lane under the
 line is not asked for again until it has grown a tenth past where that
 one started. A turn already running is never interrupted to compact; it
 is checked again before the next one.

@@ -606,6 +606,7 @@ import {
   sessionRef,
   TurnsInFlight,
   type CutOffBy,
+  type FailedAttempt,
   type TurnInFlight,
 } from "./cut-off.ts";
 import { actionItems, cleanSegment, MAX_SEGMENTS, notesPrompt, transcriptOf, type Meeting } from "./meetings.ts";
@@ -2235,7 +2236,7 @@ interface Recovery {
   /** The attempt waiting to start or running now. */
   stage: "retry" | "backup";
   /** Each attempt that failed, on what, when, and with what words. */
-  tried: Array<{ selection: ModelSelection; at: number; said: string }>;
+  tried: FailedAttempt[];
   timer?: ReturnType<typeof setTimeout>;
 }
 const turnAsked = new Map<string, Asked>();
@@ -6602,6 +6603,7 @@ async function onRuntimeEvent(event: RuntimeEvent) {
               laneId: event.threadId,
               byYou: turnsForYou.has(event.threadId),
               tool: cutOff.get(event.threadId)?.tool,
+              failed: cutOff.get(event.threadId)?.failed,
               serviceMessages: cutOff.get(event.threadId)?.serviceMessages,
             },
             "sleep",
@@ -7254,7 +7256,7 @@ function noteWake() {
  * agent has to read it before acting on a plan made without it.
  */
 function carryOn(
-  turn: Pick<TurnInFlight, "botId" | "laneId" | "roomId" | "requester" | "byYou" | "tool" | "serviceMessages">,
+  turn: Pick<TurnInFlight, "botId" | "laneId" | "roomId" | "requester" | "byYou" | "tool" | "failed" | "serviceMessages">,
   by: CutOffBy,
   delay = 0,
 ) {
@@ -7316,6 +7318,8 @@ function carryOn(
     void startTurn(turn.botId, text, {
       presetMessage: true,
       carriedOn: true,
+      // new words in it make it a new message, with a retry of its own
+      ...(turn.failed && !alive.length ? { failedBefore: turn.failed } : {}),
       telegramMessages: alive.flatMap(({ item }) => item.messageId ? [item.messageId] : []),
       personalMessages: alive.flatMap(({ item }) => item.messageId ? [item.messageId] : []),
       ...carryOnTarget(turn),
@@ -8332,6 +8336,9 @@ async function startClaimedTurn(
     fromSignal?: Message["fromSignal"];
     /** This turn picks up one that was cut off (server/cut-off.ts). */
     carriedOn?: boolean;
+    /** The turn it picks up was already its message's one retry, after
+     * this attempt failed (TurnInFlight.failed), so it gets no other. */
+    failedBefore?: FailedAttempt;
     /** This turn asks again what the lane's last turn was asked, after
      * the conversation was folded to fit, or after it failed. */
     retry?: boolean;
@@ -8882,6 +8889,7 @@ async function startClaimedTurn(
       ...(opts.mentioned?.context ? { mentionContext: opts.mentioned.context } : {}),
       changes: turnChanges,
     });
+    if (opts.failedBefore) recoveries.set(task.id, { asked: turnAsked.get(task.id)!, stage: "retry", tried: [opts.failedBefore] });
   } else if (blok || command) turnAsked.delete(task.id);
   // A named skill injects instructions. Take names from the person's
   // actual words, never from wrappers, notes or background sources.
@@ -9311,6 +9319,7 @@ async function startClaimedTurn(
     startedAt: Date.now(),
     ...(workflowTurns.has(task.id) ? { workflow: true } : {}),
     ...(opts.carriedOn ? { carriedOn: true } : {}),
+    ...(recoveries.has(task.id) ? { failed: recoveries.get(task.id)!.tried[0] } : {}),
   });
   if (replaced?.waiting) retireCarryOn(replaced);
   telegramReturns.bind(task.id, opts.telegramMessages, Boolean(opts.carriedOn || opts.fallback || opts.retry));
@@ -10249,10 +10258,10 @@ async function startClaimedTurn(
           const current = store.bot(bot.id);
           if (!current || current.archivedAt || wheel.heldBy(bot.id) || drain.on || pausedOn(current, selection)) return false;
           if (turnAsked.get(task.id) !== original || recoveries.has(task.id) || deskRetries.has(task.id) || deskTurns.has(task.id)) return false;
-          recoveries.set(task.id, {
-            asked: original, stage: "retry",
-            tried: [{ selection, at: Date.now(), said: reason }],
-          });
+          const failed: FailedAttempt = { selection, at: Date.now(), said: reason };
+          recoveries.set(task.id, { asked: original, stage: "retry", tried: [failed] });
+          // and on disk, so a restart in the middle of it is not a second retry
+          cutOff.failed(task.id, failed);
           return true;
         };
       }

@@ -82,6 +82,8 @@ export const MAX_QUEUED_RECOVERY_MS = 12 * 60 * 60_000;
  * session, which is short; anything longer is not one. */
 export const MAX_TURNS_IN_FLIGHT = 200;
 export const MAX_SESSION_REF_CHARS = 200;
+/** A failure's own words, kept with a turn that is its retry. */
+export const MAX_FAILURE_WORDS_CHARS = 300;
 
 /** Room lines waiting for a busy agent, on disk so a restart does not
  * lose them (server/room-tags.ts): agents, rooms and people waited for at

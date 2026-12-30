@@ -31,11 +31,13 @@ async function setup(t: TestContext, kind = "pi") {
   const modes = mode ? { modes: { currentModeId: mode, availableModes: [{ id: mode }] } } : {};
   const frames: any[] = [];
   let stdout = new PassThrough();
+  let child = new EventEmitter();
   t.mock.method(childProcess, "spawn", () => {
     const out = new PassThrough();
     stdout = out;
     const send = (msg: unknown) => out.write(JSON.stringify(msg) + "\n");
-    return Object.assign(new EventEmitter(), {
+    child = new EventEmitter();
+    return Object.assign(child, {
       stdout: out,
       stderr: new PassThrough(),
       pid: undefined,
@@ -81,7 +83,8 @@ async function setup(t: TestContext, kind = "pi") {
     for (let i = 0; i < 200 && !done(); i++) await setImmediate();
   };
   const prompt = (session: string) => frames.find((f) => f.method === "session/prompt" && f.params?.sessionId === session);
-  return { instance, frames, events, send, until, prompt };
+  const exit = (code: number) => child.emit("close", code);
+  return { instance, frames, events, send, until, prompt, exit };
 }
 
 test("a compaction that finishes after the limit is not the new session's reply", async (t) => {
@@ -223,7 +226,8 @@ for (const outcome of ["failed", "canceled", "cancelled", "silent", "timeout"]) 
     assert.deepEqual(h.prompts().map((p) => [p.params.sessionId, p.params.prompt[0].text]), [
       ["old-session", "/compact"], ["new-session", "HANDOFF do the work"],
     ]);
-    if (outcome === "timeout") assert.ok(h.frames.some((f) => f.method === "session/cancel" && f.params.sessionId === "old-session"));
+    // one that is still going, or may only be late to start, is asked to stop
+    if (outcome === "timeout" || outcome === "silent") assert.ok(h.frames.some((f) => f.method === "session/cancel" && f.params.sessionId === "old-session"));
     h.send(said("old-session", "Compaction canceled."));
     h.send(said("new-session", "done"));
     h.send({ jsonrpc: "2.0", id: h.prompt("new-session").id, result: { stopReason: "end_turn" } });
@@ -245,6 +249,71 @@ test("stopping while Devin compacts sends neither the prompt nor a handoff", asy
   assert.equal(h.prompts().length, 1);
   assert.ok(!h.events.some((e) => e.type === "context.compacted"));
   assert.ok(h.events.some((e) => e.type === "turn.completed" && e.stopReason === "interrupted"));
+});
+
+test("a stop while Devin compacts asks it to stop at once, and ends the turn as soon as Devin has", async (t) => {
+  const h = await startDevinCompaction(t);
+  h.send(compaction("started"));
+  await setImmediate();
+  const stopping = h.instance.adapter.interruptTurn("lane");
+  assert.deepEqual(h.frames.filter((f) => f.method === "session/cancel").map((f) => f.params), [{ sessionId: "old-session" }]);
+  h.send(compaction("failed"));
+  h.send(said("old-session", "Compaction canceled."));
+  // no clock moves: the two seconds before the kill are only the backstop
+  await h.until(() => h.events.some((e) => e.type === "turn.completed"));
+  const ended = h.events.find((e) => e.type === "turn.completed") as { stopReason: string | null } | undefined;
+  assert.equal(ended?.stopReason, "interrupted");
+  assert.equal(h.prompts().length, 1);
+  assert.equal(h.frames.filter((f) => f.method === "session/cancel").length, 1);
+  h.exit(0);
+  await stopping;
+});
+
+test("a Devin that exits while it compacts ends the turn with a reason, rather than waiting out the limit", async (t) => {
+  const h = await startDevinCompaction(t);
+  h.send(compaction("started"));
+  await setImmediate();
+  const sent = h.frames.length;
+  h.exit(1);
+  await h.until(() => h.events.some((e) => e.type === "turn.completed"));
+  assert.ok(h.events.some((e) => e.type === "turn.completed" && !e.ok && e.stopReason === "exit_before_result"));
+  assert.equal(h.events.filter((e) => e.type === "runtime.error").length, 1);
+  await setImmediate();
+  assert.equal(h.frames.length, sent, "something was asked of a process that had gone");
+});
+
+test("Devin's own word that it compacted is not the reply, even when it comes after the words went", async (t) => {
+  const h = await startDevinCompaction(t);
+  h.send(compaction("started"));
+  h.send(compaction("completed"));
+  await h.until(() => h.prompts().length === 2);
+  h.send(said("old-session", "Context compacted"));
+  h.send(said("old-session", "The report is done."));
+  h.send({ jsonrpc: "2.0", id: h.prompts()[1].id, result: { stopReason: "end_turn" } });
+  await h.until(() => h.events.some((e) => e.type === "turn.completed"));
+  assert.deepEqual(h.events.filter((e) => e.type === "content.delta").map((e) => e.delta), ["The report is done."]);
+});
+
+test("words before the empty answer do not make a silent continuation an answer", async (t) => {
+  const h = await setup(t, "devin");
+  await h.instance.adapter.sendTurn({ threadId: "lane", text: "do the work", takeRetry: () => true });
+  const prompts = () => h.frames.filter((f) => f.method === "session/prompt");
+  await h.until(() => prompts().length === 1);
+  h.send(said("new-session", "Let me check the report."));
+  h.send(update("new-session", { sessionUpdate: "tool_call", toolCallId: "c", title: "read", kind: "read", status: "completed" }));
+  h.send({
+    jsonrpc: "2.0", id: prompts()[0].id,
+    error: { code: -32021, message: "Empty response",
+      data: { "cognition.ai/errorKind": "empty_response", "cognition.ai/retryable": true } },
+  });
+  await h.until(() => prompts().length === 2);
+  h.send({ jsonrpc: "2.0", id: prompts()[1].id, result: { stopReason: "end_turn" } });
+  for (let i = 0; i < 5; i++) await setImmediate();
+  // the moment given to stderr to say why
+  t.mock.timers.tick(1_000);
+  await h.until(() => h.events.some((e) => e.type === "turn.completed"));
+  assert.ok(h.events.some((e) => e.type === "turn.completed" && !e.ok && e.stopReason === "empty_turn"), "silence was taken for an answer");
+  assert.equal(prompts().length, 2);
 });
 
 // The normal ACP path finishes compaction on the prompt response.

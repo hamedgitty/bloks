@@ -1664,7 +1664,13 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
             );
             const done: any = await within(asked, "compacting the conversation", spec.name, COMPACT_LIMIT_MS);
             if (observer) {
-              if (!done || state.stopping || state.settled) return false;
+              if (state.stopping || state.settled) return false;
+              if (!done) {
+                // one not heard from may only be late to start, on a
+                // session about to be left
+                rpc.notify("session/cancel", { sessionId: id });
+                return false;
+              }
             } else if (String(done?.stopReason ?? "end_turn") !== "end_turn") return false;
           } catch {
             // one past the limit is still running, on a session about to
@@ -1958,6 +1964,8 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
               pictures = [...pictures, ...pictureBlocks(prepared.images)];
             }
             let result: any;
+            // where the reply starts in what the turn has said
+            let replyFrom = 0;
             try {
               const pending = rpc.request("session/prompt", {
                 sessionId,
@@ -1975,8 +1983,10 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
                 throw error;
               }
               prepared?.settle("accepted");
-              // Tools from the first attempt cannot make silence an answer.
+              // Tools from the first attempt cannot make silence an answer,
+              // nor can what it said before them ("Let me check").
               state.tools = 0;
+              replyFrom = state.text.length;
               result = await rpc.request("session/prompt", {
                 sessionId, prompt: [{ type: "text", text: next.text }],
               });
@@ -2009,9 +2019,10 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
               return;
             }
             // Or the provider's error came through as the whole reply.
-            if (ended && !state.tools && isErrorReply(state.text)) {
-              const said = state.text.trim();
-              state.text = "";
+            const reply = state.text.slice(replyFrom);
+            if (ended && !state.tools && isErrorReply(reply)) {
+              const said = reply.trim();
+              state.text = state.text.slice(0, replyFrom);
               emit({ ...base(threadId, turnId), type: "runtime.error", message: `${spec.name} could not answer: ${providerWords(said)}` });
               settle(false, said.slice(0, 400));
               return;
@@ -2019,7 +2030,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
             // A turn that said nothing and did nothing is never an answer.
             // Silence reads as the message being ignored, so say so, with
             // whatever the agent's stderr gave as the reason.
-            if (ended && !state.tools && !state.text.trim()) {
+            if (ended && !state.tools && !reply.trim()) {
               state.deciding = true;
               await stderrCaughtUp();
               state.deciding = false;
@@ -2249,6 +2260,10 @@ export const ACP_SPECS: readonly AcpSpec[] = [
         text: "Continue from where you stopped. Check what is already done before repeating any action.",
       };
     },
+
+    // What Devin says of a compaction comes as an ordinary message, just
+    // after the notification that it is over. It is not the reply.
+    statusText: /^(?:Context compacted|Compaction cancell?ed|Nothing to compact)\.?$/,
 
     // The /compact response acknowledges the command. The work can
     // start later, and a prompt before it finishes cancels it.

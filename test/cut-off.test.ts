@@ -116,6 +116,27 @@ test("what reaches the disk is capped, and junk in the file is dropped", (t) => 
   assert.equal(read[0].stopped, undefined, "only true is a stop");
 });
 
+test("a turn that is its message's one retry says so on disk, so its pickup is not given another", (t) => {
+  const file = scratch(t);
+  const list = new TurnsInFlight(file);
+  const failed = { selection: { instanceId: "devin", model: "auto" }, at: 5, said: "x".repeat(5_000) };
+  // the retry of a turn that ended, and one that goes on in its session
+  list.begin({ laneId: "retry", botId: "b", startedAt: 1, failed }, 1);
+  list.begin({ laneId: "goes-on", botId: "b", startedAt: 1 }, 1);
+  assert.equal(new TurnsInFlight(file).get("goes-on")?.failed, undefined);
+  list.failed("goes-on", failed);
+  for (const lane of ["retry", "goes-on"]) {
+    const kept = new TurnsInFlight(file).get(lane)?.failed;
+    assert.deepEqual(kept, { ...failed, said: "x".repeat(300) });
+  }
+  // the lane's next message starts with a retry of its own
+  list.begin({ laneId: "retry", botId: "b", startedAt: 2 }, 2);
+  assert.equal(new TurnsInFlight(file).get("retry")?.failed, undefined);
+
+  writeFileSync(file, JSON.stringify([{ laneId: "ok", botId: "b", startedAt: 1, seenAt: 1, failed: { selection: "devin", at: 1, said: "no" } }]));
+  assert.equal(new TurnsInFlight(file).get("ok")?.failed, undefined);
+});
+
 test("what a turn left behind gets at the next start", () => {
   const now = 10 * MAX_QUEUED_RECOVERY_MS;
   const here = { agent: {}, lane: true };

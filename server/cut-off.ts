@@ -20,9 +20,18 @@
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-import { MAX_QUEUED_RECOVERY_MS, MAX_SESSION_REF_CHARS, MAX_TITLE_CHARS, MAX_TURNS_IN_FLIGHT } from "./limits.ts";
+import type { ModelSelection } from "./contracts.ts";
+import { MAX_FAILURE_WORDS_CHARS, MAX_QUEUED_RECOVERY_MS, MAX_SESSION_REF_CHARS, MAX_TITLE_CHARS, MAX_TURNS_IN_FLIGHT } from "./limits.ts";
 import { readSaved } from "./atomic-write.ts";
 import { MAX_SERVICE_QUEUE_ITEMS } from "./service-wakes.ts";
+
+/** An attempt at a message that failed: on what, when, and with what
+ * words. */
+export interface FailedAttempt {
+  selection: ModelSelection;
+  at: number;
+  said: string;
+}
 
 export interface TurnInFlight {
   /** The lane the turn runs in, which is also what keys its engine session. */
@@ -57,6 +66,10 @@ export interface TurnInFlight {
   /** This turn was itself a continuation. Cut off again, it waits for the
    * person rather than looping through every restart. */
   carriedOn?: boolean;
+  /** The message's first attempt, which failed, when this turn is its one
+   * retry or its handover to the backup. Kept so that picking it up does
+   * not give the same message a second retry. */
+  failed?: FailedAttempt;
   /** Too long ago to pick up unattended: a notice with a Continue button
    * is waiting for the person, in `threadId`. */
   waiting?: { noticeId: string; threadId: string; since: number };
@@ -64,6 +77,14 @@ export interface TurnInFlight {
 
 function clean(value: unknown, max: number): string | undefined {
   return typeof value === "string" && value ? value.slice(0, max) : undefined;
+}
+
+function cleanFailed(raw: unknown): FailedAttempt | undefined {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const on = (r.selection ?? {}) as Record<string, unknown>;
+  const instanceId = clean(on.instanceId, 64);
+  if (!instanceId || typeof r.at !== "number") return undefined;
+  return { selection: { instanceId, model: clean(on.model, 200) ?? "" }, at: r.at, said: clean(r.said, MAX_FAILURE_WORDS_CHARS) ?? "" };
 }
 
 /** What may reach the disk, whatever was handed in. */
@@ -74,6 +95,7 @@ function sanitize(raw: unknown): TurnInFlight | null {
   const botId = clean(r.botId, 64);
   if (!laneId || !botId || typeof r.startedAt !== "number" || typeof r.seenAt !== "number") return null;
   const waiting = r.waiting as Record<string, unknown> | undefined;
+  const failed = cleanFailed(r.failed);
   const serviceMessages = r.serviceMessages;
   if (serviceMessages !== undefined && (!Array.isArray(serviceMessages) || serviceMessages.length === 0 || serviceMessages.length > MAX_SERVICE_QUEUE_ITEMS || !serviceMessages.every((id) => typeof id === "string" && /^[\w-]{1,64}$/.test(id)))) return null;
   return {
@@ -91,6 +113,7 @@ function sanitize(raw: unknown): TurnInFlight | null {
     ...(r.stopped === true ? { stopped: true } : {}),
     ...(r.workflow === true ? { workflow: true } : {}),
     ...(r.carriedOn === true ? { carriedOn: true } : {}),
+    ...(failed ? { failed } : {}),
     ...(waiting && clean(waiting.noticeId, 64) && clean(waiting.threadId, 64) && typeof waiting.since === "number"
       ? { waiting: { noticeId: clean(waiting.noticeId, 64)!, threadId: clean(waiting.threadId, 64)!, since: waiting.since } }
       : {}),
@@ -168,6 +191,16 @@ export class TurnsInFlight {
     if (!turn || turn.waiting || (turn.instanceId === instanceId && turn.session === ref)) return;
     turn.instanceId = instanceId.slice(0, 64);
     if (ref) turn.session = ref;
+    this.save();
+  }
+
+  /** The turn failed and goes on in the same session, which was its one
+   * retry. On disk before the engine is asked to go on. */
+  failed(laneId: string, attempt: FailedAttempt) {
+    const turn = this.turns.get(laneId);
+    const failed = cleanFailed(attempt);
+    if (!turn || turn.waiting || !failed) return;
+    turn.failed = failed;
     this.save();
   }
 
