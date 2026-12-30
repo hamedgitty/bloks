@@ -867,6 +867,12 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
 
     async create(input: DriverCreateInput<AcpConfig>): Promise<ProviderInstance> {
       const { instanceId, config } = input;
+      // A saved path to Pi selects the program behind the ACP adapter.
+      // A saved path to an adapter still selects the adapter itself.
+      const piCommand = spec.kind === "pi" && /^pi(?:\.(?:exe|com|cmd|bat))?$/i.test(basename(config.cli))
+        ? config.cli
+        : undefined;
+      const cli = piCommand ? spec.command : config.cli;
       const listeners = new Set<RuntimeEventListener>();
       interface Turn {
         /** Ask the agent to stop, then kill it if it will not. Settles
@@ -938,6 +944,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
         }
         for (const key of spec.scrubEnv ?? []) delete env[key];
         if (ownSetup && !elsewhere) Object.assign(env, isolatedOpencodeEnv());
+        if (piCommand && !elsewhere) env.PI_ACP_PI_COMMAND = piCommand;
         return env;
       };
       // The providers of the person's own OpenCode, brought over the first
@@ -947,7 +954,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
       const seeded = () => {
         if (!ownSetup) return Promise.resolve();
         widenPath();
-        return (seeding ??= seedOpencodeSignIns(config.cli, undefined, { ...process.env }));
+        return (seeding ??= seedOpencodeSignIns(cli, undefined, { ...process.env }));
       };
 
       // Engines that build their catalog from their own configuration
@@ -984,7 +991,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
             widenPath();
             await seeded();
             if (disposed) return;
-            const launch = launchSpec(config.cli, [...usageSpec.args]);
+            const launch = launchSpec(cli, [...usageSpec.args]);
             const stdout = await new Promise<string | null>((resolve) => {
               const child = spawn(launch.command, launch.args, {
                 cwd: tmpdir(),
@@ -1070,7 +1077,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
           askedStamp = stamp;
           widenPath();
           await seeded();
-          const catalog = await probeCatalog(spec, config.cli, childEnv(), spec.effortOption || spec.planName ? onProbeSession : undefined);
+          const catalog = await probeCatalog(spec, cli, childEnv(), spec.effortOption || spec.planName ? onProbeSession : undefined);
           const before = JSON.stringify([models.default, models.options, models.note]);
           if (catalog) {
             models.options = catalog.options;
@@ -1120,7 +1127,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
         // an npm-installed agent is a .cmd on Windows; see launchSpec
         let launch: ReturnType<typeof launchSpec>;
         try {
-          launch = launchSpec(config.cli, argv);
+          launch = launchSpec(cli, argv);
         } catch (e) {
           throw new Error(`${spec.name} could not start: ${e instanceof Error ? e.message : String(e)}`);
         }
@@ -1133,7 +1140,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
           for (const value of Object.values(headers)) if (value) hiddenTokens.push(value, value.replace(/^Bearer /, ""));
         };
         const child = turn.place
-          ? turn.place.spawn(config.cli, argv, { env })
+          ? turn.place.spawn(cli, argv, { env })
           : spawn(launch.command, launch.args, {
               cwd: turn.cwd ?? homedir(),
               env,
@@ -1628,7 +1635,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
             type: "runtime.error",
             message: describeSpawnError(e, {
               name: spec.name,
-              command: config.cli,
+              command: cli,
               // the line for this computer, which may be Windows; the
               // spec's own is for the POSIX side of a workplace
               install: installCommand(spec.kind) ?? spec.install,
@@ -2094,11 +2101,11 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
 
       const snapshot = async (): Promise<ProviderSnapshot> => {
         widenPath();
-        const installedOnPath = spec.probePath && onPath(config.cli);
+        const installedOnPath = spec.probePath && onPath(cli);
         if (spec.probePath && !installedOnPath) {
-          return { state: "unavailable", reason: `\`${config.cli}\` CLI not found` };
+          return { state: "unavailable", reason: `\`${cli}\` CLI not found` };
         }
-        const versionCli = spec.versionCli?.() ?? (spec.probePath ? null : config.cli);
+        const versionCli = piCommand ?? spec.versionCli?.() ?? (spec.probePath ? null : cli);
         const reported = versionCli ? await new Promise<string | null>((resolve) => {
           const launch = launchSpec(versionCli, ["--version"]);
           execFile(
@@ -2108,8 +2115,8 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
             (err, stdout) => resolve(err ? null : stdout.trim().split("\n").pop()!.trim()),
           );
         }) : null;
-        const version = reported || (installedOnPath ? basename(config.cli) : null);
-        if (!version) return { state: "unavailable", reason: `\`${config.cli}\` CLI not found` };
+        const version = reported || (installedOnPath ? basename(cli) : null);
+        if (!version) return { state: "unavailable", reason: `\`${cli}\` CLI not found` };
         const old = tooOld(spec, version);
         if (old) return { state: "unavailable", reason: old, version: `${spec.name} ${version}` };
         const hasKey = (spec.keyEnv ?? []).some((k) => input.environment[k] || process.env[k]);
@@ -2139,7 +2146,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
         const check = spec.signInCheck!;
         if (signInSeen && Date.now() - signInSeen.at < SIGN_IN_TTL_MS) return signInSeen.value;
         const value = await new Promise<boolean | undefined>((resolve) => {
-          const launch = launchSpec(config.cli, check.args);
+          const launch = launchSpec(cli, check.args);
           execFile(
             launch.command,
             launch.args,

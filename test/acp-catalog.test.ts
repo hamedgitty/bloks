@@ -87,13 +87,13 @@ async function withPiHome(script: string, fn: (home: string) => Promise<void>) {
 
 const PLACEHOLDER = { default: "auto", options: [{ id: "auto", label: "Auto", efforts: [] }] };
 
-async function createPi() {
+async function createPi(cli = "pi-acp") {
     const spec = ACP_SPECS.find((s) => s.kind === "pi")!;
     return acpDriver(spec).create({
         instanceId: "pi",
         displayName: "Pi",
         enabled: true,
-        config: { cli: "pi-acp", fullAuto: false },
+        config: { cli, fullAuto: false },
         environment: {},
     });
 }
@@ -133,6 +133,33 @@ test("Pi's catalog is probed with a throwaway session, before any turn", async (
             ],
         });
         await inst.dispose();
+    });
+});
+
+test("a saved Pi executable is launched through the ACP adapter", async () => {
+    const fake = [
+        "#!/usr/bin/env node",
+        'if (!process.env.PI_ACP_PI_COMMAND?.endsWith("/brew/bin/pi")) process.exit(1);',
+        'require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {',
+        '  const { id, method } = JSON.parse(line);',
+        '  const result = method === "initialize" ? { protocolVersion: 1 } : {',
+        '    sessionId: "probe", models: { availableModels: [{ modelId: "deepseek/flash", name: "Flash" }] },',
+        '  };',
+        '  console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));',
+        '});',
+    ].join("\n");
+    await withPiHome(fake, async (home) => {
+        const bin = join(home, "brew", "bin");
+        mkdirSync(bin, { recursive: true });
+        const cli = join(bin, "pi");
+        writeFileSync(cli, "#!/bin/sh\n[ \"$1\" = --version ] && echo 1.12.3\n", { mode: 0o755 });
+        const inst = await createPi(cli);
+        try {
+            assert.deepEqual(await inst.snapshot(), { state: "available", version: "Pi 1.12.3", authenticated: true });
+            assert.equal(inst.models.default, "deepseek/flash");
+        } finally {
+            await inst.dispose();
+        }
     });
 });
 
