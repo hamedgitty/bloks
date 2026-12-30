@@ -452,13 +452,15 @@ async function cliSaid(f: Awaited<ReturnType<typeof fixture>>, tag: string) {
  * The lane reads "needs-you" all along while a card is open, so it is
  * asked with that turn's own credential: a quiet call made again changes
  * nothing, and the step that ends the turn and settles the lane's dot also
- * spends the credential (or the call is refused as not running). */
+ * spends the credential. "Not running" comes sooner: a turn finished
+ * quietly waits for a file card of its own first, with its dot not yet
+ * given back. */
 async function turnEnded(f: Awaited<ReturnType<typeof fixture>>, words: string) {
   const token = await f.token(words);
   const over = await waitFor(async () => {
     const res = await f.as(token, "POST", `/api/bots/${f.bot.id}/tasks/${f.bot.threadId}/quiet`);
-    const body = await res.json().catch(() => ({}));
-    return res.status === 401 || body.reason === "not_running" ? true : null;
+    await res.body?.cancel();
+    return res.status === 401 ? true : null;
   });
   assert.ok(over, `the turn that began with "${words}" never ended`);
   return f.lane();
