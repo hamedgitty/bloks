@@ -42,7 +42,13 @@ import { useSyncExternalStore } from "react";
 // "docs" is the Files panel: the agent's shared files as a tree, and the
 // ones opened beside it. Its id is older than its name, and stays so
 // what a conversation remembered still opens.
-export type DockPanel = "docs" | "changes" | "browser" | "terminal" | "plan" | "tasks" | "meeting" | "computer" | "trace" | "topic" | "canvas" | "extensions";
+export type DockKind = "docs" | "changes" | "browser" | "terminal" | "plan" | "tasks" | "meeting" | "computer" | "trace" | "topic" | "canvas" | "extensions";
+
+/** One of the terminal's shells on a side of its own, away from the rest
+ * (moveShell). A panel like any other while it is: its own tab, side and
+ * small window. */
+export type ShellPanel = `shell:${string}`;
+export type DockPanel = DockKind | ShellPanel;
 
 /** The order the + menu lists panels in, whichever are offered. */
 // "extensions" holds every running workspace extension's panels, as tabs
@@ -241,6 +247,7 @@ function forgetOldest(places: Record<string, DockPlace>): Record<string, DockPla
 /** Open on a panel. Asking again for the one shown keeps it shown: the
  * ribbon picks a panel, it does not close the dock (the X does). */
 export function showPanel(state: DockState, key: string, panel: DockPanel, now = Date.now()): DockState {
+  if (panel === "terminal") state = shellsBack(state, key, sideOf(placeIn(state, key), "terminal"), now);
   return withPlace(state, key, (p) => withPane({ ...unminimized(p, panel), tabs: withTab(p.tabs, panel) }, sideOf(p, panel), { open: true, panel }), now);
 }
 
@@ -319,6 +326,7 @@ export function moveTab(state: DockState, key: string, panel: DockPanel, side: D
   const place = placeIn(state, key);
   const from = sideOf(place, panel);
   if (from === side) return showPanel(state, key, panel, now);
+  if (panel === "terminal") state = shellsBack(state, key, side, now);
   return withPlace(
     state,
     key,
@@ -339,6 +347,60 @@ export function moveTab(state: DockState, key: string, panel: DockPanel, side: D
     },
     now,
   );
+}
+
+const SHELL = /^shell:([\w-]{1,64})$/;
+export const shellPanel = (id: string): ShellPanel => `shell:${id}`;
+/** The shell a panel is, or null for every other panel. */
+export function shellOf(panel: string): string | null {
+  return SHELL.exec(panel)?.[1] ?? null;
+}
+/** The shells that sit apart from the terminal's own tabs here, by id. */
+export function shellsApart(place: DockPlace): string[] {
+  return [...place.tabs, ...minimizedIn(place).map((m) => m.panel)].map(shellOf).filter((id): id is string => id !== null);
+}
+
+/** The place without that shell's own tab: its neighbour comes forward,
+ * and no side is remembered for it. */
+function withoutShell(state: DockState, key: string, id: string, now: number): DockState {
+  const panel = shellPanel(id);
+  return withPlace(
+    closeTab(state, key, panel, now),
+    key,
+    (p) => {
+      const { [panel]: _side, ...sides } = p.sides ?? {};
+      const { sides: _sides, ...rest } = unminimized(p, panel);
+      return Object.keys(sides).length ? { ...rest, sides } : rest;
+    },
+    now,
+  );
+}
+
+/** The terminal comes to a side: any of its shells sitting apart there
+ * are tabs of it again, so a side never holds both. */
+function shellsBack(state: DockState, key: string, side: DockSide, now: number): DockState {
+  const place = placeIn(state, key);
+  for (const id of shellsApart(place)) if (sideOf(place, shellPanel(id)) === side) state = withoutShell(state, key, id, now);
+  return state;
+}
+
+/**
+ * One shell moved on its own, the rest of the terminal staying where it
+ * is. Onto the side the terminal's own tabs are on, it joins them again.
+ */
+export function moveShell(state: DockState, key: string, id: string, side: DockSide, now = Date.now()): DockState {
+  const place = placeIn(state, key);
+  const panel = shellPanel(id);
+  if (!shellOf(panel)) return state;
+  if (place.tabs.includes("terminal") && sideOf(place, "terminal") === side) {
+    return shellsApart(place).includes(id) ? showPanel(withoutShell(state, key, id, now), key, "terminal", now) : state;
+  }
+  return moveTab(state, key, panel, side, now);
+}
+
+/** A shell with a side of its own ended: its tab goes with it. */
+export function endShell(state: DockState, key: string, id: string, now = Date.now()): DockState {
+  return shellsApart(placeIn(state, key)).includes(id) ? withoutShell(state, key, id, now) : state;
 }
 
 /** A tab closed: the one beside it comes forward if it was in front.
@@ -526,6 +588,7 @@ export const LEGACY_BROWSER_WIDTH_KEY = "bloks-browser-width";
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
 
 const PANEL_SET = new Set<string>(DOCK_PANELS);
+const isPanel = (panel: string) => PANEL_SET.has(panel) || shellOf(panel) !== null;
 
 function cleanDoc(raw: unknown): DockDoc | null {
   if (!raw || typeof raw !== "object") return null;
@@ -545,12 +608,14 @@ const OTHER_SIDES = new Set<string>(["left", "bottom", "top"]);
 
 /** The panes on the other sides, and which panel moved where, as stored:
  * anything that is not a side or a panel is dropped. */
-function cleanSides(v: Record<string, unknown>, tabs: readonly DockPanel[]): Pick<DockPlace, "panes" | "sides"> {
+function cleanSides(v: Record<string, unknown>, tabs: readonly DockPanel[], minimized: readonly DockMini[]): Pick<DockPlace, "panes" | "sides"> {
   const out: Pick<DockPlace, "panes" | "sides"> = {};
   if (v.sides && typeof v.sides === "object") {
     const sides: Partial<Record<DockPanel, OtherSide>> = {};
     for (const [panel, side] of Object.entries(v.sides as Record<string, unknown>)) {
-      if (PANEL_SET.has(panel) && typeof side === "string" && OTHER_SIDES.has(side)) sides[panel as DockPanel] = side as OtherSide;
+      // a shell's side is remembered only while it is there to have one
+      if (!PANEL_SET.has(panel) && !tabs.includes(panel as DockPanel) && !minimized.some((m) => m.panel === panel)) continue;
+      if (typeof side === "string" && OTHER_SIDES.has(side)) sides[panel as DockPanel] = side as OtherSide;
     }
     if (Object.keys(sides).length) out.sides = sides;
   }
@@ -559,7 +624,7 @@ function cleanSides(v: Record<string, unknown>, tabs: readonly DockPanel[]): Pic
     for (const [side, pane] of Object.entries(v.panes as Record<string, unknown>)) {
       if (!OTHER_SIDES.has(side) || !pane || typeof pane !== "object") continue;
       const p = pane as Record<string, unknown>;
-      const panel = typeof p.panel === "string" && PANEL_SET.has(p.panel) && tabs.includes(p.panel as DockPanel) && out.sides?.[p.panel as DockPanel] === side ? (p.panel as DockPanel) : null;
+      const panel = typeof p.panel === "string" && isPanel(p.panel) && tabs.includes(p.panel as DockPanel) && out.sides?.[p.panel as DockPanel] === side ? (p.panel as DockPanel) : null;
       panes[side as OtherSide] = { open: p.open === true && panel !== null, panel };
     }
     if (Object.keys(panes).length) out.panes = panes;
@@ -590,7 +655,7 @@ function cleanMinimized(raw: unknown, tabs: readonly DockPanel[]): DockMini[] {
   for (const m of raw) {
     const panel = m && typeof m === "object" ? (m as Record<string, unknown>).panel : null;
     const corner = m && typeof m === "object" ? (m as Record<string, unknown>).corner : null;
-    if (typeof panel !== "string" || !PANEL_SET.has(panel) || tabs.includes(panel as DockPanel)) continue;
+    if (typeof panel !== "string" || !isPanel(panel) || tabs.includes(panel as DockPanel)) continue;
     if (typeof corner !== "string" || !DOCK_CORNERS.includes(corner as DockCorner)) continue;
     if (out.some((o) => o.panel === panel)) continue;
     out.push({ panel: panel as DockPanel, corner: corner as DockCorner });
@@ -611,15 +676,15 @@ export function parseDock(raw: string | null, width: string | null, legacyWidth:
     if (!value || typeof value !== "object") continue;
     const v = value as Record<string, unknown>;
     const docs = (Array.isArray(v.docs) ? v.docs : []).map(cleanDoc).filter((d): d is DockDoc => d !== null).slice(-MAX_DOCS);
-    const panel = typeof v.panel === "string" && PANEL_SET.has(v.panel) ? (v.panel as DockPanel) : null;
+    const panel = typeof v.panel === "string" && isPanel(v.panel) ? (v.panel as DockPanel) : null;
     const doc = typeof v.doc === "string" && docs.some((d) => d.id === v.doc) ? v.doc : (docs[docs.length - 1]?.id ?? null);
     // a place kept before there were tabs had one: the panel it showed
-    const said = Array.isArray(v.tabs) ? v.tabs.filter((t): t is DockPanel => typeof t === "string" && PANEL_SET.has(t)) : panel ? [panel] : [];
+    const said = Array.isArray(v.tabs) ? v.tabs.filter((t): t is DockPanel => typeof t === "string" && isPanel(t)) : panel ? [panel] : [];
     const tabs = [...new Set(panel ? withTab(said, panel) : said)];
-    const placed = cleanSides(v, tabs);
+    const minimized = cleanMinimized(v.minimized, tabs);
+    const placed = cleanSides(v, tabs, minimized);
     // the right pane shows a panel only while it is on the right
     const right = panel && !placed.sides?.[panel] ? panel : null;
-    const minimized = cleanMinimized(v.minimized, tabs);
     const canvas = typeof v.canvas === "string" && /^cv-[a-z0-9]{8,32}$/.test(v.canvas) ? v.canvas : null;
     // only a room's own place says whose tools it is on
     const agent = key === conversationOf(key) && isRoomKey(key) && typeof v.agent === "string" && /^[\w-]{1,64}$/.test(v.agent) ? v.agent : null;
@@ -796,14 +861,16 @@ export const dock = {
     const room = { width, typingInDock: typingInDock(), declinedIn: declined.get(key)?.get(ask.panel), turn };
     if (!mayShow(key, placeIn(read(), key), room)) return false;
     declined.get(key)?.delete(ask.panel);
-    focus.set(key, { panel: ask.panel, ...(ask.target ? { target: ask.target } : {}), n: ++focusCount });
+    // a shell with a side of its own is brought forward there
+    const shell = ask.target?.kind === "terminal" && shellsApart(placeIn(read(), key)).includes(ask.target.id) ? shellPanel(ask.target.id) : null;
+    focus.set(key, { panel: shell ?? ask.panel, ...(ask.target ? { target: ask.target } : {}), n: ++focusCount });
     const next = ask.target?.kind === "doc"
       ? openDoc(read(), key, { botId: ask.target.botId, name: ask.target.name, mime: ask.target.mime, size: ask.target.size })
       : ask.target?.kind === "canvas"
         ? openCanvas(read(), key, ask.target.id)
-        : showPanel(read(), key, ask.panel);
+        : showPanel(read(), key, shell ?? ask.panel);
     commit(next);
-    revealed.set(key, ask.panel);
+    revealed.set(key, shell ?? ask.panel);
     return true;
   },
   /** What an agent last asked to bring forward in this conversation. */
@@ -833,7 +900,12 @@ export const dock = {
   dismissMini: (key: string, panel: DockPanel) => commit(dismissMini(read(), key, panel)),
   moveMini: (key: string, panel: DockPanel, corner: DockCorner) => commit(moveMini(read(), key, panel, corner)),
   /** A tab moved to another side, by the person. */
-  move: (key: string, panel: DockPanel, side: DockSide) => byPerson(key, moveTab(read(), key, panel, side), panel),
+  move(key: string, panel: DockPanel, side: DockSide) {
+    const shell = shellOf(panel);
+    byPerson(key, shell ? moveShell(read(), key, shell, side) : moveTab(read(), key, panel, side), panel);
+  },
+  /** The server says a shell with a side of its own is gone. */
+  endShell: (key: string, id: string) => commit(endShell(read(), key, id)),
   /** Whose tools a room's dock shows, by the person: an agent's, or the
    * room's own (null). */
   chooseAgent: (roomId: string, botId: string | null) => commit(chooseAgent(read(), roomId, botId)),

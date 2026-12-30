@@ -13,8 +13,9 @@
 // browser pages) shows each as a tab of its own in the strip, flat beside
 // the rest; selecting one brings that panel forward on it, and its ×
 // closes that shell or page. A tab's own menu (right click, or Shift+F10
-// on it) moves it to another side, expands the pane, or opens it in a
-// window of its own. On a tab a dot says what its panel is doing
+// on it) moves it to another side, names a shell, or closes it. A shell
+// moves there on its own and the rest stay (moveShell); a browser's pages
+// move together. On a tab a dot says what its panel is doing
 // (src/lib/dockActivity.ts): blue while an agent works in it, orange while
 // it waits on the person, purple while another person is at it; one on a
 // panel that is not open marks the + instead.
@@ -40,9 +41,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { useFadeScroll } from "@/lib/fadeScroll";
 import { createPortal } from "react-dom";
-import { AppWindow, Collapse, DockBottom, DockLeft, DockRight, DockTop, Expand, Minimize, PanelBottom, PanelLeft, PanelRight, PanelTop, Plus, X } from "@/components/icons";
+import { AppWindow, Collapse, DockBottom, DockLeft, DockRight, DockTop, Expand, Minimize, PanelBottom, PanelLeft, PanelRight, PanelTop, Pencil, Plus, X } from "@/components/icons";
 import { setDockActions, setDockExpanded } from "@/lib/dockActions";
 import { Tip } from "@/components/ui/tooltip";
+import { RenameField } from "@/components/terminal/RenameField";
 import { HeaderButton } from "@/components/terminal/TerminalMenus";
 import {
   DropdownMenu,
@@ -64,6 +66,7 @@ import {
   placeIn,
   canMinimize,
   minimizedIn,
+  shellOf,
   sideForNew,
   sideOf,
   tabsOn,
@@ -96,6 +99,11 @@ export interface DockItem {
   onSelect: () => void;
   /** Its own ×: ends that shell, closes that page. */
   onClose?: () => void;
+  /** Moves this one to another side on its own, the rest staying: one
+   * shell. Without it, what the panel holds moves together. */
+  onMove?: (to: DockSide) => void;
+  /** Its name can be typed, in place of its tab while `on`. */
+  rename?: { on: boolean; start: () => void; done: (title: string) => void };
 }
 
 export interface DockPane {
@@ -225,7 +233,10 @@ export function SideDock({
   const state = useDockState();
   const place = placeIn(state, placeKey);
   const across = side === "top" || side === "bottom";
-  const ordered = DOCK_PANELS.map((id) => panes.find((p) => p.id === id)).filter((p): p is DockPane => Boolean(p));
+  // what the + and the list offer, and after them the shells that sit on
+  // a side of their own, which are only ever tabs
+  const kinds = DOCK_PANELS.map((id) => panes.find((p) => p.id === id)).filter((p): p is DockPane => Boolean(p));
+  const ordered = [...kinds, ...panes.filter((p) => shellOf(p.id) !== null)];
   const pane = paneOf(place, side);
   const shown = pane.open && pane.panel && sideOf(place, pane.panel) === side && ordered.some((p) => p.id === pane.panel) ? pane.panel : null;
   // the right pane shows while open, on its list when no tab is in front;
@@ -326,7 +337,28 @@ export function SideDock({
     return () => setDockActions(shown, null);
   }, [shown, actionSlot]);
 
-  const tab = (key: string, p: DockPane, label: string, icon: ReactNode, isFront: boolean, onSelect: () => void, onClose: () => void, title?: string) => {
+  // A tab's own menu, open at the pointer or under the tab
+  const [menu, setMenu] = useState<{ key: string; x: number; y: number } | null>(null);
+  /** Where a tab goes: a shell on its own, or its whole panel. The keyboard
+   * goes with it, to its tab in the strip it is in now. */
+  const move = (p: DockPane, item: DockItem | undefined, to: DockSide) => {
+    if (item?.onMove) item.onMove(to);
+    else dock.move(placeKey, p.id, to);
+    const tabs = [item && `terminal:${item.id}`, item && `shell:${item.id}:${item.id}`, item && `${p.id}:${item.id}`, p.id].filter(Boolean);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(tabs.map((key) => `[data-dock-tab="${key}"]`).join(","))?.focus());
+  };
+  const tab = (p: DockPane, item?: DockItem) => {
+    const key = item ? `${p.id}:${item.id}` : p.id;
+    const label = item?.label ?? p.label;
+    const icon = item?.icon ?? p.icon;
+    const isFront = p.id === shown && (item?.active ?? true);
+    const onSelect = () => {
+      pick(p.id);
+      item?.onSelect();
+    };
+    const onClose = item?.onClose ?? (() => dock.closeTab(placeKey, p.id));
+    const title = item?.title;
+    if (item?.rename?.on) return <RenameField key={key} title={label} onDone={item.rename.done} />;
     const status = p.status && !(p.status === "working" && isFront) ? STATUS[p.status] : null;
     const said = status ? t("dock.status.labelled", { panel: label, status: t(status.words) }) : label;
     return (
@@ -342,6 +374,20 @@ export function SideDock({
           title={title ?? (p.detail ? `${label}, ${p.detail}` : label)}
           data-dock-tab={key}
           onClick={onSelect}
+          onDoubleClick={item?.rename?.start}
+          onContextMenu={(e) => {
+            if (!canMove) return;
+            e.preventDefault();
+            setMenu({ key, x: e.clientX, y: e.clientY });
+          }}
+          onKeyDown={(e) => {
+            // the menu key, and the keys that stand for it on a keyboard
+            // without one; a Mac sends no context menu for either
+            if (!canMove || !(e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) return;
+            e.preventDefault();
+            const box = e.currentTarget.getBoundingClientRect();
+            setMenu({ key, x: box.left, y: box.bottom });
+          }}
           // the middle button closes it, as its × does
           {...middleClickCloses(onClose)}
           // the tab in front a bordered pill, the rest plain words until
@@ -380,6 +426,18 @@ export function SideDock({
         >
           <X size={12} />
         </button>
+        {menu?.key === key && (
+          <TabMenu
+            at={menu}
+            side={side}
+            count={item?.onMove ? 1 : (p.items?.length ?? 1)}
+            onMove={(to) => move(p, item, to)}
+            onRename={item?.rename?.start}
+            onClose={onClose}
+            closeLabel={t("dock.closeTab", { name: label })}
+            onDone={() => setMenu(null)}
+          />
+        )}
       </div>
     );
   };
@@ -399,7 +457,7 @@ export function SideDock({
       </DropdownMenuTrigger>
       </Tip>
       <DropdownMenuContent align="start" className="min-w-[240px]">
-        {ordered.map((p) => (
+        {kinds.map((p) => (
           <DropdownMenuItem key={p.id} data-dock-kind={p.id} onSelect={() => add(p)}>
             {p.icon}
             <span className="truncate">{p.label}</span>
@@ -439,7 +497,7 @@ export function SideDock({
             onToggle={() => setExpanded(!expanded)}
             side={side}
             canMove={canMove}
-            onMove={(to) => dock.move(placeKey, front.id, to)}
+            onMove={(to) => move(front, shellOf(front.id) ? front.items?.[0] : undefined, to)}
             popOut={front.popOut}
             tabs={front.items?.length ?? 1}
           />
@@ -463,25 +521,7 @@ export function SideDock({
         aria-label={t("dock.panels")}
         className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        {tabs.flatMap((p) =>
-          p.items?.length
-            ? p.items.map((item) =>
-                tab(
-                  `${p.id}:${item.id}`,
-                  p,
-                  item.label,
-                  item.icon ?? p.icon,
-                  p.id === shown && item.active,
-                  () => {
-                    pick(p.id);
-                    item.onSelect();
-                  },
-                  () => (item.onClose ? item.onClose() : dock.closeTab(placeKey, p.id)),
-                  item.title,
-                ),
-              )
-            : [tab(p.id, p, p.label, p.icon, p.id === shown, () => pick(p.id), () => dock.closeTab(placeKey, p.id))],
-        )}
+        {tabs.flatMap((p) => (p.items?.length ? p.items.map((item) => tab(p, item)) : [tab(p)]))}
       </div>
       {/* right after the last tab, and first when there is none */}
       {plus}
@@ -493,7 +533,7 @@ export function SideDock({
   const list = (
     <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-6">
       <div role="list" aria-label={t("dock.panels")} className="flex w-full max-w-[300px] flex-col gap-0.5">
-        {ordered.map((p) => (
+        {kinds.map((p) => (
           <div role="listitem" key={p.id}>
             <button
               type="button"
@@ -579,6 +619,95 @@ const MOVE_ICON: Record<DockSide, ReactNode> = {
   bottom: <DockBottom size={18} />,
 };
 
+/** The four sides, as a row of a menu, the one it is on marked. */
+function MoveTo({ side, count, onMove }: { side: DockSide; count: number; onMove: (to: DockSide) => void }) {
+  const label = count > 1 ? t("dock.moveTabs", { count }) : t("dock.moveTo");
+  return (
+    <>
+      <DropdownMenuLabel>{label}</DropdownMenuLabel>
+      <div role="group" aria-label={label} className="flex gap-1 px-1 pb-1">
+        {(["left", "right", "top", "bottom"] as const).map((to) => (
+          <DropdownMenuItem
+            key={to}
+            data-dock-move={to}
+            aria-label={t(SIDE_WORDS[to])}
+            title={t(SIDE_WORDS[to])}
+            aria-current={to === side ? "true" : undefined}
+            onSelect={() => to !== side && onMove(to)}
+            className={cn("size-9 justify-center p-0", to === side && "bg-accent text-foreground")}
+          >
+            {MOVE_ICON[to]}
+          </DropdownMenuItem>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/**
+ * A tab's own menu: the side it is on and the others it can go to, its
+ * name where it has one to give, and closing it. A shell goes on its own;
+ * a browser's pages share the one page the browser can show at a time, so
+ * they go together, and the menu says how many.
+ */
+function TabMenu({
+  at,
+  side,
+  count,
+  onMove,
+  onRename,
+  onClose,
+  closeLabel,
+  onDone,
+}: {
+  at: { x: number; y: number };
+  side: DockSide;
+  count: number;
+  onMove: (to: DockSide) => void;
+  onRename?: () => void;
+  onClose: () => void;
+  closeLabel: string;
+  onDone: () => void;
+}) {
+  // what was picked runs once the menu has gone and let the keyboard go,
+  // so a name's field or the moved tab can take it
+  const picked = useRef<(() => void) | null>(null);
+  const clickedAway = useRef(false);
+  const anchor = useRef<HTMLSpanElement>(null);
+  return (
+    <DropdownMenu modal={false} defaultOpen>
+      <DropdownMenuTrigger asChild>
+        <span ref={anchor} aria-hidden className="pointer-events-none fixed size-0" style={{ left: at.x, top: at.y }} />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        sideOffset={2}
+        className="min-w-[180px]"
+        onInteractOutside={() => (clickedAway.current = true)}
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+          if (picked.current) picked.current();
+          else if (!clickedAway.current) anchor.current?.parentElement?.querySelector<HTMLElement>("[role=tab]")?.focus();
+          onDone();
+        }}
+      >
+        <MoveTo side={side} count={count} onMove={(to) => (picked.current = () => onMove(to))} />
+        <DropdownMenuSeparator />
+        {onRename && (
+          <DropdownMenuItem onSelect={() => (picked.current = onRename)}>
+            <Pencil />
+            {t("terminalMenus.renameTab")}
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem onSelect={() => (picked.current = onClose)}>
+          <X />
+          {closeLabel}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 /**
  * Expand, at the pane's top right. A click expands the pane over the
  * conversation, and once it has, the button says Show conversation and
@@ -640,22 +769,7 @@ function ExpandControl({
       <DropdownMenuContent align="end" className="min-w-[220px]" onPointerEnter={rest} onPointerLeave={leave}>
         {canMove && (
           <>
-            <DropdownMenuLabel>{tabs > 1 ? t("dock.moveTabs", { count: tabs }) : t("dock.moveTo")}</DropdownMenuLabel>
-            <div role="group" aria-label={tabs > 1 ? t("dock.moveTabs", { count: tabs }) : t("dock.moveTo")} className="flex gap-1 px-1 pb-1">
-              {(["left", "right", "top", "bottom"] as const).map((to) => (
-                <DropdownMenuItem
-                  key={to}
-                  data-dock-move={to}
-                  aria-label={t(SIDE_WORDS[to])}
-                  title={t(SIDE_WORDS[to])}
-                  aria-current={to === side ? "true" : undefined}
-                  onSelect={() => to !== side && onMove(to)}
-                  className={cn("size-9 justify-center p-0", to === side && "bg-accent text-foreground")}
-                >
-                  {MOVE_ICON[to]}
-                </DropdownMenuItem>
-              ))}
-            </div>
+            <MoveTo side={side} count={tabs} onMove={onMove} />
             <DropdownMenuSeparator />
           </>
         )}

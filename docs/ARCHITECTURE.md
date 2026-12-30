@@ -4285,8 +4285,9 @@ not, on which panel, and with which panels open as tabs, per
 conversation; its width is per device.
 
 **Panes on every side.** The right pane is the dock as it was; a tab can
-move to the left, the top or the bottom from its pane's ⋯ menu ("Move this
-tab to", `moveTab`), which opens a pane on that side with a strip, a +, a
+move to the left, the top or the bottom from the menu on its pane's expand
+button or from its own (right click, or Shift+F10 on it; `moveTab`), which
+opens a pane on that side with a strip, a +, a
 ⋯ and expand of its own, so a bottom pane can sit alongside the right
 one. Which side each panel sits on, and each side's pane, are remembered
 per conversation (`sides`, `panes`); the left pane's width and the top
@@ -4347,8 +4348,18 @@ panel then drawing no strip of its own and its menu floating in the
 screen's corner) and every page of the browser (in the chat's scope). Its
 × closes that shell or page, + on it opens another, and the panel keeps
 them all drawn while hidden, so a shell's screen and a page stay as they
-were. Such a panel's tabs move together, since one terminal and one
-browser surface are drawn per window. What a panel keeps (open files, shells)
+were. A shell can sit on a side of its own while the rest stay
+(`moveShell`): its tab's menu moves it, and it is then a panel of its own
+(`shell:` and its id), with its own tab, small window and options. The
+terminal panel goes on drawing every shell, each into an element that is
+moved to where the shell sits (`src/components/terminal/shellSlots.ts`),
+so nothing is replayed and one event stream carries them all; it is kept
+for that even while the terminal itself is closed (`resting`). A side
+never holds both: the shell moved to the terminal's side, or the terminal
+to the shell's, joins them again. Which shells sit apart is the
+conversation's to remember, and one that ends is forgotten (`endShell`).
+The browser's pages move together, since the browser shows one page at a
+time in one place. A room keeps one pane, so nothing moves there. What a panel keeps (open files, shells)
 outlives its tab. The + lists every kind the conversation offers, with
 what each holds (Changes says `+12 −3`, Files how many are open) and its
 key: Shift+Cmd+F Files, Shift+Cmd+D Changes, Shift+Cmd+B the browser and

@@ -2,6 +2,7 @@
 // a conversation, remembered per conversation. These walk what it keeps,
 // what it forgets, and what it must not do on its own.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 import {
@@ -28,6 +29,11 @@ import {
   ACROSS_SIZE,
   dropPanel,
   moveTab,
+  moveShell,
+  endShell,
+  shellOf,
+  shellPanel,
+  shellsApart,
   paneOf,
   shownAnywhere,
   sideOf,
@@ -44,6 +50,7 @@ import {
   toggleDock,
   type DockState,
 } from "../src/lib/dock.ts";
+import { shellSlots } from "../src/components/terminal/shellSlots.ts";
 import { dockChord, expandChord, panelChord } from "../src/lib/dockKeys.ts";
 import { keysFor } from "../src/lib/shortcuts.ts";
 
@@ -385,6 +392,135 @@ describe("shown by an agent on purpose", () => {
     const place = placeIn(dock.get(), key);
     assert.equal(place.panel, "docs");
     assert.equal(place.doc, "ask-doc/notes/a.md");
+  });
+});
+
+describe("one shell on a side of its own", () => {
+  const terminal = () => showPanel(showPanel(empty(), a, "changes", 1), a, "terminal", 2);
+
+  test("it goes there and the terminal stays where it was, with the rest", () => {
+    const s = moveShell(terminal(), a, "s1", "bottom", 3);
+    const place = placeIn(s, a);
+    assert.deepEqual(shellsApart(place), ["s1"]);
+    assert.deepEqual(paneOf(place, "bottom"), { open: true, panel: "shell:s1" });
+    assert.equal(place.panel, "terminal", "the right pane is still on the terminal");
+    assert.deepEqual(tabsOn(place, "right"), ["changes", "terminal"]);
+    assert.deepEqual(shellsApart(placeIn(s, b)), [], "another conversation keeps its shells together");
+  });
+
+  test("two can sit apart, on one side or on two", () => {
+    let s = moveShell(moveShell(terminal(), a, "s1", "bottom", 3), a, "s2", "left", 4);
+    assert.equal(paneOf(placeIn(s, a), "left").panel, "shell:s2");
+    s = moveShell(s, a, "s2", "bottom", 5);
+    assert.deepEqual(tabsOn(placeIn(s, a), "bottom"), ["shell:s1", "shell:s2"]);
+    assert.deepEqual(paneOf(placeIn(s, a), "left"), { open: false, panel: null }, "the side it left closes");
+  });
+
+  test("moved to the terminal's side it joins the rest, and nothing is left behind", () => {
+    let s = moveShell(terminal(), a, "s1", "bottom", 3);
+    s = moveShell(s, a, "s1", "right", 4);
+    const place = placeIn(s, a);
+    assert.deepEqual(shellsApart(place), []);
+    assert.equal(place.panel, "terminal");
+    assert.equal(paneOf(place, "bottom").open, false);
+    assert.equal(JSON.stringify(place).includes("shell:"), false, "no side or tab of it is kept");
+  });
+
+  test("a shell already with the terminal does not move onto its own side", () => {
+    const s = terminal();
+    assert.equal(moveShell(s, a, "s1", "right", 3), s);
+  });
+
+  test("the terminal moved or opened onto that side takes it back", () => {
+    let s = moveShell(terminal(), a, "s1", "bottom", 3);
+    s = moveTab(s, a, "terminal", "bottom", 4);
+    assert.deepEqual(shellsApart(placeIn(s, a)), []);
+    assert.deepEqual(tabsOn(placeIn(s, a), "bottom"), ["terminal"]);
+    // the terminal closed, the lone shell moved to where it opens
+    s = dropPanel(moveShell(terminal(), a, "s1", "bottom", 5), a, "terminal", 6);
+    s = moveShell(s, a, "s1", "right", 7);
+    assert.deepEqual(shellsApart(placeIn(s, a)), ["s1"], "with no terminal there, it is still on its own");
+    s = showPanel(s, a, "terminal", 8);
+    assert.deepEqual(shellsApart(placeIn(s, a)), []);
+    assert.equal(placeIn(s, a).panel, "terminal");
+  });
+
+  test("the terminal closing leaves it, and its own end takes its tab", () => {
+    let s = dropPanel(moveShell(terminal(), a, "s1", "bottom", 3), a, "terminal", 4);
+    assert.equal(shownAnywhere(placeIn(s, a), "shell:s1"), true);
+    s = endShell(s, a, "s1", 5);
+    assert.deepEqual(shellsApart(placeIn(s, a)), []);
+    assert.equal(paneOf(placeIn(s, a), "bottom").open, false);
+    assert.equal(endShell(s, a, "s1", 6), s, "one that is not apart is nothing to end here");
+  });
+
+  test("minimized, it is still apart, and comes back to its own side, a reload between", () => {
+    let s = minimizeTab(moveShell(terminal(), a, "s1", "left", 3), a, "shell:s1", 4);
+    assert.deepEqual(shellsApart(placeIn(s, a)), ["s1"]);
+    s = parseDock(JSON.stringify(s.places), null);
+    s = restoreTab(s, a, "shell:s1", 5);
+    assert.deepEqual(paneOf(placeIn(s, a), "left"), { open: true, panel: "shell:s1" });
+    assert.deepEqual(shellsApart(placeIn(endShell(minimizeTab(s, a, "shell:s1", 6), a, "s1", 7), a)), [], "ended while minimized, its window goes");
+  });
+
+  test("kept on this device, and only for ids that are ids", () => {
+    const kept = parseDock(JSON.stringify(moveShell(terminal(), a, "s1", "bottom", 3).places), null);
+    assert.deepEqual(paneOf(placeIn(kept, a), "bottom"), { open: true, panel: "shell:s1" });
+    for (const bad of ["shell:", "shell:../x", "shell:a b", `shell:${"x".repeat(65)}`, "shell"]) {
+      const s = parseDock(JSON.stringify({ [a]: { open: true, panel: bad, tabs: [bad], sides: { [bad]: "left" }, minimized: [{ panel: bad, corner: "top-left" }] } }), null);
+      assert.deepEqual([placeIn(s, a).panel, placeIn(s, a).tabs, placeIn(s, a).sides, placeIn(s, a).minimized], [null, [], undefined, undefined], bad);
+      assert.equal(shellOf(bad), null, bad);
+    }
+    assert.equal(moveShell(terminal(), a, "../x", "left", 3).places[a].tabs.length, 2, "a name that is not an id moves nothing");
+    const orphan = parseDock(JSON.stringify({ [a]: { tabs: ["docs"], sides: { "shell:s9": "left" } } }), null);
+    assert.equal(placeIn(orphan, a).sides, undefined, "a side for a shell that is not there is forgotten");
+  });
+
+  test("an agent showing that shell brings it forward where it sits, not the terminal", () => {
+    const key = chatKey("bot-apart", "lane1");
+    dock.setCurrent(key);
+    dock.noteTurn(key, "turn1", ["terminal", "docs"]);
+    dock.show(key, "terminal");
+    dock.move(key, shellPanel("s1"), "bottom");
+    dock.hide(key, "bottom");
+    dock.hide(key);
+    assert.equal(dock.ask({ botId: "bot-apart", threadId: "lane1", panel: "terminal", target: { kind: "terminal", id: "s1" } }, REVEAL_WIDTH + 10), true);
+    const place = placeIn(dock.get(), key);
+    assert.equal(shownAnywhere(place, "shell:s1"), true);
+    assert.equal(place.open, false, "the terminal's pane stays as the person left it");
+    assert.equal(dock.focus(key)?.panel, "shell:s1");
+  });
+});
+
+describe("a shell's screen in the box it sits in", () => {
+  // as much of an element as the slots touch
+  const element = () => {
+    const el = { className: "", dataset: {} as Record<string, string>, parentNode: null as unknown, moves: 0, appendChild(child: { parentNode: unknown }) { child.parentNode = el; el.moves++; } };
+    return el;
+  };
+  test("one element for each shell, moved and never made again", () => {
+    const slots = shellSlots(() => element() as unknown as HTMLDivElement);
+    const [panel, pane] = [element(), element()];
+    const screen = slots.holder("s1");
+    slots.attach("s1")(panel as unknown as HTMLDivElement);
+    assert.equal(screen.parentNode, panel);
+    slots.attach("s1")(pane as unknown as HTMLDivElement);
+    slots.attach("s1")(null); // the box it left goes after the new one came
+    slots.attach("s1")(pane as unknown as HTMLDivElement);
+    assert.equal(screen.parentNode, pane);
+    assert.equal(pane.moves, 1, "drawn again in the same box, it is left alone: moving it would lose the keyboard");
+    assert.equal(slots.holder("s1"), screen);
+    assert.notEqual(slots.holder("s2"), screen);
+    assert.equal(screen.dataset.shell, "s1");
+  });
+
+  test("in the dock's strip a shell's name is typed in its tab", () => {
+    // the terminal's own strip is hidden in the dock, and the field was
+    // only ever there: Rename tab did nothing
+    const strip = readFileSync(new URL("../src/components/dock/SideDock.tsx", import.meta.url), "utf8");
+    assert.match(strip, /item\?\.rename\?\.on\) return <RenameField/);
+    const panes = readFileSync(new URL("../src/components/dock/agentPanes.tsx", import.meta.url), "utf8");
+    assert.match(panes, /on: terminalTabs\.renaming === shell\.id/);
   });
 });
 

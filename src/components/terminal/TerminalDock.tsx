@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { TerminalPanel } from "@/components/Terminal";
+import { useShellSlots } from "@/components/terminal/shellSlots";
 import { cn } from "@/lib/cn";
 import {
   across,
@@ -57,6 +58,7 @@ export function useTerminalDock({
   onClose,
   askNew,
   sideDock = false,
+  apart,
 }: {
   open: boolean;
   botId: string;
@@ -67,6 +69,9 @@ export function useTerminalDock({
    * the right is one of its panels, drawn in `dockSlot`, rather than a
    * column of its own with its own edge. */
   sideDock?: boolean;
+  /** The shells that sit on a side of the dock of their own, by id. The
+   * panel is kept while there are any, on screen or not: it draws them. */
+  apart?: readonly string[];
 }) {
   const [layout, setLayout] = useTerminalLayout();
   const [holder] = useState(() => {
@@ -77,6 +82,7 @@ export function useTerminalDock({
   const body = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
   const [dragging, setDragging] = useState<number | null>(null);
+  const slots = useShellSlots();
   const [focusNonce, setFocusNonce] = useState(0);
   const fill = layout.arrangement === "fill";
   const side = open ? dockSide(layout) : null;
@@ -157,12 +163,12 @@ export function useTerminalDock({
         )
       : null;
 
-  const panel = open
+  const panel = open || apart?.length
     ? createPortal(
         <TerminalPanel
           botId={botId}
           botName={botName}
-          mode={fill ? "fill" : "docked"}
+          mode={fill && open ? "fill" : "docked"}
           onClose={onClose}
           onPopOut={
             way
@@ -175,6 +181,9 @@ export function useTerminalDock({
           askNew={askNew}
           focusNonce={focusNonce}
           flat={inDock && !fill}
+          apart={apart}
+          slots={slots}
+          resting={!open}
         />,
         holder,
       )
@@ -187,7 +196,12 @@ export function useTerminalDock({
         onClose();
       }
     : undefined;
-  return { layout, setLayout, inDock, body, slot, dockSlot, overlay, panel, popOut };
+  /** The box one shell's screen goes in, on the side it was moved to. Said
+   * to be a terminal, so its keys are not the conversation's. */
+  const shellSlot = (id: string) => (
+    <div ref={slots.attach(id)} data-terminal-panel="docked" className="relative min-h-0 w-full min-w-0 flex-1 bg-card" />
+  );
+  return { layout, setLayout, inDock, body, slot, dockSlot, shellSlot, overlay, panel, popOut };
 }
 
 /**

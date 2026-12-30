@@ -8,7 +8,7 @@
 // tool is the same thing with the same count and dot in both. Where they
 // differ is said by whoever asks: where the terminal is drawn (a chat's
 // can sit outside the dock), and what only a chat has (meeting notes).
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { Activity, Bot as BotIcon, FileDiff, Folder, Globe, Hourglass, ListChecks, Monitor, Shapes, SquareTerminal } from "@/components/icons";
 import { act as browserAct, DockedBrowser, MiniBrowser, MiniViewport, showPage, useBrowserState, useBrowserWhere, useMiniAspect, useTabScope } from "@/components/browser/BrowserPanel";
 import { CanvasPanel } from "@/components/canvas/CanvasPanel";
@@ -18,7 +18,9 @@ import { showTerminalTab, useTerminalTabs } from "@/components/Terminal";
 import { TracePanel } from "@/components/trace/TracePanel";
 import { tabLabel } from "@/lib/appBrowser";
 import { runningCount } from "@/lib/backgroundTasks";
-import { dock, shownAnywhere, type DockPlace } from "@/lib/dock";
+import { dock, shellPanel, shellsApart, shownAnywhere, sideOf, type DockPlace, type DockSide } from "@/lib/dock";
+import { activeAfterClose } from "@/lib/terminalTabs";
+import type { TerminalInfo } from "@/lib/useTerminalStream";
 import { browserStatus, computerStatus, pageOpen, strongest, tabsInScope } from "@/lib/dockActivity";
 import { t } from "@/lib/i18n";
 import { dockWindowAddress, dockWindowAsk, type DockWindowPanel } from "@/lib/dockWindow";
@@ -30,7 +32,7 @@ import { api, useStore, type Bot, type Message } from "@/state/store";
 import { ChangesPanel, useLaneChanges } from "./ChangesPanel";
 import { FilesPanel } from "./FilesPanel";
 import { PlanPanel } from "./PlanPanel";
-import type { DockPane } from "./SideDock";
+import type { DockItem, DockPane } from "./SideDock";
 import { TasksPanel, useBackgroundTasks } from "./TasksPanel";
 
 /** What is running in a panel, beside its name: "running" for one, the
@@ -63,6 +65,9 @@ export interface AgentTerminal {
   inDock: boolean;
   render: () => ReactNode;
   popOut?: () => void;
+  /** Where one shell's screen goes on a side of its own; nothing where
+   * shells cannot have one (a room keeps its one pane). */
+  shell?: (id: string) => ReactNode;
   /** Bring it into the dock and in front, on whichever shell is chosen. */
   show: () => void;
 }
@@ -119,6 +124,36 @@ export function useAgentPanes({
   // the running extensions' panels, as one more panel of the dock
   const extensionsPane = useExtensionsPane();
   const terminalTabs = useTerminalTabs(bot.id);
+  // the shells on a side of their own, and the ones of those that ended
+  // since: here, on another device, or with the server
+  const allShells = terminalTabs?.all ?? null;
+  const apart = terminal.shell ? shellsApart(place) : [];
+  const ended = allShells ? apart.filter((id) => !allShells.some((shell) => shell.id === id)).join(" ") : "";
+  useEffect(() => {
+    if (ended) for (const id of ended.split(" ")) dock.endShell(placeKey, id);
+  }, [ended, placeKey]);
+  /** A shell as a tab of the dock's strip, an agent's own wearing its
+   * badge. */
+  const shellItem = (shell: TerminalInfo): Omit<DockItem, "active" | "onSelect"> => ({
+    id: shell.id,
+    label: shell.title,
+    icon: shell.agent ? <BotIcon size={14} className="text-brand-ink" /> : <SquareTerminal size={14} />,
+    title: shell.agent ? t("terminal.agentTab", { name: shell.agent.name, command: shell.agent.command }) : shell.cwd,
+    onClose: () => terminalTabs?.close(shell.id),
+    rename: terminalTabs
+      ? { on: terminalTabs.renaming === shell.id, start: () => terminalTabs.startRename(shell.id), done: (title) => terminalTabs.rename(shell.id, title) }
+      : undefined,
+  });
+  /** One shell to another side. The one beside it comes forward where it
+   * was; back with the rest, it is the one in front. */
+  const moveShell = (id: string, to: DockSide) => {
+    const rest = terminalTabs?.tabs.map((shell) => shell.id) ?? [];
+    const next = rest.includes(id) ? activeAfterClose(rest, id, terminalTabs?.current ?? null) : null;
+    const joins = place.tabs.includes("terminal") && sideOf(place, "terminal") === to;
+    dock.move(placeKey, shellPanel(id), to);
+    if (joins) showTerminalTab(bot.id, id);
+    else if (next) showTerminalTab(bot.id, next);
+  };
   // what the agent has running beside the chat, for Background tasks
   const tasks = useBackgroundTasks(bot.id);
   // what this conversation's turns changed, for the Changes panel and the
@@ -203,27 +238,36 @@ export function useAgentPanes({
       label: t("dock.terminal.label"),
       icon: <SquareTerminal size={15} />,
       keys: key("dockTerminal"),
-      count: runningLabel(terminalTabs?.tabs.length ?? 0),
+      count: runningLabel(allShells?.length ?? 0),
       keepAlive: true,
-      // each shell a tab of its own in the dock's strip, an agent's own
-      // wearing its badge
+      // each shell a tab of its own in the dock's strip
       items: terminal.inDock
-        ? (terminalTabs?.tabs ?? []).map((tab) => ({
-            id: tab.id,
-            label: tab.title,
-            icon: tab.agent ? <BotIcon size={14} className="text-brand-ink" /> : <SquareTerminal size={14} />,
-            title: tab.agent ? t("terminal.agentTab", { name: tab.agent.name, command: tab.agent.command }) : tab.cwd,
-            active: tab.id === terminalTabs?.current,
-            onSelect: () => showTerminalTab(bot.id, tab.id),
-            onClose: () => terminalTabs?.close(tab.id),
+        ? (terminalTabs?.tabs ?? []).map((shell, _at, rest) => ({
+            ...shellItem(shell),
+            active: shell.id === terminalTabs?.current,
+            onSelect: () => showTerminalTab(bot.id, shell.id),
+            // the only one there is the terminal: moving it moves that
+            onMove: terminal.shell && rest.length > 1 ? (to: DockSide) => moveShell(shell.id, to) : undefined,
           }))
         : undefined,
       onAdd: () => {
-        if (terminalTabs?.tabs.length) terminalTabs.add();
+        if (terminalTabs?.tabs.length && !terminalTabs.resting) terminalTabs.add();
       },
       popOut: terminal.popOut,
       render: terminal.render,
     },
+    // and one that was moved on its own, a panel of its own. Its screen is
+    // drawn by the terminal wherever it sits, so it loses nothing hidden.
+    ...apart.map((id): DockPane => {
+      const shell = allShells?.find((one) => one.id === id);
+      return {
+        id: shellPanel(id),
+        label: shell?.title ?? t("dock.terminal.label"),
+        icon: shell?.agent ? <BotIcon size={14} className="text-brand-ink" /> : <SquareTerminal size={14} />,
+        items: shell ? [{ ...shellItem(shell), active: true, onSelect: () => {}, onMove: (to) => moveShell(id, to) }] : undefined,
+        render: () => terminal.shell!(id),
+      };
+    }),
     ...(plans
       ? [
           {
@@ -246,6 +290,7 @@ export function useAgentPanes({
           tasks={tasks}
           agentName={bot.name}
           onShowTab={(id) => {
+            if (apart.includes(id)) return dock.show(placeKey, shellPanel(id));
             showTerminalTab(bot.id, id);
             terminal.show();
           }}

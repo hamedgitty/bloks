@@ -28,7 +28,7 @@ import { MiniDock } from "./dock/MiniDock";
 import { useDockExpanded } from "@/lib/dockActions";
 import { useAgentPanes } from "./dock/agentPanes";
 import { DockHostContext, type DockHost } from "./dock/context";
-import { chatKey, dock, DOCK_SIDES, minimizedIn, paneOf, placeIn, shownAnywhere, sideOf, useDockFocus, useDockState, type DockPanel } from "@/lib/dock";
+import { chatKey, dock, DOCK_SIDES, minimizedIn, paneOf, placeIn, shellsApart, shownAnywhere, sideOf, useDockFocus, useDockState, type DockPanel } from "@/lib/dock";
 import { currentTurn, turnComputerUse } from "@/lib/dockActivity";
 import { dockChord, expandChord, panelChord } from "@/lib/dockKeys";
 import { moveTerminal } from "@/lib/terminalLayout";
@@ -799,6 +799,7 @@ export function ChatView({ bot }: { bot: Bot }) {
     botName: bot.name,
     askNew: terminalAskNew,
     sideDock: true,
+    apart: shellsApart(dockPlace),
     onClose: () => {
       setTerminalOpen(false);
       dock.drop(dockKey, "terminal");
@@ -912,6 +913,7 @@ export function ChatView({ bot }: { bot: Bot }) {
       render: () =>
         terminal.dockSlot ?? <div className="flex h-full items-center justify-center text-small text-muted-foreground">{t("common.loading")}</div>,
       popOut: window.bloks ? terminal.popOut : undefined,
+      shell: terminal.shellSlot,
       show: () => {
         terminalToDock();
         dock.show(dockKey, "terminal");

@@ -17,7 +17,7 @@
 // broken. Input goes back as a POST per keystroke burst, which is more
 // requests than a socket would take and exactly as many round trips, over
 // loopback to this same machine.
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -29,6 +29,9 @@ import { toast } from "@/components/ui/toast";
 import { HeaderButton, LayoutMenu, MoreMenu } from "@/components/terminal/TerminalMenus";
 import { createPortal } from "react-dom";
 import { useDockActions } from "@/lib/dockActions";
+import { shellPanel } from "@/lib/dock";
+import { RenameField } from "@/components/terminal/RenameField";
+import { useShellSlots, type ShellSlots } from "@/components/terminal/shellSlots";
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/cn";
 import { chordLabel, platformOf } from "@/lib/shortcuts";
@@ -411,15 +414,26 @@ const tabAsks = new Set<(botId: string, id: string) => void>();
 // What an open panel's tabs are, for the side dock to draw each as a tab
 // of its own (dock/SideDock.tsx, flat), and how it closes and adds one.
 interface PanelTabs {
+  /** The shells that are tabs of the panel. */
   tabs: readonly TerminalInfo[];
+  /** Every shell, those on a side of their own too; null until the server
+   * has said which there are. */
+  all: readonly TerminalInfo[] | null;
+  /** The panel itself is not on screen, only shells that sit apart. */
+  resting: boolean;
   current: string | null;
+  /** The one whose name is being typed, in whichever strip it is in. */
+  renaming: string | null;
+  startRename: (id: string) => void;
+  rename: (id: string, title: string) => void;
   close: (id: string) => void;
   add: () => void;
 }
 const panelTabs = new Map<string, PanelTabs>();
 const tabListeners = new Set<() => void>();
 const noTabs: PanelTabs | null = null;
-const NO_TABS: readonly TerminalInfo[] = [];
+const NO_TABS: TerminalInfo[] = [];
+const NONE_APART: readonly string[] = [];
 function publishTabs(botId: string, tabs: PanelTabs | null) {
   if (tabs) panelTabs.set(botId, tabs);
   else panelTabs.delete(botId);
@@ -466,10 +480,19 @@ export function TerminalPanel({
   focusNonce = 0,
   flat = false,
   onFill,
+  apart = NONE_APART,
+  slots,
+  resting = false,
 }: {
   botId: string;
   botName: string;
   mode: TerminalMode;
+  /** The shells that sit on a side of the dock of their own: drawn here,
+   * into `slots`, but none of this panel's tabs. */
+  apart?: readonly string[];
+  slots?: ShellSlots;
+  /** Not on screen itself: here only to draw the shells that sit apart. */
+  resting?: boolean;
   /** Hide the panel. The shells keep running. */
   onClose: () => void;
   onPopOut?: () => void;
@@ -498,7 +521,12 @@ export function TerminalPanel({
   const closingLast = useRef(false);
   const platform = platformOf();
 
-  const tabs = list ?? [];
+  const ownSlots = useShellSlots();
+  const screens = slots ?? ownSlots;
+  const all = list ?? NO_TABS;
+  const apartKey = apart.join(" ");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const tabs = useMemo(() => (apart.length ? all.filter((tab) => !apart.includes(tab.id)) : all), [all, apartKey]);
   const current = tabs.find((tab) => tab.id === active) ?? tabs[0] ?? null;
   const ids = tabs.map((tab) => tab.id);
 
@@ -541,7 +569,7 @@ export function TerminalPanel({
     size.current = null;
     opening.current = false;
     closingLast.current = false;
-  }, [botId]);
+  }, [botId, resting]);
 
   /** The first shell, opened at the size the pending screen measured. */
   const ensure = useCallback(
@@ -549,22 +577,28 @@ export function TerminalPanel({
       size.current = { cols, rows };
       if (opening.current || closingLast.current) return;
       opening.current = true;
-      terminalApi
-        .ensure(botId, cols, rows)
+      // with every shell there is sitting apart, the server has a first one
+      // already, and this panel wants one of its own
+      (all.length ? terminalApi.create : terminalApi.ensure)(botId, cols, rows)
         .then(({ terminal }) => {
           setActive(terminal.id);
           focusTab(terminal.id);
         })
-        .catch((e: Error) => toast.error(e.message))
-        .finally(() => {
+        .catch((e: Error) => {
           opening.current = false;
+          toast.error(e.message);
         });
     },
-    [botId, setActive, focusTab],
+    [botId, all.length, setActive, focusTab],
   );
+  // opened once it is in the list, not before: asked again in between,
+  // it would open a second
+  useEffect(() => {
+    if (tabs.length) opening.current = false;
+  }, [tabs.length]);
 
   const newTab = useCallback(async () => {
-    if (tabs.length >= MAX_TABS) {
+    if (all.length >= MAX_TABS) {
       toast(t("terminal.tooMany", { count: MAX_TABS }));
       return;
     }
@@ -576,12 +610,14 @@ export function TerminalPanel({
     } catch (e) {
       toast.error((e as Error).message);
     }
-  }, [botId, tabs.length, setActive, focusTab]);
+  }, [botId, all.length, setActive, focusTab]);
 
   const closeTab = useCallback(
     async (id: string) => {
-      const tab = tabs.find((tab) => tab.id === id);
+      const tab = all.find((tab) => tab.id === id);
       if (!tab) return;
+      // one that sits apart ends without touching this panel's own tabs
+      const alone = !ids.includes(id);
       const busy = await terminalApi.busy(botId, id).catch(() => ({ running: false, command: undefined }));
       if (busy.running) {
         const yes = await confirm({
@@ -590,7 +626,11 @@ export function TerminalPanel({
           confirmLabel: t("common.close"),
           destructive: true,
         });
-        if (!yes) return focusTab(current?.id ?? null);
+        if (!yes) return alone ? handles.current.get(id)?.focus() : focusTab(current?.id ?? null);
+      }
+      if (alone) {
+        await terminalApi.close(botId, id).catch((e: Error) => toast.error(e.message));
+        return;
       }
       const last = tabs.length === 1;
       if (last) closingLast.current = true;
@@ -606,18 +646,19 @@ export function TerminalPanel({
       if (last) onClose();
       else focusTab(next);
     },
-    [botId, tabs, ids, current, setActive, focusTab, onClose],
+    [botId, all, tabs, ids, current, setActive, focusTab, onClose],
   );
 
   const rename = useCallback(
     (id: string, title: string) => {
       setRenaming(null);
-      const before = tabs.find((tab) => tab.id === id)?.title;
-      if (!title.trim() || title.trim() === before) return focusTab(id);
+      const before = all.find((tab) => tab.id === id)?.title;
+      const back = () => (ids.includes(id) ? focusTab(id) : handles.current.get(id)?.focus());
+      if (!title.trim() || title.trim() === before) return back();
       terminalApi.rename(botId, id, title).catch((e: Error) => toast.error(e.message));
-      focusTab(id);
+      back();
     },
-    [botId, tabs, focusTab],
+    [botId, all, ids, focusTab],
   );
 
   const restart = useCallback(
@@ -649,8 +690,8 @@ export function TerminalPanel({
 
   // The keys, while the panel is open. ⌃` itself belongs to the
   // conversation, which is what shows and hides this.
-  const keys = useRef({ newTab, closeTab, select, ids, current, mode, setLayout, onFill });
-  keys.current = { newTab, closeTab, select, ids, current, mode, setLayout, onFill };
+  const keys = useRef({ newTab, closeTab, select, ids, current, mode, setLayout, onFill, apart, resting });
+  keys.current = { newTab, closeTab, select, ids, current, mode, setLayout, onFill, apart, resting };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
@@ -658,6 +699,14 @@ export function TerminalPanel({
       if (!chord || chord === "toggle") return;
       const k = keys.current;
       const inside = Boolean(root.current?.contains(document.activeElement));
+      // in a shell on a side of its own, closing means that one
+      const alone = document.activeElement?.closest<HTMLElement>("[data-shell]")?.dataset.shell;
+      if (chord === "close" && alone && k.apart.includes(alone)) {
+        e.preventDefault();
+        void k.closeTab(alone);
+        return;
+      }
+      if (k.resting) return;
       // closing is the one that ends something, so it is only heard from
       // inside the terminal
       if (chord === "close" && !inside) return;
@@ -695,16 +744,18 @@ export function TerminalPanel({
   closeRef.current = closeTab;
   const newRef = useRef(newTab);
   newRef.current = newTab;
+  const renameRef = useRef(rename);
+  renameRef.current = rename;
   useEffect(() => {
-    publishTabs(botId, { tabs: list ?? NO_TABS, current: current?.id ?? null, close: (id) => void closeRef.current(id), add: () => void newRef.current() });
-  }, [botId, list, current?.id]);
+    publishTabs(botId, { tabs, all: list, resting, current: current?.id ?? null, renaming, startRename: setRenaming, rename: (id, title) => renameRef.current(id, title), close: (id) => void closeRef.current(id), add: () => void newRef.current() });
+  }, [botId, tabs, list, resting, current?.id, renaming]);
   useEffect(() => () => publishTabs(botId, null), [botId]);
   useEffect(() => {
-    if (!loaded || askNew === askedNew.current) return;
+    if (!loaded || resting || askNew === askedNew.current) return;
     askedNew.current = askNew;
     if (tabs.length > 0) void newTab();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [askNew, loaded]);
+  }, [askNew, loaded, resting]);
 
   useEffect(() => {
     if (focusNonce) focusTab(null);
@@ -840,7 +891,7 @@ export function TerminalPanel({
           })}
         </div>
         {!flat && (
-          <HeaderButton label={t("terminal.newTerminalTab")} onClick={() => void newTab()} disabled={!loaded || tabs.length >= MAX_TABS}>
+          <HeaderButton label={t("terminal.newTerminalTab")} onClick={() => void newTab()} disabled={!loaded || all.length >= MAX_TABS}>
             <Plus size={16} />
           </HeaderButton>
         )}
@@ -882,17 +933,23 @@ export function TerminalPanel({
       )}
 
       <div className="relative min-h-0 flex-1">
-        {loaded && tabs.length === 0 && (
+        {loaded && !resting && tabs.length === 0 && (
           // Nothing open yet: a screen to measure, and the first shell is
           // opened at its size (see TerminalView).
           <TerminalView key="first" botId={botId} info={null} visible register={register} onSized={ensure} />
         )}
         {tabs.map((tab) => (
+          <div key={tab.id} ref={screens.attach(tab.id)} className="contents" />
+        ))}
+      </div>
+      {/* every shell's screen, each in an element of its own that sits in
+          the box above or on the side it was moved to (shellSlots.ts) */}
+      {all.map((tab) =>
+        createPortal(
           <TerminalView
-            key={tab.id}
             botId={botId}
             info={tab}
-            visible={tab.id === current?.id}
+            visible={tab.id === current?.id || apart.includes(tab.id)}
             register={register}
             onSized={(cols, rows) => {
               if (tab.id === current?.id) size.current = { cols, rows };
@@ -904,41 +961,33 @@ export function TerminalPanel({
               } else handles.current.delete(tab.id);
             }}
             onRestart={() => void restart(tab.id)}
+          />,
+          screens.holder(tab.id),
+          tab.id,
+        ),
+      )}
+      {all
+        .filter((tab) => apart.includes(tab.id))
+        .map((tab) => (
+          <LoneShellMenu
+            key={tab.id}
+            id={tab.id}
+            prefs={prefs}
+            onPrefs={setPrefs}
+            onClear={() => clear(tab.id)}
+            onRestart={() => void restart(tab.id)}
+            onRename={() => setRenaming(tab.id)}
+            onCloseTab={() => void closeTab(tab.id)}
+            onClosed={() => !renaming && handles.current.get(tab.id)?.focus()}
           />
         ))}
-      </div>
     </div>
   );
 }
 
-/** A tab being renamed: Enter or leaving keeps the name, Escape does not. */
-function RenameField({ title, onDone }: { title: string; onDone: (title: string) => void }) {
-  const done = useRef(false);
-  const finish = (value: string) => {
-    if (done.current) return;
-    done.current = true;
-    onDone(value);
-  };
-  return (
-    <input
-      autoFocus
-      defaultValue={title}
-      aria-label={t("terminal.tabName")}
-      maxLength={40}
-      onFocus={(e) => e.currentTarget.select()}
-      onBlur={(e) => finish(e.currentTarget.value)}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === "Enter") {
-          e.preventDefault();
-          finish(e.currentTarget.value);
-        } else if (e.key === "Escape") {
-          // handled here, so it neither closes the panel nor the window
-          e.preventDefault();
-          finish(title);
-        }
-      }}
-      className="h-7 w-[150px] shrink-0 rounded-md border bg-background px-2 text-body text-foreground outline-none"
-    />
-  );
+/** The options of a shell on a side of its own, in the top row of the pane
+ * it sits in, as the panel's are in the panel's. */
+function LoneShellMenu({ id, ...menu }: { id: string } & Omit<Parameters<typeof MoreMenu>[0], "hasTab">) {
+  const actions = useDockActions(shellPanel(id));
+  return actions && createPortal(<MoreMenu hasTab {...menu} />, actions);
 }

@@ -65,7 +65,10 @@ export function decode(b64: string): Uint8Array {
 export function useTerminalStream(botId: string) {
   // null until the server has said, so "no tabs" and "not heard yet" are
   // never confused, which is what decides whether to open one
-  const [list, setList] = useState<TerminalInfo[] | null>(null);
+  const [said, setSaid] = useState<{ botId: string; list: TerminalInfo[] } | null>(null);
+  // and never another agent's, for the moment between switching to this
+  // one and hearing about it
+  const list = said?.botId === botId ? said.list : null;
   const [lost, setLost] = useState(false);
   const screens = useRef(new Map<string, TerminalScreen>());
   const held = useRef(new Map<string, { frames: Frame[]; bytes: number }>());
@@ -74,7 +77,7 @@ export function useTerminalStream(botId: string) {
     let live = true;
     screens.current.clear();
     held.current.clear();
-    setList(null);
+    setSaid(null);
     setLost(false);
     // Which shells have said hello, on any connection and on this one. An
     // event stream reconnects by itself, and the server greets a returning
@@ -116,12 +119,12 @@ export function useTerminalStream(botId: string) {
           return;
         }
         if (frame.list) {
-          setList(frame.list);
+          setSaid({ botId, list: frame.list });
           return;
         }
         if (!frame.id) return;
         const info = frame.hello ?? frame.bye;
-        if (info) setList((now) => now?.map((t) => (t.id === info.id ? info : t)) ?? now);
+        if (info) setSaid((now) => now && { ...now, list: now.list.map((t) => (t.id === info.id ? info : t)) });
         if (frame.hello) {
           if (greeted.has(frame.id) && !thisConnection.has(frame.id)) deliver({ id: frame.id, reset: true });
           greeted.add(frame.id);
