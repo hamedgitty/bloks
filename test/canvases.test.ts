@@ -115,9 +115,10 @@ describe("what an agent adds", () => {
     const left = touched.find((e) => e.id === "left")!;
     assert.equal(left.version, 3);
     assert.deepEqual(left.boundElements, [{ id: arrow.id, type: "arrow" }]);
-    // it leaves the left box at its right edge and reaches the right box's left edge
-    assert.deepEqual([arrow.x, arrow.y], [100, 25]);
-    assert.deepEqual(arrow.points, [[0, 0], [300, 0]]);
+    // it leaves the left box's right edge for the right box's left one,
+    // with the air at each end that its bindings say it has
+    assert.deepEqual([arrow.x, arrow.y], [106, 25]);
+    assert.deepEqual(arrow.points, [[0, 0], [288, 0]]);
     assert.ok(added.some((e) => e.type === "text" && e.containerId === arrow.id), "the arrow's label rides on it");
   });
 

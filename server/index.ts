@@ -574,7 +574,7 @@ import {
 } from "./connections.ts";
 import { checkGitHubCli, execRunner, ghHint, GH_SETUP_GIT, GH_SIGN_IN, type GitHubCliStatus } from "./cli-plugins.ts";
 import { ExtensionStore, extensionsRoute } from "./extension-routes.ts";
-import { CanvasStore } from "./canvases.ts";
+import { CanvasStore, MAX_PICKED, aboutCanvas, isCanvasId } from "./canvases.ts";
 import { LibraryIndex } from "./library.ts";
 import { libraryRoute, type LibraryDeps } from "./library-routes.ts";
 import { claimDataFolder, inUseMessage } from "./data-lock.ts";
@@ -7648,7 +7648,9 @@ function roomLine(blokId: string, speakerId: string): (m: Message) => string {
   // the one line a room's history gives each message
   return (m) =>
     inTopic(m) +
-    (m.replyTo
+    (m.replyTo?.canvas
+      ? `${named(m)} (${canvasWords(m.replyTo)}): ${m.text}`
+      : m.replyTo
       ? m.replyTo.quote
         ? `${named(m)} (quoting ${m.replyTo.author}: "${m.replyTo.quote.replace(/\s+/g, " ")}"): ${m.text}`
         : `${named(m)} (replying to ${m.replyTo.author}: "${m.replyTo.excerpt}"): ${m.text}`
@@ -7674,6 +7676,9 @@ interface ReplyRef {
   /** The exact words the person selected in that message and quoted,
    * when they quoted rather than replied to the whole of it. */
   quote?: string;
+  /** Written from a canvas rather than in answer to a message: which one,
+   * and what was picked on it (server/canvases.ts, aboutCanvas). */
+  canvas?: { id: string; picked?: string[] };
 }
 
 /** The longest quote a reply carries (the app cuts a selection here too,
@@ -7686,17 +7691,34 @@ function replyRef(raw: any): ReplyRef | undefined {
   const excerpt = clamp(raw.excerpt, 200);
   if (!author || !excerpt) return undefined;
   const quote = typeof raw.quote === "string" ? raw.quote.replace(/\r\n?/g, "\n").trim().slice(0, QUOTE_MAX).trim() : "";
-  return { ...(typeof raw.id === "string" ? { id: raw.id.slice(0, 40) } : {}), author, excerpt, ...(quote ? { quote } : {}) };
+  const on = raw.canvas && typeof raw.canvas === "object" && isCanvasId(raw.canvas.id) && canvasStore.exists(raw.canvas.id) ? raw.canvas : null;
+  const picked = on && Array.isArray(on.picked) ? on.picked.filter((id: unknown): id is string => typeof id === "string" && id.length <= 80).slice(0, MAX_PICKED) : [];
+  return {
+    ...(typeof raw.id === "string" ? { id: raw.id.slice(0, 40) } : {}),
+    author,
+    excerpt,
+    ...(quote ? { quote } : {}),
+    ...(on ? { canvas: { id: on.id, ...(picked.length ? { picked } : {}) } } : {}),
+  };
+}
+
+/** What stands in front of words written from a canvas, for the engine. */
+function canvasWords(ref: ReplyRef): string {
+  const doc = ref.canvas ? canvasStore.get(ref.canvas.id) : null;
+  return doc ? aboutCanvas(doc, ref.canvas!.picked) : `About a canvas called "${ref.author}", which has been deleted since.`;
 }
 
 /** A quote from an agent or a member, held to the message it names: kept
  * only when those words are in it, read past the marks a screen draws
  * away (server/quote-check.ts). The person's own quotes are theirs to
  * make and are not checked. */
-function heldQuote(ref: ReplyRef | undefined, threads: readonly string[]): ReplyRef | undefined {
+function heldQuote(raw: ReplyRef | undefined, threads: readonly string[]): ReplyRef | undefined {
+  // canvases are the owner's: nobody else's words bring what is on one
+  const { canvas: _canvas, ...said } = raw ?? ({} as Partial<ReplyRef>);
+  const ref = raw && (said as ReplyRef);
   if (!ref?.quote) return ref;
-  const said = ref.id ? threads.map((t) => store.messagesFor(t).find((m) => m.id === ref.id)).find(Boolean)?.text : undefined;
-  if (said && quoteIn(said, ref.quote)) return ref;
+  const answered = ref.id ? threads.map((t) => store.messagesFor(t).find((m) => m.id === ref.id)).find(Boolean)?.text : undefined;
+  if (answered && quoteIn(answered, ref.quote)) return ref;
   const { quote: _quote, ...rest } = ref;
   return rest;
 }
@@ -7737,6 +7759,7 @@ const lanesOf = (botId: string) => store.bot(botId)?.tasks.map((t) => t.id) ?? [
  * whose message, and how that message begins. */
 function withReply(text: string, ref?: ReplyRef): string {
   if (!ref) return text;
+  if (ref.canvas) return `(${canvasWords(ref)})\n\n${text}`;
   if (!ref.quote) return `(Replying to ${ref.author}'s earlier message: "${ref.excerpt}")\n\n${text}`;
   const quoted = ref.quote.split("\n").map((line) => `> ${line}`).join("\n");
   return `(Replying to ${ref.author}'s earlier message, which begins "${ref.excerpt}", and quoting this part of it:\n${quoted}\n)\n\n${text}`;

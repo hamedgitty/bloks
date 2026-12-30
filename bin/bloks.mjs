@@ -1448,16 +1448,24 @@ const COMMANDS = {
   },
   canvas: {
     use:
-      'canvas list | canvas new <name...> | canvas read <id> [--full] | canvas add <id> note|text|box|ellipse|diamond "<words>" [--color <colour>] [--at <x,y>] [--size <w>x<h>] [--ref <name>] | ' +
-      "canvas add <id> arrow <from> <to> [\"<label>\"] | canvas add <id> image|file <name> [--at <x,y>] | canvas add <id> --json '<items>'",
+      'canvas list | canvas new <name...> | canvas read <id> [--full] | canvas diagram <id> "<A > B > C; B > D: label>" [--down] [--at <x,y>] | canvas board <id> "<Title: card | card>" ["<Title: card | card>"...] | ' +
+      'canvas add <id> title|note|text|box|ellipse|diamond "<words>" [--color <colour>] [--at <x,y>] [--size <w>x<h>] [--ref <name>] | ' +
+      "canvas add <id> arrow <from> <to> [\"<label>\"] | canvas add <id> image|file <name> [--at <x,y>] | canvas add <id> --json '<items>' | " +
+      "canvas edit <id> <thing> [\"<new words>\"] [--color <colour>] [--at <x,y>] [--size <w>x<h>] | canvas edit <id> --json '<changes>' | canvas remove <id> <thing...>",
     about:
       "canvases are boards the person and agents draw on together, listed in the Library. list them; new starts one by name; " +
       "read says in a few lines what is on one (each thing with its id, words and place) and then gives its elements, trimmed (--full for every field). " +
       "add puts things on one, and whoever has it open sees them appear: a note (a coloured sticky note: yellow, blue, green, red, purple, orange, grey, white), " +
-      "text, a box, ellipse or diamond with words in it, an arrow joining two things by their ids, or one of your files: a picture shows itself, any other file " +
+      "a title, large, for what the board or a part of it is, text, a box, ellipse or diamond with words in it, an arrow joining two things by their ids, or one of your files: a picture shows itself, any other file " +
       "is a card that opens it. Without --at, new things go in a row below what is there. --json adds several at once as one change, each like " +
       '{"kind":"note","text":"...","ref":"a"}, and an arrow in the same call can join them by ref: {"kind":"arrow","from":"a","to":"b"}. ' +
-      "`dock show canvas <id>` puts a canvas in front of the person. Renaming, deleting and moving things are the person's",
+      "diagram draws anything where one thing leads to another, and works out the places itself, so never place a flow's boxes by hand: say it as " +
+      '"Landing > Sign up > First task; Sign up > Drop off: no email", the same words being the same thing, words after a colon going on the arrow, --down for top to bottom. ' +
+      'For shapes and colours in one, add {"kind":"diagram","nodes":[{"id":"a","text":"...","shape":"box|ellipse|diamond","color":"blue"}],"edges":[{"from":"a","to":"b","text":"..."}],"direction":"right|down"} with --json. ' +
+      'board lays out columns of cards, each said as "Title: first card | second card". ' +
+      "edit changes what is already there, by its id: its words, colour, place or size; arrows follow what they join. remove takes off things agents drew, " +
+      "never the person's own. The person can take back each change you make, and a thing they locked stays as it is. " +
+      "`dock show canvas <id>` puts a canvas in front of the person. Renaming and deleting a canvas are the person's",
     run: (args) => {
       const [sub, id, ...rest] = args;
       if (!sub || sub === "list") return request("GET", "/api/canvases");
@@ -1472,8 +1480,59 @@ const COMMANDS = {
         const flags = parseFlags(rest);
         return request("GET", route).then((answer) => (flags.full !== undefined ? answer : trimmedCanvas(answer)));
       }
-      if (sub !== "add") throw new Error("canvas takes list, new, read or add");
       const flags = parseFlags(rest);
+      const place = (item) => {
+        if (flags.color && flags.color !== "true") item.color = flags.color;
+        if (flags.at && flags.at !== "true") {
+          const [x, y] = flags.at.split(",").map(Number);
+          if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error("--at takes a place on the canvas as x,y, like --at 200,140");
+          Object.assign(item, { x, y });
+        }
+        if (flags.size && flags.size !== "true") {
+          const [w, h] = flags.size.toLowerCase().split("x").map(Number);
+          if (!(w > 0 && h > 0)) throw new Error("--size takes a width and a height, like --size 240x120");
+          Object.assign(item, { w, h });
+        }
+        return item;
+      };
+      if (sub === "diagram") {
+        // `--down "A > B"` reads as a flag with a value: the words are the diagram's
+        const said = [flags.down, ...positional(rest)].filter((w) => w !== undefined && w !== "true");
+        const text = said.join("; ").trim();
+        if (!text) throw new Error('canvas diagram needs what leads to what, like `bloks canvas diagram <id> "Landing > Sign up > First task"`');
+        return request("POST", `${route}/elements`, { items: [place({ kind: "diagram", text, direction: flags.down !== undefined ? "down" : "right" })] });
+      }
+      if (sub === "board") {
+        const columns = positional(rest).map((said) => {
+          const cut = said.indexOf(":");
+          const title = (cut < 0 ? said : said.slice(0, cut)).trim();
+          const cards = cut < 0 ? [] : said.slice(cut + 1).split("|").map((c) => c.trim()).filter(Boolean);
+          return { title, cards, ...(flags.color && flags.color !== "true" ? { color: flags.color } : {}) };
+        });
+        if (!columns.length) throw new Error('canvas board needs its columns, like `bloks canvas board <id> "Now: Write the post | Record the demo" "Next: Launch"`');
+        const { color: _color, ...item } = place({ kind: "board", columns });
+        return request("POST", `${route}/elements`, { items: [item] });
+      }
+      if (sub === "remove") {
+        const things = positional(rest);
+        if (!things.length) throw new Error("canvas remove needs the ids of the things to take off, from `bloks canvas read`");
+        return request("DELETE", `${route}/elements?ids=${encodeURIComponent(things.join(","))}`);
+      }
+      if (sub === "edit") {
+        if (flags.json !== undefined) {
+          let items;
+          try {
+            items = JSON.parse(flags.json);
+          } catch {
+            throw new Error('--json takes the changes as JSON: one like {"id":"...","text":"..."}, or a list of them');
+          }
+          return request("PATCH", `${route}/elements`, { items: Array.isArray(items) ? items : [items] });
+        }
+        const [thing, ...words] = positional(rest);
+        if (!thing) throw new Error("canvas edit needs the id of the thing to change, from `bloks canvas read`");
+        return request("PATCH", `${route}/elements`, { items: [place({ id: thing, ...(words.length ? { text: words.join(" ") } : {}) })] });
+      }
+      if (sub !== "add") throw new Error("canvas takes list, new, read, diagram, board, add, edit or remove");
       if (flags.json !== undefined) {
         let items;
         try {
@@ -1484,7 +1543,7 @@ const COMMANDS = {
         return request("POST", `${route}/elements`, { items: Array.isArray(items) ? items : [items] });
       }
       const [kind, ...words] = positional(rest);
-      if (!kind) throw new Error("canvas add needs what to add: note, text, box, ellipse, diamond, arrow, image or file");
+      if (!kind) throw new Error("canvas add needs what to add: title, note, text, box, ellipse, diamond, arrow, image or file. For a flow use canvas diagram");
       const item = { kind };
       if (kind === "arrow") {
         const [from, to, ...label] = words;
@@ -1494,19 +1553,8 @@ const COMMANDS = {
         if (!words.length) throw new Error(`${kind} needs the name of one of your files, as \`bloks library\` lists it`);
         item.name = words.join(" ");
       } else if (words.length) item.text = words.join(" ");
-      if (flags.color && flags.color !== "true") item.color = flags.color;
       if (flags.ref && flags.ref !== "true") item.ref = flags.ref;
-      if (flags.at && flags.at !== "true") {
-        const [x, y] = flags.at.split(",").map(Number);
-        if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error("--at takes a place on the canvas as x,y, like --at 200,140");
-        Object.assign(item, { x, y });
-      }
-      if (flags.size && flags.size !== "true") {
-        const [w, h] = flags.size.toLowerCase().split("x").map(Number);
-        if (!(w > 0 && h > 0)) throw new Error("--size takes a width and a height, like --size 240x120");
-        Object.assign(item, { w, h });
-      }
-      return request("POST", `${route}/elements`, { items: [item] });
+      return request("POST", `${route}/elements`, { items: [place(item)] });
     },
   },
   skill: {

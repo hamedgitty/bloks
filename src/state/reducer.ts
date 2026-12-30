@@ -401,8 +401,10 @@ export interface Message {
   png?: string;
   mime?: string;
   /** set when this message answers an earlier one */
-  /** `quote` is the exact words selected in that message, when quoted. */
-  replyTo?: { id?: string; author: string; excerpt: string; quote?: string };
+  /** `quote` is the exact words selected in that message, when quoted.
+   * `canvas` is the canvas it was written from, and what was picked there,
+   * rather than a message it answers. */
+  replyTo?: { id?: string; author: string; excerpt: string; quote?: string; canvas?: { id: string; picked?: string[] } };
   /** Said in one of a room's topics rather than its main stream. */
   topicId?: string;
   /** Moved there from the main stream, and by whom ("owner", a person's

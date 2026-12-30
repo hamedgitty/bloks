@@ -28,12 +28,16 @@ import {
   isCanvasId,
   isCanvasImage,
   isFileId,
+  readEdit,
   readItem,
   summarize,
   type AddItem,
+  type Author,
   type CanvasDoc,
+  type EditItem,
   type SceneElement,
 } from "./canvases.ts";
+import { MAX_PICTURE, previewSvg } from "./canvas-preview.ts";
 import {
   LibraryIndex,
   LibraryRefused,
@@ -55,11 +59,25 @@ export interface LibraryDeps {
   agent: { botId: string } | null;
   /** Tells the windows something changed: the Library's list, or one
    * canvas, with who changed it and what an agent added. */
-  changed: (what: { kind: "library" } | { kind: "canvas"; id: string; by: string; added?: string[] }) => void;
+  changed: (what: { kind: "library" } | CanvasChanged) => void;
   now?: () => number;
 }
 
 export type RouteAnswer = { status: number; body: unknown } | { status: number; bytes: Buffer; headers: Record<string, string> };
+
+/** One canvas changed. An agent's change says which agent, so its face can
+ * be shown at work, what it touched, and the change's own id, so it can be
+ * taken back; a window's says only that the scene is another one now. */
+export interface CanvasChanged {
+  kind: "canvas";
+  id: string;
+  by: string;
+  botId?: string;
+  added?: string[];
+  edited?: string[];
+  removed?: number;
+  change?: string;
+}
 
 /** A scene a window saves: its elements, as many as a canvas holds. */
 export const MAX_SCENE_BYTES = 16 * 1024 * 1024;
@@ -98,6 +116,10 @@ export interface LibraryCanvas {
   createdAt: number;
   modifiedAt: number;
   elements: number;
+  /** The agents who drew on it, the one with the most first. */
+  authors: Author[];
+  /** The last thing an agent changed on it, while it can be taken back. */
+  undo?: { id: string; by: string; botId: string; at: number };
   starred: boolean;
   collections: string[];
 }
@@ -163,6 +185,8 @@ export function libraryCanvases(deps: LibraryDeps): LibraryCanvas[] {
       createdAt: c.createdAt,
       modifiedAt: c.updatedAt,
       elements: c.elements,
+      authors: c.authors,
+      ...(c.undo ? { undo: c.undo } : {}),
       starred: deps.index.starred(key),
       collections: deps.index.collectionsOf(key),
     };
@@ -200,6 +224,29 @@ function agentView(deps: LibraryDeps, botId: string) {
     files,
     canvases,
   };
+}
+
+/** Pictures of canvases already drawn, by canvas and shade, each good for
+ * as long as the canvas is unchanged. A few, since a page shows a few. */
+const drawnPreviews = new Map<string, { at: number; svg: string | null }>();
+const MAX_DRAWN_PREVIEWS = 60;
+
+function previewOf(deps: LibraryDeps, doc: CanvasDoc, dark: boolean): string | null {
+  const key = `${deps.canvases.root} ${doc.id} ${dark ? "dark" : "light"}`;
+  const had = drawnPreviews.get(key);
+  if (had && had.at === doc.updatedAt) return had.svg;
+  const svg = previewSvg(doc, {
+    dark,
+    picture: (fileId) => {
+      if ((doc.files[fileId]?.size ?? Infinity) > MAX_PICTURE) return null;
+      const file = deps.canvases.readFile(doc.id, fileId);
+      return file && file.bytes.length <= MAX_PICTURE ? `data:${file.mimeType};base64,${file.bytes.toString("base64")}` : null;
+    },
+  });
+  drawnPreviews.delete(key);
+  drawnPreviews.set(key, { at: doc.updatedAt, svg });
+  while (drawnPreviews.size > MAX_DRAWN_PREVIEWS) drawnPreviews.delete(drawnPreviews.keys().next().value!);
+  return svg;
 }
 
 /** A canvas as a window or an agent reads it. */
@@ -428,12 +475,14 @@ export async function libraryRoute(
       const body = await readBody();
       const name = canvasName(body.name);
       if (!name && asAgent) return fail(400, "a new canvas needs a name, like `bloks canvas new \"Launch plan\"`");
-      const doc = deps.canvases.create(name ?? "Canvas");
+      const from = body.from;
+      if (from !== undefined && (!isCanvasId(from) || !deps.canvases.exists(from))) return fail(404, "no such canvas to copy. `bloks canvas list` lists them");
+      const doc = isCanvasId(from) ? deps.canvases.duplicate(from, name ?? deps.canvases.get(from)!.name)! : deps.canvases.create(name ?? "Canvas");
       deps.changed({ kind: "library" });
       return { status: 201, body: { canvas: deps.canvases.meta(doc) } };
     }
 
-    const m = path.match(/^\/api\/canvases\/([\w-]+)(?:\/(elements|files\/([\w-]+)))?$/);
+    const m = path.match(/^\/api\/canvases\/([\w-]+)(?:\/(elements|preview|undo|files\/([\w-]+)))?$/);
     if (!m) return fail(404, "no such canvas route");
     const id = m[1];
     if (!isCanvasId(id)) return fail(404, "no such canvas");
@@ -475,6 +524,72 @@ export async function libraryRoute(
       return fail(405, "GET, PUT, PATCH or DELETE a canvas");
     }
 
+    // the canvas as a picture, for a card: an address that names when the
+    // canvas last changed is good for as long as anybody keeps it
+    if (m[2] === "preview") {
+      if (method !== "GET") return fail(405, "GET a canvas's picture");
+      const svg = previewOf(deps, doc, url.searchParams.get("theme") === "dark");
+      if (!svg) return fail(404, "there is nothing on this canvas yet");
+      return {
+        status: 200,
+        bytes: Buffer.from(svg),
+        headers: {
+          "content-type": "image/svg+xml; charset=utf-8",
+          "cache-control": url.searchParams.get("v") === String(doc.updatedAt) ? "private, max-age=31536000, immutable" : "private, no-cache",
+          "content-security-policy": "default-src 'none'; img-src data:; sandbox",
+          "x-content-type-options": "nosniff",
+        },
+      };
+    }
+
+    // the last thing an agent changed, or the one named, taken back
+    if (m[2] === "undo") {
+      const refused = personOnly();
+      if (refused) return refused;
+      if (method !== "POST") return fail(405, "POST to take back what an agent changed");
+      const body = await readBody();
+      const undone = deps.canvases.takeBack(id, typeof body.change === "string" ? body.change : undefined);
+      if (!undone) return fail(404, "there is nothing of an agent's to take back");
+      deps.changed({ kind: "canvas", id, by: "you" });
+      return { status: 200, body: { ok: true, by: undone.change.by, canvas: deps.canvases.meta(undone.doc) } };
+    }
+
+    /** Which agent is drawing, for what it draws to carry its name. */
+    const author = asAgent ? { id: asAgent.botId, name: agentName(asAgent.botId) } : undefined;
+    const drawn = (now: CanvasDoc, what: Pick<CanvasChanged, "added" | "edited" | "removed">) => {
+      const change = author ? deps.canvases.meta(now).undo?.id : undefined;
+      deps.changed({ kind: "canvas", id, by: author?.name ?? "you", ...(author ? { botId: author.id } : {}), ...what, ...(change ? { change } : {}) });
+    };
+
+    // what is there, changed: words, colour, place and size
+    if (m[2] === "elements" && method === "PATCH") {
+      const body = await readBody();
+      const raw = Array.isArray(body.items) ? body.items : body.item !== undefined ? [body.item] : [];
+      if (!raw.length) return fail(400, "nothing to change: send items, like [{\"id\":\"...\",\"text\":\"...\"}]");
+      if (raw.length > MAX_ADD) return fail(400, `change up to ${MAX_ADD} things at once`);
+      const edits: EditItem[] = [];
+      for (const [n, entry] of raw.entries()) {
+        const read = readEdit(entry);
+        if ("error" in read) return fail(400, raw.length > 1 ? `item ${n + 1}: ${read.error}` : read.error);
+        edits.push(read);
+      }
+      const edited = deps.canvases.edit(id, edits, author);
+      if (!edited) return fail(404, "no such canvas");
+      drawn(edited, { edited: edits.map((e) => e.id) });
+      return { status: 200, body: { ok: true, changed: edits.map((e) => e.id), canvas: deps.canvases.meta(edited) } };
+    }
+
+    // things an agent drew, taken off again
+    if (m[2] === "elements" && method === "DELETE") {
+      const ids = (url.searchParams.get("ids") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+      if (!ids.length) return fail(400, "name what to remove by id: ?ids=<id>,<id>");
+      if (ids.length > MAX_ADD) return fail(400, `remove up to ${MAX_ADD} things at once`);
+      const erased = deps.canvases.erase(id, ids, author);
+      if (!erased) return fail(404, "no such canvas");
+      drawn(erased, { removed: ids.length });
+      return { status: 200, body: { ok: true, removed: ids, canvas: deps.canvases.meta(erased) } };
+    }
+
     if (m[2] === "elements" && method === "POST") {
       const body = await readBody();
       const raw = Array.isArray(body.items) ? body.items : body.item !== undefined ? [body.item] : [];
@@ -495,9 +610,9 @@ export async function libraryRoute(
         if ("error" in made) return fail(404, made.error);
         items.push(made);
       }
-      const added = deps.canvases.add(id, items);
+      const added = deps.canvases.add(id, items, author);
       if (!added) return fail(404, "no such canvas");
-      deps.changed({ kind: "canvas", id, by: asAgent ? agentName(asAgent.botId) : "you", added: added.ids.map((i) => i.id) });
+      drawn(added.doc, { added: added.ids.map((i) => i.id) });
       return {
         status: 201,
         body: {

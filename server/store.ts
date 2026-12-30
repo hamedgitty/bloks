@@ -342,7 +342,7 @@ export interface Message {
   png?: string;
   mime?: string;
   /** set when this message answers an earlier one */
-  replyTo?: { id?: string; author: string; excerpt: string; quote?: string };
+  replyTo?: { id?: string; author: string; excerpt: string; quote?: string; canvas?: { id: string; picked?: string[] } };
   /** Said in one of the room's topics (server/room-topics.ts), not its
    * main stream. */
   topicId?: string;
