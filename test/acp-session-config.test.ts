@@ -76,6 +76,7 @@ async function withAgent(agent: Agent, fn: (received: () => any[]) => Promise<vo
         "  else if (msg.method === 'session/set_config_option') {",
         "    const { configId, value } = msg.params;",
         "    const configOptions = session.configOptions.map((option) => option.id === configId && !(refuseEffort && configId === 'thinking') ? { ...option, currentValue: value } : option);",
+        "    session.configOptions = configOptions;",
         "    reply({ configOptions });",
         "  }",
         "  else if (msg.method === 'session/prompt') {",
@@ -88,6 +89,10 @@ async function withAgent(agent: Agent, fn: (received: () => any[]) => Promise<vo
     writeFileSync(join(bin, "pi-acp"), script + "\n", { mode: 0o755 });
 
     const prev = { HOME: process.env.HOME, PATH: process.env.PATH, USERPROFILE: process.env.USERPROFILE };
+    const prevPiCommand = process.env.PI_ACP_PI_COMMAND;
+    const versionCli = join(bin, "pi");
+    writeFileSync(versionCli, "#!/bin/sh\necho 1.12.0\n", { mode: 0o755 });
+    process.env.PI_ACP_PI_COMMAND = versionCli;
     process.env.HOME = home;
     process.env.USERPROFILE = home;
     process.env.PATH = dirname(process.execPath) + delimiter + "/nonexistent";
@@ -101,6 +106,8 @@ async function withAgent(agent: Agent, fn: (received: () => any[]) => Promise<vo
     } finally {
         process.env.HOME = prev.HOME;
         process.env.USERPROFILE = prev.USERPROFILE;
+        if (prevPiCommand === undefined) delete process.env.PI_ACP_PI_COMMAND;
+        else process.env.PI_ACP_PI_COMMAND = prevPiCommand;
         process.env.PATH = prev.PATH;
     }
 }

@@ -6,12 +6,14 @@
 // person's own folder, a failure comes back as the step that fixes it,
 // and only a window on this computer may start any of it.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
 
 import { installCommand } from "../server/engine-commands.ts";
-import { ENGINE_SETUP, engineSetupView, explainInstallFailure, installEngine, runSetupScript } from "../server/engine-setup.ts";
-import { ENGINE_PACKAGES } from "../server/engine-updates.ts";
+import { ENGINE_SETUP, engineSetupView, explainInstallFailure, installEngine, runSetupScript, updateEngine } from "../server/engine-setup.ts";
+import { ENGINE_PACKAGES, engineUpdates } from "../server/engine-updates.ts";
 import { CLI_PROVIDERS } from "../server/providers.ts";
 import { installFor } from "../server/workplace.ts";
 import { startHarness, type Harness } from "./helpers/server.ts";
@@ -220,4 +222,23 @@ test("an installer that crashes is not said to have taken too long", { skip: pro
   assert.equal(crashed.ok, false);
   assert.match(crashed.problem ?? "", /stopped with an error \(exit 134\)/);
   assert.match(crashed.log, /oh no/);
+});
+
+
+test("Bloks leaves Homebrew-owned Pi updates to Homebrew", { skip: process.platform === "win32" }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "bloks-brew-pi-"));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  const installed = join(root, "Cellar", "pi-coding-agent", "1.12.0", "bin", "pi");
+  const launcher = join(root, "bin", "pi");
+  mkdirSync(dirname(installed), { recursive: true });
+  mkdirSync(dirname(launcher), { recursive: true });
+  writeFileSync(installed, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  symlinkSync(installed, launcher);
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ version: "2.0.0" }));
+  const engine = { driverKind: "pi", available: true, version: "Pi 1.12.0" };
+  assert.deepEqual(await engineUpdates([engine], launcher), {});
+  assert.equal(fetch.mock.callCount(), 0);
+  const result = await updateEngine("pi", { command: "pi-acp", path: launcher });
+  assert.equal(result.ok, false);
+  assert.match(result.problem ?? "", /brew upgrade pi-coding-agent/);
 });

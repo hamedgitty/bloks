@@ -401,7 +401,7 @@ function effortChoices(spec: Pick<AcpSpec, "effortValues">, option: any): Effort
   return knownEfforts(selectValues(option).map((entry) => bloksEffort(spec, entry.value)));
 }
 
-type CatalogSpec = Pick<AcpSpec, "effortOption" | "effortValues" | "modelLabel">;
+type CatalogSpec = Pick<AcpSpec, "effortOption" | "effortValues" | "modelLabel"> & { kind?: string };
 
 function catalogFromSession(session: any, spec: CatalogSpec = {}, previous?: ModelCatalog): ModelCatalog | null {
   const { effortOption } = spec;
@@ -420,10 +420,10 @@ function catalogFromSession(session: any, spec: CatalogSpec = {}, previous?: Mod
   if (catalog && effortOption) {
     for (const model of catalog.options) {
       const saved = previous?.options.find((entry) => entry.id === model.id)?.efforts;
-      if (saved) model.efforts = saved;
+      if (saved || spec.kind === "pi") model.efforts = saved ?? [];
       if (model.id === catalog.default) {
         const thought = configOption(session, effortOption);
-        if (thought || saved === undefined) model.efforts = effortChoices(spec, thought);
+        if (thought || saved === undefined || spec.kind === "pi") model.efforts = effortChoices(spec, thought);
       }
       // only a model with a dial: a fixed one's name is all it has to say
       if (spec.modelLabel && (model.efforts === undefined || model.efforts.length)) model.label = spec.modelLabel(model.label);
@@ -561,7 +561,14 @@ export function tooOld(spec: AcpSpec, said: string | null | undefined): string |
  * when the agent cannot be asked. ACP has no catalog without a session,
  * so there is no cheaper question. No prompt is sent: nothing is spent,
  * and the child is killed as soon as the answer lands. */
-async function probeCatalog(spec: AcpSpec, cli: string, env: Record<string, string | undefined>, rememberDefaults?: (session: any) => void): Promise<ModelCatalog | null> {
+interface CatalogProbe {
+  catalog: ModelCatalog | null;
+  authRequired?: boolean;
+}
+
+const ACP_AUTH_REQUIRED = -32000;
+
+async function probeCatalog(spec: AcpSpec, cli: string, env: Record<string, string | undefined>, rememberDefaults?: (session: any) => void): Promise<CatalogProbe> {
   const launch = launchSpec(cli, spec.args);
   const child = spawn(launch.command, launch.args, {
     cwd: tmpdir(),
@@ -601,6 +608,7 @@ async function probeCatalog(spec: AcpSpec, cli: string, env: Record<string, stri
       for (const model of catalog.options) {
         if (model.id === catalog.default) continue;
         const option = configOption(session);
+        if (!option) break;
         const changed = await rpc.request("session/set_config_option", { sessionId: session.sessionId, configId: option.id, value: model.id });
         session = { ...session, ...changed };
         if (configOption(session)?.currentValue !== model.id) break;
@@ -609,9 +617,9 @@ async function probeCatalog(spec: AcpSpec, cli: string, env: Record<string, stri
         if (next) catalog.options = next.options;
       }
     }
-    return catalog;
-  } catch {
-    return catalog;
+    return { catalog };
+  } catch (error) {
+    return { catalog, authRequired: error instanceof RpcResponseError && error.code === ACP_AUTH_REQUIRED };
   } finally {
     clearTimeout(timer);
     child.stdin.end();
@@ -730,29 +738,39 @@ function resolveAntigravityModel(
 }
 
 /** Normalize a turn's requested model against the session's catalog. */
+function resolveAutoModel(catalog: ModelCatalog | null, defaultModel: string): string | undefined {
+  // Older adapters may not list a model. Leave their choice alone.
+  return defaultModel === "auto" ? catalog?.default : defaultModel;
+}
+
+function offersModel(catalog: ModelCatalog | null, model: string): boolean {
+  return catalog?.options.some((entry) => entry.id === model) ?? false;
+}
+
 function resolveTurnModel(
   requested: string | undefined,
   catalog: ModelCatalog | null,
   spec: AcpSpec,
   defaultModel: string,
 ): { model: string | undefined; namedEffort?: Effort; swappedFrom: string | null } {
-  let model = requested;
-  let namedEffort: Effort | undefined;
-  let swappedFrom: string | null = null;
-  if (spec.effortOption && model === "auto" && !catalog?.options.some((entry) => entry.id === "auto")) {
-    // Older ACP adapters may never list models. Auto leaves their choice alone.
-    model = defaultModel === "auto" ? catalog?.default : defaultModel;
-  }
-  if (model && catalog && !catalog.options.some((entry) => entry.id === model) && spec.unlistedModel) {
-    const resolved = spec.unlistedModel(model, catalog);
-    if (resolved.swapped) swappedFrom = model;
-    model = resolved.model;
-    namedEffort = resolved.effort;
-  }
-  if (spec.effortOption && model && !catalog?.options.some((entry) => entry.id === model)) {
+  const model = spec.effortOption && requested === "auto" && !offersModel(catalog, "auto")
+    ? resolveAutoModel(catalog, defaultModel)
+    : requested;
+  const resolved = unlistedModelChoice(spec, catalog, model);
+  const selected = resolved ? resolved.model : model;
+  confirmListedModel(spec, catalog, selected);
+  return { model: selected, namedEffort: resolved?.effort, swappedFrom: resolved?.swapped ? model ?? null : null };
+}
+
+function unlistedModelChoice(spec: AcpSpec, catalog: ModelCatalog | null, model: string | undefined) {
+  if (model && catalog && !offersModel(catalog, model)) return spec.unlistedModel?.(model, catalog);
+  return undefined;
+}
+
+function confirmListedModel(spec: AcpSpec, catalog: ModelCatalog | null, model: string | undefined): void {
+  if (spec.effortOption && model && !offersModel(catalog, model)) {
     throw new Error(`${spec.name} does not offer ${model} in this session, so the message was not sent. Pick a listed model or start a new conversation.`);
   }
-  return { model, namedEffort, swappedFrom };
 }
 
 /** Input tokens for a turn result, with cache reads added only for an
@@ -890,9 +908,11 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
       // replaced the first time an agent tells us what it serves
       const models: ModelCatalog = { default: spec.models.default, options: [...spec.models.options] };
       const catalogListeners = new Set<() => void>();
+      let piAuthenticated: boolean | undefined;
+      const catalogState = () => JSON.stringify([models.default, models.options, models.note, piAuthenticated]);
       const notifyCatalogChange = (before: string) => {
         if (!spec.reprobeCatalog) return;
-        if (JSON.stringify([models.default, models.options, models.note]) !== before) {
+        if (catalogState() !== before) {
           for (const listener of [...catalogListeners]) listener();
         }
       };
@@ -906,7 +926,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
       const updateCatalog = (session: any) => {
         const catalog = catalogFromSession(session, spec, models);
         if (catalog) {
-          const before = JSON.stringify([models.default, models.options, models.note]);
+          const before = catalogState();
           const defaultModel = spec.effortOption && catalog.options.some((entry) => entry.id === models.default) ? models.default : catalog.default;
           models.options = catalog.options;
           models.default = defaultModel;
@@ -914,6 +934,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
             models.checkedAt = Date.now();
             delete models.note;
           }
+          if (spec.kind === "pi") piAuthenticated = true;
           notifyCatalogChange(before);
         }
         return catalog;
@@ -1051,6 +1072,23 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
         return planProbing;
       };
 
+      const readVersion = (binary: string): Promise<string | null> => new Promise((resolve) => {
+        const launch = launchSpec(binary, ["--version"]);
+        execFile(
+          launch.command,
+          launch.args,
+          { timeout: 8_000, windowsHide: true, windowsVerbatimArguments: launch.windowsVerbatimArguments },
+          (err, stdout) => resolve(err ? null : stdout.trim().split("\n").pop()!.trim()),
+        );
+      });
+      let piVersion: { expiresAt: number; value: Promise<string | null> } | undefined;
+      const readPiVersion = () => {
+        if (!piVersion || piVersion.expiresAt < Date.now()) {
+          piVersion = { expiresAt: Date.now() + CATALOG_RETRY_MS, value: readVersion(piCommand ?? spec.versionCli!()) };
+        }
+        return piVersion.value;
+      };
+
       const catalogStamp = () => {
         try {
           return JSON.stringify(spec.catalogFiles?.().map((path) => {
@@ -1069,6 +1107,28 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
         if (spec.effortOption) rememberDefaultEffort(opened);
         noteSessionPlan(opened);
       };
+      const resetCatalog = (authRequired?: boolean) => {
+        models.options = [...spec.models.options];
+        models.default = spec.models.default;
+        delete models.checkedAt;
+        const hint = spec.kind === "pi" && !authRequired ? undefined : spec.signIn;
+        models.note = `${spec.name} did not list this account's models, so these are the ones built into Bloks.${hint ? ` ${hint[0].toUpperCase()}${hint.slice(1)}, and Bloks asks it again.` : ""}`;
+        if (spec.kind === "pi") piAuthenticated = authRequired ? false : undefined;
+      };
+      const applyCatalogProbe = ({ catalog, authRequired }: CatalogProbe, profileChanged: boolean) => {
+        if (catalog) {
+          models.options = catalog.options;
+          models.default = catalog.default;
+          if (spec.reprobeCatalog) {
+            models.checkedAt = Date.now();
+            delete models.note;
+          }
+          if (spec.kind === "pi") piAuthenticated = true;
+          if (spec.planUsage) void runPlanProbe(true);
+        } else if (spec.reprobeCatalog && (!models.checkedAt || profileChanged || authRequired)) {
+          resetCatalog(authRequired);
+        }
+      };
       const runCatalogProbe = (notify: boolean): Promise<void> =>
         (probing ??= (async () => {
           catalogAsked = Date.now();
@@ -1077,21 +1137,11 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
           askedStamp = stamp;
           widenPath();
           await seeded();
-          const catalog = await probeCatalog(spec, cli, childEnv(), spec.effortOption || spec.planName ? onProbeSession : undefined);
-          const before = JSON.stringify([models.default, models.options, models.note]);
-          if (catalog) {
-            models.options = catalog.options;
-            models.default = catalog.default;
-            if (spec.reprobeCatalog) {
-              models.checkedAt = Date.now();
-              delete models.note;
-            }
-            if (spec.planUsage) void runPlanProbe(true);
-          } else if (spec.reprobeCatalog && (!models.checkedAt || profileChanged)) {
-            models.options = [...spec.models.options];
-            models.default = spec.models.default;
-            delete models.checkedAt;
-            models.note = `${spec.name} did not list this account's models, so these are the ones built into Bloks.${spec.signIn ? ` ${spec.signIn[0].toUpperCase()}${spec.signIn.slice(1)}, and Bloks asks it again.` : ""}`;
+          const before = catalogState();
+          const oldPi = spec.kind === "pi" && tooOld(spec, await readPiVersion());
+          if (!oldPi) {
+            const probe = await probeCatalog(spec, cli, childEnv(), spec.effortOption || spec.planName ? onProbeSession : undefined);
+            applyCatalogProbe(probe, profileChanged);
           }
           if (notify) notifyCatalogChange(before);
           probing = null;
@@ -1103,7 +1153,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
           void runCatalogProbe(true);
         }
       };
-      const catalogReady = spec.probeModels ? runCatalogProbe(false) : undefined;
+      const catalogReady = spec.probeModels ? runCatalogProbe(spec.kind === "pi") : undefined;
 
       const sendTurn = async (turn: SendTurnInput) => {
         const { threadId } = turn;
@@ -2099,44 +2149,37 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
         return { turnId };
       };
 
-      const snapshot = async (): Promise<ProviderSnapshot> => {
-        widenPath();
-        const installedOnPath = spec.probePath && onPath(cli);
-        if (spec.probePath && !installedOnPath) {
-          return { state: "unavailable", reason: `\`${cli}\` CLI not found` };
+      const installedVersion = async (): Promise<string | null> => {
+        if (spec.probePath && !onPath(cli)) return null;
+        if (spec.kind === "pi") return await readPiVersion() || basename(cli);
+        return spec.probePath ? basename(cli) : readVersion(cli);
+      };
+      const signedInState = async (): Promise<boolean | undefined> => {
+        const refresh = freshenCatalog();
+        if (spec.kind === "pi") {
+          // Give an initial lookup or a changed profile a short chance to
+          // finish. A slow probe reports again through onCatalogChange.
+          const pending = refresh ?? (piAuthenticated === undefined ? catalogReady : undefined);
+          if (pending) await within(pending, "checking the model catalog", spec.name, 750).catch(() => {});
+          return piAuthenticated;
         }
-        const versionCli = piCommand ?? spec.versionCli?.() ?? (spec.probePath ? null : cli);
-        const reported = versionCli ? await new Promise<string | null>((resolve) => {
-          const launch = launchSpec(versionCli, ["--version"]);
-          execFile(
-            launch.command,
-            launch.args,
-            { timeout: 8_000, windowsHide: true, windowsVerbatimArguments: launch.windowsVerbatimArguments },
-            (err, stdout) => resolve(err ? null : stdout.trim().split("\n").pop()!.trim()),
-          );
-        }) : null;
-        const version = reported || (installedOnPath ? basename(cli) : null);
-        if (!version) return { state: "unavailable", reason: `\`${cli}\` CLI not found` };
-        const old = tooOld(spec, version);
-        if (old) return { state: "unavailable", reason: old, version: `${spec.name} ${version}` };
         const hasKey = (spec.keyEnv ?? []).some((k) => input.environment[k] || process.env[k]);
-        // the workspace's own OpenCode keeps its sign-in in its own folder
         const signedIn = ownSetup
           ? existsSync(join(isolatedOpencodePaths().opencodeDataDir, "auth.json"))
           : (spec.authFiles ?? []).some((f) => existsSync(join(homedir(), f)));
-        const canCheckAuth = Boolean(spec.keyEnv?.length || spec.authFiles?.length || spec.signInCheck || ownSetup);
-        // An agent that answers without a sign-in (or keeps its login in the
-        // system keyring with no checkable file) is not "signed out" for want
-        // of one.
-        await freshenCatalog();
-        // Pi's usable models also tell us whether sign-in worked.
-        if (spec.kind === "pi" && probing) await probing;
-        const authenticated =
-          spec.kind === "pi" ? Boolean(models.checkedAt)
-            : hasKey || signedIn ? true
-            : spec.signInCheck ? await askSignedIn()
-            : (spec.signInOptional || !canCheckAuth) ? undefined : false;
-        return { state: "available", version: `${spec.name} ${version}`, authenticated };
+        if (hasKey || signedIn) return true;
+        if (spec.signInCheck) return askSignedIn();
+        const canCheckAuth = Boolean(spec.keyEnv?.length || spec.authFiles?.length || ownSetup);
+        return (spec.signInOptional || !canCheckAuth) ? undefined : false;
+      };
+      const snapshot = async (): Promise<ProviderSnapshot> => {
+        widenPath();
+        const reported = await installedVersion();
+        if (!reported) return { state: "unavailable", reason: `\`${cli}\` CLI not found` };
+        const version = `${spec.name} ${reported}`;
+        const old = tooOld(spec, reported);
+        if (old) return { state: "unavailable", reason: old, version };
+        return { state: "available", version, authenticated: await signedInState() };
       };
 
       // The sign-in check is another process, and the engines are looked
@@ -2487,10 +2530,15 @@ export const ACP_SPECS: readonly AcpSpec[] = [
     // catalog is pi's, not ours to guess
     probeModels: true,
     install: "npm i -g --prefix ~/.local --ignore-scripts @earendil-works/pi-coding-agent pi-acp",
-    signIn: "sign in to a provider in Settings, Engines and keys, or run `pi-acp --terminal-login`",
+    signIn: "connect a provider with `pi-acp --terminal-login`",
+    // Workplace sign-in checks and copies need Pi's default sign-in file.
+    authFiles: [".pi/agent/auth.json"],
+    minVersion: "0.84.3",
     reprobeCatalog: true,
     catalogFiles: () => {
-      const dir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
+      const configured = process.env.PI_CODING_AGENT_DIR;
+      const dir = configured?.startsWith("~/") ? join(homedir(), configured.slice(2))
+        : configured || join(homedir(), ".pi", "agent");
       return ["auth.json", "models.json", "settings.json"].map((file) => join(dir, file));
     },
     effortOption: "thought_level",

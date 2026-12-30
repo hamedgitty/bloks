@@ -11,6 +11,22 @@
 // otherwise installs the new release into the same folder the old one
 // lives in: an update written anywhere else would be a second copy that
 // the one already on PATH shadows, and nothing would change.
+import { realpathSync } from "node:fs";
+import { basename } from "node:path";
+import { resolveOnPath } from "./path.ts";
+
+/** A Homebrew-owned Pi must be updated by Homebrew. */
+export function homebrewPi(configured?: string | null): boolean {
+  const selected = configured && /^pi(?:\.exe)?$/i.test(basename(configured)) ? configured : undefined;
+  const executable = resolveOnPath(selected ?? (process.env.PI_ACP_PI_COMMAND || "pi"));
+  if (!executable) return false;
+  try {
+    return realpathSync(executable).includes("/Cellar/pi-coding-agent/");
+  } catch {
+    return false;
+  }
+}
+
 export interface EnginePackage {
   /** The npm package whose `latest` is the newest release. */
   pkg: string;
@@ -21,10 +37,11 @@ export interface EnginePackage {
 }
 
 /** Reinstall into the prefix the current binary sits in. */
-const inPlace = (cli: string, packages: string) =>
+const inPlace = (cli: string, packages: string, pi = false) =>
   [
     `p="$(command -v ${cli})"`,
     `[ -n "$p" ] || { echo "BLOKS_NOT_INSTALLED"; exit 4; }`,
+    ...(pi ? [`case "$p:$(readlink "$p" 2>/dev/null || true)" in */Cellar/pi-coding-agent/*|*../Cellar/pi-coding-agent/*) echo "Run brew upgrade pi-coding-agent."; exit 5;; esac`] : []),
     `command -v npm >/dev/null 2>&1 || { echo "BLOKS_NEEDS_NODE"; exit 3; }`,
     `prefix="$(cd "$(dirname "$p")/.." && pwd)"`,
     `npm install -g --prefix "$prefix" ${packages}`,
@@ -42,7 +59,7 @@ export const ENGINE_PACKAGES: Record<string, EnginePackage> = {
   pi: {
     pkg: "@earendil-works/pi-coding-agent",
     cli: "pi",
-    update: inPlace("pi", "--ignore-scripts @earendil-works/pi-coding-agent@latest pi-acp@latest"),
+    update: inPlace("pi", "--ignore-scripts @earendil-works/pi-coding-agent@latest pi-acp@latest", true),
   },
 };
 
@@ -93,6 +110,7 @@ export interface EngineUpdate {
 /** Which installed engines have a newer release, by driver kind. */
 export async function engineUpdates(
   installed: Array<{ driverKind: string; version?: string | null; available: boolean }>,
+  piPath?: string | null,
 ): Promise<Record<string, EngineUpdate>> {
   const out: Record<string, EngineUpdate> = {};
   await Promise.all(
@@ -100,6 +118,7 @@ export async function engineUpdates(
       const known = ENGINE_PACKAGES[engine.driverKind];
       const have = versionOf(engine.version);
       if (!known || !engine.available || !have) return;
+      if (engine.driverKind === "pi" && homebrewPi(piPath)) return;
       const latest = await latestVersion(known.pkg);
       if (latest && isNewer(latest, have)) out[engine.driverKind] = { installed: have, latest };
     }),

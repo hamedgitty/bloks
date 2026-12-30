@@ -18,7 +18,7 @@ import { accessSync, chmodSync, constants, existsSync, realpathSync, statSync, w
 import { constants as os, homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { installCommand, windowsUpdateCommand } from "./engine-commands.ts";
-import { ENGINE_PACKAGES } from "./engine-updates.ts";
+import { ENGINE_PACKAGES, homebrewPi } from "./engine-updates.ts";
 import { resolveOnPath, widenPath } from "./path.ts";
 import { shellFor } from "./terminal.ts";
 
@@ -220,6 +220,9 @@ export async function updateEngine(
   kind: string,
   o: { command: string; path?: string | null; home?: string },
 ): Promise<InstallResult & { path?: string }> {
+  if (kind === "pi" && homebrewPi(o.path)) {
+    return { ok: false, problem: "This copy of Pi is managed by Homebrew. Run brew upgrade pi-coding-agent.", log: "" };
+  }
   const known = ENGINE_PACKAGES[kind];
   if (!known) return { ok: false, problem: "Bloks does not know how to update that one.", log: "" };
   const own = join(o.home ?? homedir(), ".local", "bin", o.command);
