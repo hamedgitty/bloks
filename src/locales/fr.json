@@ -2521,6 +2521,8 @@
   "dock.terminal.label": "Terminal",
   "dock.toggle": "Dock latéral",
   "dock.trace.label": "Chronologie",
+  "dock.window.missing": "Cet agent n'est plus là.",
+  "dock.window.settings": "Pour cela, ouvre les Réglages dans la fenêtre principale de Bloks.",
   "effort.high": "Élevé",
   "effort.low": "Faible",
   "effort.max": "Maximum",

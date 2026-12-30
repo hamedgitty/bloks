@@ -147,6 +147,13 @@ const StoreContext = createContext<{
   dispatch: React.Dispatch<Action>;
 } | null>(null);
 
+/** A store for a page that draws one panel on its own (dock/WindowAgent.tsx):
+ * what it is given, and nothing of what StoreProvider does beside it. */
+export function PanelStore({ state, dispatch, children }: { state: AppState; dispatch: React.Dispatch<Action>; children: ReactNode }) {
+  const value = useMemo(() => ({ state, dispatch }), [state, dispatch]);
+  return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
+}
+
 /** Said wherever this app reads a conversation (opening it, or its dot
  * clearing while it is on screen): the chat keeps the person's place
  * itself (src/lib/lastRead.ts), so the server is not to read it to the

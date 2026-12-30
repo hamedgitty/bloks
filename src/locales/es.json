@@ -2521,6 +2521,8 @@
   "dock.terminal.label": "Terminal",
   "dock.toggle": "Panel lateral",
   "dock.trace.label": "Cronología",
+  "dock.window.missing": "Este agente ya no está aquí.",
+  "dock.window.settings": "Para esto, abre Ajustes en la ventana principal de Bloks.",
   "effort.high": "Alto",
   "effort.low": "Bajo",
   "effort.max": "Máximo",

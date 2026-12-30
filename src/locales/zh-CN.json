@@ -2521,6 +2521,8 @@
   "dock.terminal.label": "终端",
   "dock.toggle": "侧边栏",
   "dock.trace.label": "时间线",
+  "dock.window.missing": "这个智能体已不在这里。",
+  "dock.window.settings": "请在 Bloks 主窗口中打开设置来完成此操作。",
   "effort.high": "高",
   "effort.low": "低",
   "effort.max": "最大",

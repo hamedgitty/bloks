@@ -2521,6 +2521,8 @@
   "dock.terminal.label": "ターミナル",
   "dock.toggle": "サイドドック",
   "dock.trace.label": "タイムライン",
+  "dock.window.missing": "このエージェントはもうここにはいません。",
+  "dock.window.settings": "この操作は、Bloks のメインウィンドウで設定を開いて行ってください。",
   "effort.high": "高",
   "effort.low": "低",
   "effort.max": "最大",

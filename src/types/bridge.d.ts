@@ -415,7 +415,7 @@ declare global {
        * open brought forward. Absent in an app older than tabs. */
       terminalWindow?(botId: string): Promise<void>;
       /** A panel of the side dock in a window of its own. */
-      dockWindow?(target: { panel: "docs" | "changes" | "tasks" | "browser"; botId: string; laneId: string }): Promise<void>;
+      dockWindow?(target: { panel: "docs" | "changes" | "tasks" | "browser" | "computer" | "trace"; botId: string; laneId: string; turnId?: string; from?: number; to?: number }): Promise<void>;
       /** The Bloks browser beside the chat (electron/app-browser.mjs):
        * what it shows, where its panel is (null when off screen, and the
        * tab hides), what the person does in it, and the app asking for

@@ -2521,6 +2521,8 @@
   "dock.terminal.label": "Terminal",
   "dock.toggle": "Side panel",
   "dock.trace.label": "Timeline",
+  "dock.window.missing": "This agent is not here any more.",
+  "dock.window.settings": "Open Settings in the main Bloks window for this.",
   "effort.high": "High",
   "effort.low": "Low",
   "effort.max": "Max",

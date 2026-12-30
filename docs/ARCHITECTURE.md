@@ -4294,12 +4294,20 @@ and bottom panes' heights per device (`bloks-dock-sizes`), as the right
 pane's width is. A panel is drawn by the pane on its side only. Expand
 (the button, the ⋯ menu, or ⇧⌘\ for the pane the keyboard is in or the
 first one open) lays a pane over the conversation until it is put back.
-A room keeps its one pane on the right. In the desktop app the ⋯ menu
-also opens Files, Changes or Background tasks in a window of its own
-(`dock:window`, `electron/dock-window.mjs`, which takes only those three
-names and ids that are ids; the page is `DockWindow.tsx`, read back by
-`src/lib/dockWindow.ts`), and a terminal in the terminal's own window;
-the browser and the computer draw over the window they belong to.
+A room keeps its one pane on the right. The same menu opens Files,
+Changes, Background tasks, the browser, the computer or the timeline in a
+window of its own (`dock:window`, `electron/dock-window.mjs` in the
+desktop app, which takes only those names, ids that are ids and a turn
+that is one; a popup from a browser tab), and a terminal in the terminal's
+own window. The page is `DockWindow.tsx`, read back by
+`src/lib/dockWindow.ts`. The browser's pages move into its window; the
+timeline opens on the turn it was showing (`turn`, or `from` and `to`),
+and a turn that is not one is refused rather than answered with another.
+None of these windows runs the app's store, which would show every
+notification and take every link twice. The agent is asked for on a timer
+instead (`useWindowAgent`, `src/components/dock/WindowAgent.tsx`), and the
+computer's panel is drawn over a store holding only that agent
+(`PanelStore`), whose settings are saved by the usual route.
 
 **A room's agents.** Under a room's dock tabs is a row of faces
 (`src/components/room/RoomDock.tsx`): the room itself, then every agent

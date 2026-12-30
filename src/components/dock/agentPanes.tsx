@@ -21,6 +21,7 @@ import { runningCount } from "@/lib/backgroundTasks";
 import { dock, shownAnywhere, type DockPlace } from "@/lib/dock";
 import { browserStatus, computerStatus, pageOpen, strongest, tabsInScope } from "@/lib/dockActivity";
 import { t } from "@/lib/i18n";
+import { dockWindowAddress, dockWindowAsk, type DockWindowPanel } from "@/lib/dockWindow";
 import { changesRound, changeTotals, totalsLabel } from "@/lib/laneChanges";
 import { planCount, planIn } from "@/lib/stepPlan";
 import { keysFor, platformOf } from "@/lib/shortcuts";
@@ -43,13 +44,16 @@ function runningLabel(n: number): string | undefined {
  * a popup from a browser tab, as the terminal's is
  * (terminal/TerminalDock.tsx), but not from the web app reaching another
  * computer. */
-export function panelWindow(panel: "docs" | "changes" | "tasks" | "browser", botId: string, laneId: string): (() => void) | undefined {
-  if (window.bloks?.dockWindow) return () => void window.bloks!.dockWindow!({ panel, botId, laneId });
+export function panelWindow(panel: DockWindowPanel, botId: string, laneId: string, ask?: TraceAsk): (() => void) | undefined {
+  const target = dockWindowAsk(panel, botId, laneId, ask);
+  if (window.bloks?.dockWindow) return () => void window.bloks!.dockWindow!(target);
   if (window.bloks || window.bloksWeb) return undefined;
+  const turn = target.turnId ?? target.from;
   return () =>
     void window.open(
-      `${location.pathname}?dock=${panel}&agent=${encodeURIComponent(botId)}&lane=${encodeURIComponent(laneId)}`,
-      `bloks-dock-${panel}-${botId}`,
+      `${location.pathname}?${dockWindowAddress(target)}`,
+      // a timeline on one turn is a window beside the one on another
+      `bloks-dock-${panel}-${botId}${turn ? `-${turn}` : ""}`,
       "popup,width=760,height=640",
     );
 }
@@ -258,6 +262,7 @@ export function useAgentPanes({
       icon: <Monitor size={15} />,
       status: strongest(computerStatus(messages, working), computerBusy ? "working" : null),
       keepAlive: true,
+      popOut: laneId ? panelWindow("computer", bot.id, laneId) : undefined,
       render: (shown) => <ComputerPanel bot={bot} docked shown={shown} />,
     },
     ...(laneId
@@ -266,6 +271,8 @@ export function useAgentPanes({
             id: "trace" as const,
             label: t("dock.trace.label"),
             icon: <Activity size={15} />,
+            // on the turn it shows, not on whichever is newest then
+            popOut: panelWindow("trace", bot.id, laneId, trace),
             render: () => <TracePanel docked bot={bot} taskId={laneId} ask={trace} working={working} onClose={onTraceClosed} />,
           },
         ]

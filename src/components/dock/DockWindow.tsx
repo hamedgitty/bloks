@@ -4,8 +4,10 @@
 // (electron/dock-window.mjs), the way a terminal window loads with
 // ?terminal=. It draws that one panel for that agent's conversation and
 // nothing else: no store, no sidebar. The Files panel's open files are
-// this window's own; Changes and Background tasks ask the server, as the
-// dock does, on a timer since no event stream comes here.
+// this window's own; Changes, Background tasks and the timeline ask the
+// server, as the dock does, on a timer since no event stream comes here,
+// and the computer's panel is drawn over a store that holds only this
+// agent (WindowAgent.tsx).
 import { useEffect, useState } from "react";
 import { ConfirmHost } from "@/components/ui/confirm";
 import { Toaster } from "@/components/ui/toast";
@@ -14,15 +16,19 @@ import { chatKey, dock, placeIn, useDockState } from "@/lib/dock";
 import { t } from "@/lib/i18n";
 import { FilesPanel } from "./FilesPanel";
 import { DockedBrowser, refreshBrowserState } from "@/components/browser/BrowserPanel";
+import { ComputerPanel } from "@/components/ComputerPanel";
+import { TracePanel } from "@/components/trace/TracePanel";
 import { ChangesPanel, useLaneChanges } from "./ChangesPanel";
 import { TasksPanel, useBackgroundTasks } from "./TasksPanel";
-import type { DockWindowPanel } from "@/lib/dockWindow";
+import { useWindowAgent, WindowStore } from "./WindowAgent";
+import type { DockWindowFor } from "@/lib/dockWindow";
 
-const TITLES = { docs: "dock.docs.label", changes: "dock.changes.label", tasks: "dock.tasks.label", browser: "dock.browser.label" } as const;
+const TITLES = { docs: "dock.docs.label", changes: "dock.changes.label", tasks: "dock.tasks.label", browser: "dock.browser.label", computer: "dock.computer.label", trace: "dock.trace.label" } as const;
 
-export function DockWindow({ panel, botId, laneId }: { panel: DockWindowPanel; botId: string; laneId: string }) {
-  const [name, setName] = useState("");
-  const [missing, setMissing] = useState(false);
+export function DockWindow({ panel, botId, laneId, ask = {} }: DockWindowFor) {
+  const agent = useWindowAgent(botId, panel === "computer" || panel === "trace");
+  const { bot, missing } = agent;
+  const name = bot?.name ?? "";
   // a new look at the changes every few seconds, standing in for the
   // events the main window hears
   const [round, setRound] = useState(0);
@@ -30,15 +36,6 @@ export function DockWindow({ panel, botId, laneId }: { panel: DockWindowPanel; b
     const timer = setInterval(() => setRound((n) => n + 1), 5_000);
     return () => clearInterval(timer);
   }, []);
-  useEffect(() => {
-    api("/api/bots?messages=0")
-      .then((r: { bots?: Array<{ id: string; name: string; archivedAt?: number }> }) => {
-        const bot = r.bots?.find((b) => b.id === botId && !b.archivedAt);
-        if (bot) setName(bot.name);
-        else setMissing(true);
-      })
-      .catch(() => setMissing(true));
-  }, [botId]);
   useEffect(() => {
     document.title = name ? `${t(TITLES[panel])} · ${name}` : t(TITLES[panel]);
   }, [name, panel]);
@@ -64,13 +61,17 @@ export function DockWindow({ panel, botId, laneId }: { panel: DockWindowPanel; b
       </div>
       <div className="flex min-h-0 flex-1 flex-col">
         {missing ? (
-          <div className="m-auto max-w-sm px-6 text-center text-body text-muted-foreground">{t("terminalWindow.thisAgentIsNotHere")}</div>
-        ) : !name ? null : panel === "docs" ? (
+          <div className="m-auto max-w-sm px-6 text-center text-body text-muted-foreground">{t("dock.window.missing")}</div>
+        ) : !bot ? null : panel === "docs" ? (
           <FilesPanel placeKey={key} place={place} shown botId={botId} />
         ) : panel === "browser" ? (
           // the browser with its own tabs, the page laid over this window
           // in the desktop app (electron/dock-window.mjs)
           <DockedBrowser shown agent={{ id: botId, name }} />
+        ) : panel === "computer" ? (
+          <WindowStore agent={agent}>{(whole) => <ComputerPanel bot={whole} docked />}</WindowStore>
+        ) : panel === "trace" ? (
+          <TracePanel docked bot={bot} taskId={laneId} ask={ask} working={bot.tasks?.find((task) => task.id === laneId)?.state === "working"} onClose={() => {}} />
         ) : panel === "changes" ? (
           <ChangesPanel placeKey={key} threadId={laneId} files={files} shown />
         ) : (

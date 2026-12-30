@@ -2521,6 +2521,8 @@
   "dock.terminal.label": "Terminal",
   "dock.toggle": "Seiten-Dock",
   "dock.trace.label": "Zeitverlauf",
+  "dock.window.missing": "Diesen Agenten gibt es hier nicht mehr.",
+  "dock.window.settings": "Öffne dafür die Einstellungen im Hauptfenster von Bloks.",
   "effort.high": "Hoch",
   "effort.low": "Niedrig",
   "effort.max": "Maximal",

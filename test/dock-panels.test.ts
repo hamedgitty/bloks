@@ -16,7 +16,7 @@ import { MAX_RECENT, noteRecent, parseRecent, previewsFrom } from "../src/lib/pr
 import { backgroundTasks, runningCount } from "../src/lib/backgroundTasks.ts";
 import { FADE, fadeMask, wheelToSideways } from "../src/lib/fadeScroll.ts";
 import { dockWindowQuery, dockWindowTarget, isBrowserWindowQuery } from "../electron/dock-window.mjs";
-import { dockWindowFor } from "../src/lib/dockWindow.ts";
+import { dockWindowAddress, dockWindowAsk, dockWindowFor } from "../src/lib/dockWindow.ts";
 import { gitChanges, gitFileDiff, inSkippedDir, parseNumstat, parsePorcelainV2, parseUnifiedDiff, safeRelativePath } from "../server/git-changes.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "bloks-dock-panels-"));
@@ -273,7 +273,11 @@ describe("a panel in a window of its own", () => {
     assert.equal(dockWindowQuery({ panel: "browser", botId: "b", laneId: "l" }), "dock=browser&agent=b&lane=l", "the browser opens alone too");
     assert.equal(isBrowserWindowQuery("dock=browser&agent=b&lane=l"), true);
     assert.equal(isBrowserWindowQuery("dock=changes&agent=b&lane=l"), false);
-    assert.equal(dockWindowQuery({ panel: "computer", botId: "b", laneId: "l" }), null, "the computer stays where it is");
+    assert.equal(dockWindowQuery({ panel: "computer", botId: "b", laneId: "l" }), "dock=computer&agent=b&lane=l", "and so does the computer");
+    assert.equal(isBrowserWindowQuery("dock=computer&agent=b&lane=l"), false, "whose window the browser's pages never move into");
+    for (const panel of ["terminal", "topic", "canvas", "extensions", "meeting", "plan", "", null]) {
+      assert.equal(dockWindowQuery({ panel, botId: "b", laneId: "l" }), null, `${panel} opens in no window here`);
+    }
     assert.equal(dockWindowQuery({ panel: "docs", botId: "../x", laneId: "l" }), null);
     assert.equal(dockWindowQuery({ panel: "docs", botId: "b", laneId: "l&x=1" }), null);
     assert.equal(dockWindowTarget("docs"), null);
@@ -282,7 +286,32 @@ describe("a panel in a window of its own", () => {
   test("the page reads the address back the same way", () => {
     assert.deepEqual(dockWindowFor("?dock=tasks&agent=b&lane=l"), { panel: "tasks", botId: "b", laneId: "l" });
     assert.deepEqual(dockWindowFor("?dock=browser&agent=b&lane=l"), { panel: "browser", botId: "b", laneId: "l" });
+    assert.deepEqual(dockWindowFor("?dock=computer&agent=b&lane=l"), { panel: "computer", botId: "b", laneId: "l" });
     assert.equal(dockWindowFor("?dock=terminal&agent=b&lane=l"), null);
     assert.equal(dockWindowFor("?dock=docs&agent=b%2F..&lane=l"), null);
+  });
+
+  test("a timeline opens on the turn it showed, in the app and in a browser's popup alike", () => {
+    const asks = [{}, { turnId: "t-1" }, { window: { from: 1000.4, to: 2000.2 } }, { turnId: "t-1", window: { from: 5, to: 5 } }];
+    const back = [undefined, { turnId: "t-1" }, { window: { from: 1000, to: 2001 } }, { turnId: "t-1", window: { from: 5, to: 5 } }];
+    asks.forEach((ask, i) => {
+      const target = dockWindowAsk("trace", "b", "l", ask);
+      const address = dockWindowAddress(target);
+      assert.equal(dockWindowQuery(target), address);
+      assert.deepEqual(dockWindowFor(`?${address}`)?.ask, back[i]);
+    });
+    // no other panel is about a turn
+    assert.equal(dockWindowAddress(dockWindowAsk("computer", "b", "l", { turnId: "t-1" })), "dock=computer&agent=b&lane=l");
+    assert.equal(dockWindowQuery({ panel: "docs", botId: "b", laneId: "l", turnId: "../x" }), "dock=docs&agent=b&lane=l");
+  });
+
+  test("a turn that is not one is refused, not answered with another turn", () => {
+    const on = { panel: "trace", botId: "b", laneId: "l" };
+    for (const bad of [{ turnId: "a&b" }, { turnId: 4 }, { from: 5 }, { to: 5 }, { from: 9, to: 5 }, { from: "1", to: "2" }, { from: 0, to: 2 }, { from: 1.5, to: 2 }]) {
+      assert.equal(dockWindowQuery({ ...on, ...bad }), null, JSON.stringify(bad));
+    }
+    for (const bad of ["turn=a%26b", "turn=", "from=5", "from=9&to=5", "from=x&to=y"]) {
+      assert.equal(dockWindowFor(`?dock=trace&agent=b&lane=l&${bad}`), null, bad);
+    }
   });
 });
