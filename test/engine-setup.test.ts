@@ -96,6 +96,7 @@ describe("engine setup", () => {
       const res = await h.json("/api/engines/setup");
       assert.ok(res.setup.claudeAgent.install);
       assert.ok(res.setup.codex.signIn);
+      assert.equal(res.setup.pi.signIn, "pi-acp --terminal-login");
     });
 
     test("Oh My Pi is available in setup, sign-in and the engine update catalog", async () => {

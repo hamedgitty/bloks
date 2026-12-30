@@ -1,7 +1,7 @@
 // before anything loads server/config.ts, so nothing lands in ~/.bloks
 import "./helpers/own-data.ts";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
@@ -59,7 +59,7 @@ test("widenPath puts a well-known global bin on PATH when PATH is empty", () => 
     }
 });
 
-async function withPiHome(script: string, fn: () => Promise<void>) {
+async function withPiHome(script: string, fn: (home: string) => Promise<void>) {
     const home = mkdtempSync(join(tmpdir(), "bloks-pi-"));
     const bin = join(home, ".local", "bin");
     mkdirSync(bin, { recursive: true });
@@ -68,20 +68,24 @@ async function withPiHome(script: string, fn: () => Promise<void>) {
     const prevHome = process.env.HOME;
     const prevPath = process.env.PATH;
     const prevProfile = process.env.USERPROFILE;
+    const prevPiDir = process.env.PI_CODING_AGENT_DIR;
+    delete process.env.PI_CODING_AGENT_DIR;
     process.env.HOME = home;
     process.env.USERPROFILE = home;
     process.env.PATH = dirname(process.execPath) + delimiter + "/nonexistent";
     widenPath();
     try {
-        await fn();
+        await fn(home);
     } finally {
+        if (prevPiDir !== undefined) process.env.PI_CODING_AGENT_DIR = prevPiDir;
+        else delete process.env.PI_CODING_AGENT_DIR;
         process.env.HOME = prevHome;
         process.env.USERPROFILE = prevProfile;
         process.env.PATH = prevPath;
     }
 }
 
-const PLACEHOLDER = { default: "auto", options: [{ id: "auto", label: "Auto" }] };
+const PLACEHOLDER = { default: "auto", options: [{ id: "auto", label: "Auto", efforts: [] }] };
 
 async function createPi() {
     const spec = ACP_SPECS.find((s) => s.kind === "pi")!;
@@ -121,10 +125,10 @@ test("Pi's catalog is probed with a throwaway session, before any turn", async (
     await withPiHome(fake, async () => {
         const inst = await createPi();
         await waitUntil(() => inst.models.options.some((m) => m.id === "vendor/model-a"));
-        assert.deepEqual(inst.models, {
+        assert.deepEqual({ default: inst.models.default, options: inst.models.options }, {
             default: "vendor/model-a",
             options: [
-                { id: "vendor/model-a", label: "Model A" },
+                { id: "vendor/model-a", label: "Model A", efforts: [] },
                 { id: "vendor/model-b", label: "Model B" },
             ],
         });
@@ -154,9 +158,9 @@ test("the catalog probe waits for initialize before opening a session", async ()
     await withPiHome(fake, async () => {
         const inst = await createPi();
         await waitUntil(() => inst.models.options.some((m) => m.id === "vendor/late"));
-        assert.deepEqual(inst.models, {
+        assert.deepEqual({ default: inst.models.default, options: inst.models.options }, {
             default: "vendor/late",
-            options: [{ id: "vendor/late", label: "Late" }],
+            options: [{ id: "vendor/late", label: "Late", efforts: [] }],
         });
         await inst.dispose();
     });
@@ -166,8 +170,52 @@ test("a failed catalog probe leaves the placeholder", async () => {
     await withPiHome("#!/bin/sh\nexit 1\n", async () => {
         const inst = await createPi();
         await new Promise((r) => setTimeout(r, 300));
-        assert.deepEqual(inst.models, PLACEHOLDER);
+        assert.deepEqual({ default: inst.models.default, options: inst.models.options }, PLACEHOLDER);
         await inst.dispose();
+    });
+});
+
+test("signing in to Pi refreshes the picker before any turn or restart", async () => {
+    const fake = [
+        "#!/usr/bin/env node",
+        "const fs = require('node:fs');",
+        "const path = require('node:path');",
+        "const reply = (id, result) => console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));",
+        "require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {",
+        "  const msg = JSON.parse(line);",
+        "  if (msg.method === 'initialize') reply(msg.id, { protocolVersion: 1 });",
+        "  if (msg.method === 'session/new') {",
+        "    const ready = fs.existsSync(path.join(process.env.PI_CODING_AGENT_DIR, 'auth.json'));",
+        "    const configOptions = ready ? [{ type: 'select', id: 'm', category: 'model', currentValue: 'deepseek/flash', options: [{ value: 'deepseek/flash', name: 'DeepSeek Flash' }] }] : [];",
+        "    reply(msg.id, { sessionId: 'probe', configOptions });",
+        "  }",
+        "});",
+    ].join("\n");
+
+    await withPiHome(fake, async (home) => {
+        const profile = join(home, "custom-pi-profile");
+        mkdirSync(profile);
+        process.env.PI_CODING_AGENT_DIR = profile;
+        const inst = await createPi();
+        try {
+            await inst.catalogReady;
+            assert.equal(inst.models.default, "auto");
+            assert.equal((await inst.snapshot()).authenticated, false);
+            const updates: string[] = [];
+            inst.onCatalogChange?.(() => updates.push(inst.models.default));
+
+            const auth = join(profile, "auth.json");
+            writeFileSync(auth, "{}");
+            assert.equal((await inst.snapshot()).authenticated, true);
+            assert.deepEqual(updates, ["deepseek/flash"]);
+            assert.equal(inst.models.options[0]?.label, "DeepSeek Flash");
+
+            unlinkSync(auth);
+            assert.equal((await inst.snapshot()).authenticated, false);
+            assert.deepEqual(updates, ["deepseek/flash", "auto"]);
+        } finally {
+            await inst.dispose();
+        }
     });
 });
 
@@ -251,6 +299,8 @@ test("Pi's snapshot is available when pi-acp is installed off PATH", async () =>
     mkdirSync(bin, { recursive: true });
     writeFileSync(join(bin, "pi-acp"), "#!/bin/sh\n", { mode: 0o755 });
 
+    writeFileSync(join(bin, "pi"), "#!/bin/sh\necho 1.12.0\n", { mode: 0o755 });
+
     const spec = ACP_SPECS.find((s) => s.kind === "pi")!;
     const prevHome = process.env.HOME;
     const prevPath = process.env.PATH;
@@ -269,6 +319,7 @@ test("Pi's snapshot is available when pi-acp is installed off PATH", async () =>
         });
         const snap = await inst.snapshot();
         assert.equal(snap.state, "available");
+        assert.equal(snap.version, "Pi 1.12.0");
         assert.equal(snap.authenticated, false, "installed must not depend on auth");
         await inst.dispose();
     } finally {

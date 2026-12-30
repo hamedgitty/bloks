@@ -24,7 +24,7 @@
 // driver. Continuity comes from session/load (or the agent's
 // session/resume) with the stored id.
 import { type ChildProcess, spawn, execFile } from "node:child_process";
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -148,6 +148,8 @@ export interface AcpSpec {
   addCachedReads?: boolean;
   /** Re-probe the model catalog from snapshot() when stale or previously failed. */
   reprobeCatalog?: boolean;
+  /** Local settings which can change the catalog while Bloks is running. */
+  catalogFiles?: () => string[];
   /** The oldest release that speaks ACP the way this driver does. An
    * older one is reported as unavailable with the reason, not left to
    * fail its first message in some stranger way. */
@@ -164,6 +166,8 @@ export interface AcpSpec {
   /** When --version would start a session instead of printing a
    * version, the install probe is "is this binary on PATH". */
   probePath?: boolean;
+  /** The CLI that reports the version when ACP runs through an adapter. */
+  versionCli?: () => string;
   /** Engines whose catalog follows their own configuration (pi reads its
    * connected providers) stay behind the placeholder until the first
    * turn otherwise. Set to probe a throwaway session for the real
@@ -736,7 +740,8 @@ function resolveTurnModel(
   let namedEffort: Effort | undefined;
   let swappedFrom: string | null = null;
   if (spec.effortOption && model === "auto" && !catalog?.options.some((entry) => entry.id === "auto")) {
-    model = defaultModel;
+    // Older ACP adapters may never list models. Auto leaves their choice alone.
+    model = defaultModel === "auto" ? catalog?.default : defaultModel;
   }
   if (model && catalog && !catalog.options.some((entry) => entry.id === model) && spec.unlistedModel) {
     const resolved = spec.unlistedModel(model, catalog);
@@ -1039,6 +1044,18 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
         return planProbing;
       };
 
+      const catalogStamp = () => {
+        try {
+          return JSON.stringify(spec.catalogFiles?.().map((path) => {
+            const file = statSync(path, { throwIfNoEntry: false });
+            return [path, file?.ino, file?.mtimeMs, file?.size];
+          }));
+        } catch {
+          // A profile we cannot read still gets the normal timed retry.
+          return undefined;
+        }
+      };
+      let askedStamp: string | undefined;
       let catalogAsked = 0;
       let probing: Promise<void> | null = null;
       const onProbeSession = (opened: any) => {
@@ -1048,6 +1065,9 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
       const runCatalogProbe = (notify: boolean): Promise<void> =>
         (probing ??= (async () => {
           catalogAsked = Date.now();
+          const stamp = catalogStamp();
+          const profileChanged = stamp !== askedStamp;
+          askedStamp = stamp;
           widenPath();
           await seeded();
           const catalog = await probeCatalog(spec, config.cli, childEnv(), spec.effortOption || spec.planName ? onProbeSession : undefined);
@@ -1060,7 +1080,10 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
               delete models.note;
             }
             if (spec.planUsage) void runPlanProbe(true);
-          } else if (spec.reprobeCatalog && !models.checkedAt) {
+          } else if (spec.reprobeCatalog && (!models.checkedAt || profileChanged)) {
+            models.options = [...spec.models.options];
+            models.default = spec.models.default;
+            delete models.checkedAt;
             models.note = `${spec.name} did not list this account's models, so these are the ones built into Bloks.${spec.signIn ? ` ${spec.signIn[0].toUpperCase()}${spec.signIn.slice(1)}, and Bloks asks it again.` : ""}`;
           }
           if (notify) notifyCatalogChange(before);
@@ -1068,6 +1091,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
         })());
       const freshenCatalog = () => {
         if (!spec.reprobeCatalog) return;
+        if (catalogStamp() !== askedStamp) return runCatalogProbe(true);
         if (Date.now() - catalogAsked >= (models.checkedAt ? CATALOG_FRESH_MS : CATALOG_RETRY_MS)) {
           void runCatalogProbe(true);
         }
@@ -2070,17 +2094,21 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
 
       const snapshot = async (): Promise<ProviderSnapshot> => {
         widenPath();
-        const version = spec.probePath
-          ? (onPath(config.cli) ? basename(config.cli) : null)
-          : await new Promise<string | null>((resolve) => {
-              const launch = launchSpec(config.cli, ["--version"]);
-              execFile(
-                launch.command,
-                launch.args,
-                { timeout: 8_000, windowsHide: true, windowsVerbatimArguments: launch.windowsVerbatimArguments },
-                (err, stdout) => resolve(err ? null : stdout.trim().split("\n").pop()!.trim()),
-              );
-            });
+        const installedOnPath = spec.probePath && onPath(config.cli);
+        if (spec.probePath && !installedOnPath) {
+          return { state: "unavailable", reason: `\`${config.cli}\` CLI not found` };
+        }
+        const versionCli = spec.versionCli?.() ?? (spec.probePath ? null : config.cli);
+        const reported = versionCli ? await new Promise<string | null>((resolve) => {
+          const launch = launchSpec(versionCli, ["--version"]);
+          execFile(
+            launch.command,
+            launch.args,
+            { timeout: 8_000, windowsHide: true, windowsVerbatimArguments: launch.windowsVerbatimArguments },
+            (err, stdout) => resolve(err ? null : stdout.trim().split("\n").pop()!.trim()),
+          );
+        }) : null;
+        const version = reported || (installedOnPath ? basename(config.cli) : null);
         if (!version) return { state: "unavailable", reason: `\`${config.cli}\` CLI not found` };
         const old = tooOld(spec, version);
         if (old) return { state: "unavailable", reason: old, version: `${spec.name} ${version}` };
@@ -2093,9 +2121,14 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
         // An agent that answers without a sign-in (or keeps its login in the
         // system keyring with no checkable file) is not "signed out" for want
         // of one.
+        await freshenCatalog();
+        // Pi's usable models also tell us whether sign-in worked.
+        if (spec.kind === "pi" && probing) await probing;
         const authenticated =
-          hasKey || signedIn ? true : spec.signInCheck ? await askSignedIn() : (spec.signInOptional || !canCheckAuth) ? undefined : false;
-        freshenCatalog();
+          spec.kind === "pi" ? Boolean(models.checkedAt)
+            : hasKey || signedIn ? true
+            : spec.signInCheck ? await askSignedIn()
+            : (spec.signInOptional || !canCheckAuth) ? undefined : false;
         return { state: "available", version: `${spec.name} ${version}`, authenticated };
       };
 
@@ -2436,9 +2469,10 @@ export const ACP_SPECS: readonly AcpSpec[] = [
   {
     kind: "pi",
     name: "Pi",
-    // pi-acp on PATH, not npx: --version starts an ACP session and hangs,
-    // so the install check is "is this name on PATH" after widenPath
+    // pi-acp --version starts a session. Check the adapter on PATH and
+    // ask Pi itself for the version used by the engine updater.
     command: "pi-acp",
+    versionCli: () => process.env.PI_ACP_PI_COMMAND || "pi",
     args: [],
     mcp: false,
     probePath: true,
@@ -2446,16 +2480,22 @@ export const ACP_SPECS: readonly AcpSpec[] = [
     // catalog is pi's, not ours to guess
     probeModels: true,
     install: "npm i -g --prefix ~/.local --ignore-scripts @earendil-works/pi-coding-agent pi-acp",
-    signIn: "run `pi` (or `pi-acp --terminal-login`) and configure providers/login",
-    // credentials live in Pi; nothing of ours to pass
-    authFiles: [".pi/agent/auth.json"],
+    signIn: "sign in to a provider in Settings, Engines and keys, or run `pi-acp --terminal-login`",
+    reprobeCatalog: true,
+    catalogFiles: () => {
+      const dir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
+      return ["auth.json", "models.json", "settings.json"].map((file) => join(dir, file));
+    },
+    effortOption: "thought_level",
+    efforts: EFFORTS,
+    keepResumedEffort: true,
     // pi-acp's word that pi is retrying a failed request, and that it
     // stopped; neither is the reply
     statusText: /^(?:Retrying(?: \(attempt \d+\/\d+, waiting \d+s\))?\.\.\.|Retry finished, resuming\.)$/,
     turnError: (sessionId, since) => piTurnError(sessionId, since),
     models: {
       default: "auto",
-      options: [{ id: "auto", label: "Auto" }],
+      options: [{ id: "auto", label: "Auto", efforts: [] }],
     },
   },
   {

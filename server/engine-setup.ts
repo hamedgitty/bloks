@@ -46,7 +46,7 @@ export const ENGINE_SETUP: Record<string, EngineSetup> = {
   geminiCli: { install: npmUser("@google/gemini-cli"), signIn: "gemini" },
   opencode: { install: npmUser("opencode-ai"), signIn: "opencode auth login" },
   omp: { install: installCommand("omp")!, signIn: "omp login" },
-  pi: { install: npmUser("--ignore-scripts @earendil-works/pi-coding-agent pi-acp") },
+  pi: { install: npmUser("--ignore-scripts @earendil-works/pi-coding-agent pi-acp"), signIn: "pi-acp --terminal-login" },
   antigravity: { install: "curl -fsSL https://antigravity.google/cli/install.sh | bash" },
   grokCli: { install: "curl -fsSL https://x.ai/cli/install.sh | bash" },
   // Cursor's own installer, which writes cursor-agent into ~/.local/bin

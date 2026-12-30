@@ -33,6 +33,13 @@ const MODELS = {
         { modelId: "vendor/model-b", name: "Model B" },
     ],
 };
+const THOUGHT_LEVEL = {
+    type: "select",
+    id: "thinking",
+    category: "thought_level",
+    currentValue: "high",
+    options: ["off", "low", "high", "max"].map((value) => ({ value, name: value })),
+};
 const THINKING_MODES = { currentModeId: "medium", availableModes: [{ id: "off" }, { id: "medium" }] };
 const GEMINI_MODES = { currentModeId: "default", availableModes: [{ id: "default" }, { id: "yolo" }] };
 
@@ -41,6 +48,7 @@ interface Agent {
     session: Record<string, unknown>;
     /** Methods answered with a JSON-RPC error instead of {}. */
     fail?: string[];
+    refuseEffort?: boolean;
 }
 
 /** A fake agent on PATH as pi-acp that logs every request it receives. */
@@ -55,6 +63,7 @@ async function withAgent(agent: Agent, fn: (received: () => any[]) => Promise<vo
         `const log = ${JSON.stringify(log)};`,
         `const session = ${JSON.stringify(agent.session)};`,
         `const fail = ${JSON.stringify(agent.fail ?? [])};`,
+        `const refuseEffort = ${JSON.stringify(agent.refuseEffort ?? false)};`,
         "const say = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');",
         "require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {",
         "  let msg; try { msg = JSON.parse(line); } catch { return; }",
@@ -63,7 +72,12 @@ async function withAgent(agent: Agent, fn: (received: () => any[]) => Promise<vo
         "  const reply = (result) => say({ jsonrpc: '2.0', id: msg.id, result });",
         "  if (fail.includes(msg.method)) say({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Method not found' } });",
         "  else if (msg.method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: {} });",
-        "  else if (msg.method === 'session/new') reply({ sessionId: 's1', ...session });",
+        "  else if (msg.method === 'session/new' || msg.method === 'session/load') reply({ sessionId: 's1', ...session });",
+        "  else if (msg.method === 'session/set_config_option') {",
+        "    const { configId, value } = msg.params;",
+        "    const configOptions = session.configOptions.map((option) => option.id === configId && !(refuseEffort && configId === 'thinking') ? { ...option, currentValue: value } : option);",
+        "    reply({ configOptions });",
+        "  }",
         "  else if (msg.method === 'session/prompt') {",
         "    say({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's1',",
         "      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ANSWER' } } } });",
@@ -91,7 +105,7 @@ async function withAgent(agent: Agent, fn: (received: () => any[]) => Promise<vo
     }
 }
 
-async function runTurn(opts: { model?: string; fullAuto?: boolean; preparation?: import("../server/contracts.ts").TurnPreparation }) {
+async function runTurn(opts: { model?: string; effort?: import("../server/effort.ts").Effort; resumeCursor?: string; fullAuto?: boolean; preparation?: import("../server/contracts.ts").TurnPreparation }) {
     const spec = ACP_SPECS.find((s) => s.kind === "pi")!;
     const inst = await acpDriver(spec).create({
         instanceId: "pi",
@@ -103,7 +117,7 @@ async function runTurn(opts: { model?: string; fullAuto?: boolean; preparation?:
     await inst.catalogReady;
     const events: any[] = [];
     inst.adapter.onEvent((e) => events.push(e));
-    await inst.adapter.sendTurn({ threadId: "t1", text: "hello", model: opts.model, ...(opts.preparation ? { preparation: opts.preparation } : {}) });
+    await inst.adapter.sendTurn({ threadId: "t1", text: "hello", model: opts.model, effort: opts.effort, resumeCursor: opts.resumeCursor, ...(opts.preparation ? { preparation: opts.preparation } : {}) });
     for (let i = 0; i < 50 && !events.some((e) => e.type === "turn.completed"); i++) {
         await new Promise((r) => setTimeout(r, 100));
     }
@@ -137,7 +151,7 @@ test("an ACP turn includes additions before session/prompt and keeps next-turn f
 test("the model is chosen through the model config option when the agent has one", async () => {
     await withAgent({ session: { configOptions: [SELECT], models: MODELS, modes: THINKING_MODES } }, async (received) => {
         const { events, models } = await runTurn({ model: "vendor/model-b" });
-        const set = received().find((m) => m.method === "session/set_config_option");
+        const set = received().filter((m) => m.method === "session/set_config_option").at(-1);
         assert.deepEqual(set?.params, { sessionId: "s1", configId: "model", value: "vendor/model-b" });
         assert.ok(!methods(received()).includes("session/set_model"));
         assert.deepEqual(models.options.map((o) => o.id), ["vendor/model-a", "vendor/model-b"]);
@@ -157,7 +171,9 @@ test("agents without a model config option still get session/set_model", async (
 test("the model the agent already has is not set again", async () => {
     await withAgent({ session: { configOptions: [SELECT], models: MODELS } }, async (received) => {
         await runTurn({ model: "vendor/model-a" });
-        assert.ok(!methods(received()).some((m) => m === "session/set_config_option" || m === "session/set_model"));
+        const calls = methods(received());
+        const turnStart = calls.lastIndexOf("initialize");
+        assert.ok(!calls.slice(turnStart).some((m) => m === "session/set_config_option" || m === "session/set_model"));
         assert.ok(methods(received()).includes("session/prompt"));
     });
 });
@@ -193,5 +209,29 @@ test("a refused yolo is reported and the turn still runs", async () => {
         assert.match(events.find((e) => e.type === "runtime.error")?.message ?? "", /did not accept full access/);
         assert.ok(methods(received()).includes("session/prompt"));
         assert.equal(events.find((e) => e.type === "turn.completed")?.ok, true);
+    });
+});
+
+test("Pi applies a model's selected reasoning effort before prompting on new and resumed sessions", async () => {
+    for (const resumeCursor of [undefined, "s1"]) {
+        await withAgent({ session: { configOptions: [SELECT, THOUGHT_LEVEL], modes: THINKING_MODES } }, async (received) => {
+            const { events, models } = await runTurn({ model: "vendor/model-b", effort: "max", resumeCursor });
+            assert.deepEqual(models.options.find((m) => m.id === "vendor/model-b")?.efforts, ["off", "low", "high", "max"]);
+            const calls = received();
+            const promptIndex = calls.findIndex((m) => m.method === "session/prompt");
+            assert.ok(promptIndex > 1);
+            assert.deepEqual(calls[promptIndex - 1]?.params, { sessionId: "s1", configId: "thinking", value: "max" });
+            assert.ok(!methods(calls).includes("session/set_mode"));
+            assert.equal(events.find((e) => e.type === "turn.completed")?.ok, true);
+        });
+    }
+});
+
+test("Pi does not send the prompt when the adapter fails to confirm the reasoning level", async () => {
+    await withAgent({ session: { configOptions: [SELECT, THOUGHT_LEVEL] }, refuseEffort: true }, async (received) => {
+        const { events } = await runTurn({ effort: "low" });
+        assert.ok(!methods(received()).includes("session/prompt"));
+        assert.match(events.find((e) => e.type === "runtime.error")?.message, /did not confirm the selected reasoning effort/);
+        assert.equal(events.find((e) => e.type === "turn.completed")?.ok, false);
     });
 });
