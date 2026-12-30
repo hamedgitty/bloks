@@ -1,6 +1,7 @@
 // The column a place keeps beside its page, drawn the same way for every
 // place that has one: the chat's list, Settings' pages, an agent's
-// settings, Memory, Plugins, and the lists in Automations.
+// settings, Memory, Plugins, the Library, Agents and teams, and the lists
+// in Automations.
 //
 // Its right edge is the brand gradient running down it (styles.css,
 // .side-divider), and that line is the handle: drag it to size the

@@ -450,7 +450,7 @@ export function AutomationsPanel({ onClose }: { onClose: () => void }) {
                   </button>
                 ))}
               </div>
-              <Button size="sm" onClick={() => setCreating({})} aria-label={t("automationsPanel.newRoutine")}>
+              <Button size="sm" variant="brand" onClick={() => setCreating({})} aria-label={t("automationsPanel.newRoutine")}>
                 <Plus size={13} />
                 <span className="max-sm:hidden">{t("automationsPanel.newRoutine")}</span>
               </Button>
@@ -879,7 +879,7 @@ function EmptyRhythm({ onCreate }: { onCreate: () => void }) {
           {t("automationsPanel.dailyDigestsWeeklyReportsRegular")}
         </div>
       </div>
-      <Button onClick={onCreate}>
+      <Button variant="brand" onClick={onCreate}>
         <Plus size={14} />
         {t("automationsPanel.createYourFirstRoutine")}
       </Button>

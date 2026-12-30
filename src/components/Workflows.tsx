@@ -503,7 +503,7 @@ export function Workflows() {
         <p className="max-w-[560px] text-body leading-relaxed text-muted-foreground">
           {t("workflows.workInStepsEachStep")}
         </p>
-        <Button size="sm" className="shrink-0" onClick={() => setEditing("new")}>
+        <Button size="sm" variant="brand" className="shrink-0" onClick={() => setEditing("new")}>
           <Plus size={14} /> {t("workflows.newWorkflow")}
         </Button>
       </div>
@@ -1221,7 +1221,7 @@ function Editor({
               >
                 <Play size={13} /> {t("workflows.tryIt")}
               </Button>
-              <Button disabled={busy} onClick={save} className="min-w-[96px] max-sm:flex-1">
+              <Button variant="brand" disabled={busy} onClick={save} className="min-w-[96px] max-sm:flex-1">
                 {draft.id && !held ? (dirty ? t("common.save") : t("common.done")) : t("workflows.create")}
               </Button>
             </div>

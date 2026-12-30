@@ -83,6 +83,8 @@ import {
 } from "@/lib/library";
 import { useLibrary } from "./useLibrary";
 import { deleteCollection, deleteItem, duplicateCanvas, include, newCanvas, newCollection, renameCanvas, renameCollection, setStar } from "./actions";
+import { ShowColumn, SideColumn } from "@/components/SideColumn";
+import { useColumnFolded, type SideColumnSize } from "@/lib/sideColumn";
 import { ItemThumb, sizeLabel, thingsLabel, TypeIcon, typeLabel } from "./ItemThumb";
 
 const VIEW_KEY = "bloks-library-view";
@@ -197,6 +199,7 @@ function LibraryList() {
     pressed.current = null;
   };
 
+  const folded = useColumnFolded("library", LIBRARY_COLUMN);
   const totallyEmpty = data !== null && data.files.length === 0 && data.canvases.length === 0;
 
   return (
@@ -220,7 +223,7 @@ function LibraryList() {
             {t("library.newCanvas")}
           </Button>
         </header>
-        {!totallyEmpty && <ShelfRow data={data} counts={counts} shelf={view.shelf} onShelf={(shelf) => setView((v) => ({ ...v, shelf }))} />}
+        {!totallyEmpty && <ShelfRow folded={folded} data={data} counts={counts} shelf={view.shelf} onShelf={(shelf) => setView((v) => ({ ...v, shelf }))} />}
         {!totallyEmpty && (
           <Toolbar data={data} view={view} setView={setView} layout={layout} setLayout={setLayout} />
         )}
@@ -312,9 +315,12 @@ function shelfTitle(shelf: Shelf, data: LibraryData | null): string {
 
 // ── the shelves ────────────────────────────────────────────────────────
 
-/** The shelves where there is no room for them down the side: a row to
- * slide along, over the list. */
-function ShelfRow({ data, counts, shelf, onShelf }: { data: LibraryData | null; counts: ReturnType<typeof shelfCounts> | null; shelf: Shelf; onShelf: (shelf: Shelf) => void }) {
+const LIBRARY_COLUMN: SideColumnSize = { min: 190, max: 360, initial: 232, foldBelow: 150 };
+
+/** The shelves where they are not down the side, because the window has no
+ * room for a column or the column is folded: a row to slide along, over
+ * the list. */
+function ShelfRow({ folded, data, counts, shelf, onShelf }: { folded: boolean;  data: LibraryData | null; counts: ReturnType<typeof shelfCounts> | null; shelf: Shelf; onShelf: (shelf: Shelf) => void }) {
   const chip = (key: string, label: string, count: number | undefined, here: boolean, onClick: () => void) => (
     <li key={key} className="shrink-0">
       <button
@@ -329,8 +335,13 @@ function ShelfRow({ data, counts, shelf, onShelf }: { data: LibraryData | null; 
     </li>
   );
   return (
-    <nav aria-label={t("library.shelves")} className="shrink-0 pb-3 md:hidden">
-      <ul className="flex gap-2 overflow-x-auto px-4 [scrollbar-width:none]">
+    <nav aria-label={t("library.shelves")} className={cn("shrink-0 pb-3", !folded && "md:hidden")}>
+      <ul className="flex gap-2 overflow-x-auto px-4 [scrollbar-width:none] sm:px-6 lg:px-8">
+        {folded && (
+          <li className="-ml-2 shrink-0">
+            <ShowColumn id="library" />
+          </li>
+        )}
         {chip("all", t("library.shelf.all"), counts?.all, shelf.kind === "all", () => onShelf({ kind: "all" }))}
         {chip("starred", t("library.shelf.starred"), counts?.starred, shelf.kind === "starred", () => onShelf({ kind: "starred" }))}
         {chip("canvases", t("library.shelf.canvases"), counts?.canvases, shelf.kind === "canvases", () => onShelf({ kind: "canvases" }))}
@@ -362,19 +373,19 @@ function Shelves({
         onClick={onClick}
         aria-current={here ? "page" : undefined}
         className={cn(
-          "flex h-8 w-full items-center gap-2 rounded-lg pl-2 pr-8 text-left text-body outline-none transition-colors duration-150",
+          "flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-body outline-none transition-colors duration-150",
           here ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
         )}
       >
         <span className="flex size-4 shrink-0 items-center justify-center">{icon}</span>
         <span className="min-w-0 flex-1 truncate">{label}</span>
-        {count !== undefined && <span className={cn("text-small tabular-nums text-muted-foreground", menu && "group-hover:opacity-0 group-focus-within:opacity-0 pointer-coarse:opacity-0")}>{count}</span>}
+        {count !== undefined && <span className={cn("min-w-5 text-right text-small tabular-nums text-muted-foreground", menu && "group-hover:opacity-0 group-focus-within:opacity-0 pointer-coarse:opacity-0")}>{count}</span>}
       </button>
       {menu && <span className="absolute right-0.5 top-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">{menu}</span>}
     </li>
   );
   return (
-    <nav aria-label={t("library.shelves")} className="hidden w-56 shrink-0 flex-col gap-5 overflow-y-auto border-r px-3 pb-6 pt-9 md:flex">
+    <SideColumn id="library" size={LIBRARY_COLUMN} as="nav" label={t("library.shelves")} className="hidden h-full gap-5 overflow-y-auto bg-sidebar px-3 pb-6 pt-9 md:flex">
       <ul className="flex flex-col gap-0.5">
         {row("all", t("library.shelf.all"), counts?.all, shelf.kind === "all", () => onShelf({ kind: "all" }), <LayoutGrid size={15} />)}
         {row("starred", t("library.shelf.starred"), counts?.starred, shelf.kind === "starred", () => onShelf({ kind: "starred" }), <Star size={15} />)}
@@ -382,7 +393,7 @@ function Shelves({
       </ul>
       <div>
         <div className="mb-1 flex items-center justify-between pl-2">
-          <h2 className="text-caption font-semibold text-muted-foreground">{t("library.collections")}</h2>
+          <h2 className="text-small font-medium text-muted-foreground">{t("library.collections")}</h2>
           <Tip label={t("library.newCollection")}>
             <button type="button" onClick={onNew} aria-label={t("library.newCollection")} className={cn(iconButton, "size-7")}>
               <FolderPlus size={15} />
@@ -425,7 +436,7 @@ function Shelves({
           </ul>
         )}
       </div>
-    </nav>
+    </SideColumn>
   );
 }
 

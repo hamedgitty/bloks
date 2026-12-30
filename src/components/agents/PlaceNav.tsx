@@ -23,9 +23,14 @@ import { AgentAvatar } from "@/components/Avatar";
 import type { Bot } from "@/state/store";
 import { teamPlace, type AgentPlace, type DropPlan } from "@/lib/agentPlaces";
 import type { OrgAgent, OrgTeam } from "@/lib/registry";
+import { ShowColumn, SideColumn } from "@/components/SideColumn";
+import { useColumnFolded, type SideColumnSize } from "@/lib/sideColumn";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { AGENT_CARD_TYPE, dropWords } from "./drag";
+
+const AGENTS_COLUMN = "agents";
+const AGENTS_COLUMN_SIZE: SideColumnSize = { min: 190, max: 360, initial: 232, foldBelow: 150 };
 
 /** A place's name, as the column, the menu and the page's words have it. */
 export function placeName(place: AgentPlace, teams: readonly OrgTeam[]): string {
@@ -135,7 +140,7 @@ export function PlaceNav({
   };
 
   return (
-    <nav aria-label={t("agentsPage.places")} className="hidden w-56 shrink-0 flex-col border-r md:flex">
+    <SideColumn id={AGENTS_COLUMN} size={AGENTS_COLUMN_SIZE} as="nav" label={t("agentsPage.places")} className="hidden h-full bg-sidebar md:flex">
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-3 pb-6 pt-9">
         <ul className="flex flex-col gap-0.5">
           {row("all", <Users size={15} />)}
@@ -156,12 +161,14 @@ export function PlaceNav({
           {aimed ? dropWords(dragging, aimed) : t("agentsPage.dropHint", { name: dragging.name })}
         </p>
       )}
-    </nav>
+    </SideColumn>
   );
 }
 
-/** The same places as a menu, where the window has no room for the column. */
+/** The same places as a menu, where the window has no room for the column
+ * or the column is folded. */
 export function PlacePicker({ place, onPlace, teams, counts }: Omit<PlacesProps, "bots">) {
+  const folded = useColumnFolded(AGENTS_COLUMN, AGENTS_COLUMN_SIZE);
   const item = (key: AgentPlace) => (
     <DropdownMenuRadioItem key={key} value={key}>
       <span className="flex min-w-0 items-center gap-3">
@@ -171,7 +178,8 @@ export function PlacePicker({ place, onPlace, teams, counts }: Omit<PlacesProps,
     </DropdownMenuRadioItem>
   );
   return (
-    <div className="min-w-0 max-w-[45%] shrink-0 md:hidden">
+    <div className={cn("flex min-w-0 max-w-[45%] shrink-0 items-center gap-1", !folded && "md:hidden")}>
+      {folded && <ShowColumn id={AGENTS_COLUMN} className="-ml-2" />}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="outline" className="w-full min-w-0 shrink gap-1.5 px-2.5 font-normal" aria-label={t("agentsPage.placeChosen", { place: placeName(place, teams) })}>

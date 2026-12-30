@@ -439,7 +439,7 @@ function Draft({ apps, onMade }: { apps: AppsStatus | null; onMade: (id: string)
 
       {error && <div className="mt-3 text-body text-destructive">{error}</div>}
       <div className="mt-5 flex items-center gap-3">
-        <Button size="lg" disabled={busy || !ready} onClick={make}>
+        <Button size="lg" variant="brand" disabled={busy || !ready} onClick={make}>
           {busy ? <Loader2 size={15} className="animate-spin" /> : <Eye size={15} />}
           {busy ? t("watchersTab.starting") : t("watchersTab.startWatching")}
         </Button>

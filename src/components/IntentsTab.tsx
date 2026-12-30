@@ -316,7 +316,7 @@ function Draft({ onMade }: { onMade: (id: string) => void }) {
       </div>
       {error && <div className="mt-3 text-body text-destructive">{error}</div>}
       <div className="mt-5 flex items-center gap-3">
-        <Button size="lg" disabled={busy || Boolean(why)} onClick={make}>
+        <Button size="lg" variant="brand" disabled={busy || Boolean(why)} onClick={make}>
           {busy ? <Loader2 size={15} className="animate-spin" /> : <Zap size={15} />}
           {busy ? t("intentsTab.starting") : t("intentsTab.startListening")}
         </Button>
