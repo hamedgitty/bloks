@@ -99,6 +99,8 @@ export function fakeTab(pages: Record<string, FakePage> = {}): FakeTab {
         case "Runtime.callFunctionOn": {
           const found = element(Number(String(params.objectId).slice(1)));
           const fn = String(params.functionDeclaration);
+          // what a field's own style said before its text was dotted out
+          if (fn.includes("getPropertyValue")) return { result: { value: [(params.arguments as Array<{ value: unknown }>)[0].value, "", "", false] } };
           if (fn.includes("elementFromPoint")) return { result: { value: found?.coveredBy ?? null } };
           if (fn.includes("SELECT")) {
             const want = String((params.arguments as Array<{ value: unknown }>)[0].value);

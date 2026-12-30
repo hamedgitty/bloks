@@ -13,8 +13,10 @@ import {
   downloadName,
   fieldKind,
   formatAxSnapshot,
+  hidesValue,
   hostMatches,
   isExtensionPage,
+  isPaymentFrame,
   partitionFor,
   refusedNavigation,
   runOnTab,
@@ -100,6 +102,131 @@ test("passwords, card fields and file pickers are told apart from ordinary field
   assert.equal(fieldKind(node("TEXTAREA", { name: "notes" })), null);
   assert.equal(fieldKind(node("DIV", { "aria-label": "card number" })), null, "only a real field");
   assert.equal(fieldKind(null), null);
+});
+
+test("what a field holds is hidden for a password, a card's details, and a card number typed anywhere", () => {
+  const field = (attrs: Record<string, string>, nodeName = "INPUT") => ({ nodeName, attributes: Object.entries(attrs).flat() });
+  const hidden: Array<[Parameters<typeof hidesValue>[0], { name?: string; value?: string }, string]> = [
+    [field({ type: "password" }), { value: "hunter2" }, "a password"],
+    [field({ type: "text", autocomplete: "current-password" }), { value: "hunter2" }, "a password the page is showing"],
+    [field({ autocomplete: "one-time-code" }), { value: "123456" }, "a sign-in code"],
+    [field({ autocomplete: "cc-number" }), { value: "4242 4242" }, "a card number half typed"],
+    [field({ autocomplete: "cc-exp-month" }, "SELECT"), { value: "November" }, "an expiry month picked from a list"],
+    [field({ name: "cvv" }), { value: "737" }, "a code, by the field's own name"],
+    [field({ name: "field_9" }), { name: "Card number", value: "5555 5555" }, "a card number, by the label beside it"],
+    [field({ name: "field_3" }), { name: "CVC", value: "737" }, "a code, by the label beside it"],
+    [field({ name: "expiry_date" }), { value: "11 / 29" }, "an expiry date"],
+    [field({ name: "ref" }), { name: "Reference", value: "4111-1111-1111-1111" }, "a card number in some other field"],
+    [field({}, "DIV"), { value: "378282246310005" }, "a card number in an editor"],
+  ];
+  for (const [node, said, why] of hidden) assert.equal(hidesValue(node, said), true, why);
+
+  const shown: Array<[Parameters<typeof hidesValue>[0], { name?: string; value?: string }, string]> = [
+    [field({ type: "email", name: "email" }), { name: "Email", value: "me@example.com" }, "an address"],
+    [field({ name: "order" }), { name: "Order", value: "1002003" }, "an order number"],
+    [field({ name: "order" }), { name: "Order", value: "4111111111111112" }, "as long as a card number, but not one"],
+    [field({ name: "tracking" }), { value: "1234567890123456" }, "no card starts with a 1"],
+    [field({ name: "card_notes" }, "TEXTAREA"), { name: "Card notes", value: "Call before noon" }, "words, in a field that only sounds like one"],
+    [field({ name: "phone" }), { value: "+1 555 010 0199" }, "a phone number"],
+    [null, { value: "hello" }, "no field at all"],
+  ];
+  for (const [node, said, why] of shown) assert.equal(hidesValue(node, said), false, why);
+});
+
+/** A checkout the person has filled in. */
+const FILLED: FakePage = {
+  url: "https://shop.example.com/pay",
+  title: "Pay",
+  elements: [
+    { backendNodeId: 21, role: "textbox", name: "Email", nodeName: "input", attributes: { type: "email" }, value: "me@example.com" },
+    { backendNodeId: 22, role: "textbox", name: "Password", nodeName: "input", attributes: { type: "password" }, value: "\u2022\u2022\u2022\u2022\u2022\u2022\u2022" },
+    { backendNodeId: 23, role: "textbox", name: "Card number", nodeName: "input", attributes: { name: "field_9" }, value: "4242 4242 4242 4242" },
+    { backendNodeId: 24, role: "textbox", name: "CVC", nodeName: "input", attributes: { autocomplete: "cc-csc" }, value: "737" },
+    { backendNodeId: 25, role: "textbox", name: "Name on card", nodeName: "input", attributes: {}, value: "" },
+    { backendNodeId: 26, role: "button", name: "Pay" },
+  ],
+};
+
+test("a snapshot says a private field is filled in, never with what, nor how long it is", async () => {
+  const tab = fakeTab({ [FILLED.url]: FILLED });
+  const text = (await runOnTab(tab, { action: "open", url: FILLED.url })).text ?? "";
+  assert.match(text, /@e1 textbox "Email" value="me@example\.com"$/m);
+  assert.match(text, /@e2 textbox "Password" filled in, value hidden$/m);
+  assert.match(text, /@e3 textbox "Card number" filled in, value hidden$/m);
+  assert.match(text, /@e4 textbox "CVC" filled in, value hidden$/m);
+  assert.match(text, /@e5 textbox "Name on card"$/m, "an empty field reads as empty");
+  assert.doesNotMatch(text, /4242|737|\u2022/);
+});
+
+test("a field the page will not describe keeps what it holds to itself", async () => {
+  const tab = fakeTab({ [FILLED.url]: FILLED });
+  const cdp = tab.cdp.bind(tab);
+  tab.cdp = async (method, params) => {
+    if (method === "DOM.describeNode") throw new Error("Could not find node with given id");
+    return cdp(method, params);
+  };
+  const text = (await runOnTab(tab, { action: "open", url: FILLED.url })).text ?? "";
+  assert.match(text, /@e1 textbox "Email" filled in, value hidden$/m);
+  assert.doesNotMatch(text, /example\.com"$/m);
+});
+
+test("what was picked from a private list is hidden in the list too", () => {
+  const nodes = [
+    { nodeId: "1", role: { value: "RootWebArea" }, childIds: ["2"], backendDOMNodeId: 1 },
+    { nodeId: "2", parentId: "1", role: { value: "combobox" }, name: { value: "Expiry month" }, value: { value: "11" }, childIds: ["3", "4"], backendDOMNodeId: 20 },
+    { nodeId: "3", parentId: "2", role: { value: "option" }, name: { value: "10" }, backendDOMNodeId: 30 },
+    { nodeId: "4", parentId: "2", role: { value: "option" }, name: { value: "11" }, properties: [{ name: "selected", value: { value: true } }], backendDOMNodeId: 40 },
+  ];
+  assert.match(formatAxSnapshot(nodes).text, /option "11" selected$/m);
+  const text = formatAxSnapshot(nodes, { hidden: new Set([20]) }).text;
+  assert.match(text, /combobox "Expiry month" filled in, value hidden$/m);
+  assert.match(text, /option "11"$/m);
+});
+
+test("a picture is taken with the private fields dotted out, and the page put back after", async () => {
+  const tab = fakeTab({ [FILLED.url]: FILLED });
+  await runOnTab(tab, { action: "open", url: FILLED.url });
+  tab.calls.length = 0;
+  const shot = await runOnTab(tab, { action: "screenshot" });
+  assert.equal(shot.image, "aGVsbG8=");
+  const touched = tab.calls.flatMap((call, at) => (call.method === "Runtime.callFunctionOn" ? [{ at, id: String(call.params.objectId) }] : []));
+  const taken = tab.calls.findIndex((call) => call.method === "Page.captureScreenshot");
+  assert.deepEqual(touched.filter((t) => t.at < taken).map((t) => t.id).sort(), ["o22", "o23", "o24"]);
+  assert.deepEqual(touched.filter((t) => t.at > taken).map((t) => t.id).sort(), ["o22", "o23", "o24"]);
+});
+
+test("a frame another company's card form sits in is known by what it calls itself", () => {
+  const frame = (attrs: Record<string, string>) => ({ nodeName: "IFRAME", attributes: Object.entries(attrs).flat() });
+  const cards: Array<Record<string, string>> = [
+    { title: "Secure card payment input frame" },
+    { title: "Secure payment input frame" },
+    { title: "Secure CVC input frame" },
+    { title: "Secure expiration date input frame" },
+    { title: "Secure Credit Card Frame - Credit Card Number", name: "braintree-hosted-field-number" },
+    { title: "Iframe for card number" },
+    { title: "Field container for: Card number", name: "card-fields-number-x1" },
+    { name: "checkout-frames-cardNumber" },
+  ];
+  const others: Array<Record<string, string>> = [
+    {}, { title: "Map" }, { title: "YouTube video player" }, { title: "Business card preview" }, { name: "scorecard" }, { title: "reCAPTCHA" }, { title: "Secure sign in" },
+  ];
+  for (const attrs of cards) assert.equal(isPaymentFrame(frame(attrs)), true, JSON.stringify(attrs));
+  for (const attrs of others) assert.equal(isPaymentFrame(frame(attrs)), false, JSON.stringify(attrs));
+  assert.equal(isPaymentFrame({ nodeName: "DIV", attributes: ["title", "Secure payment input frame"] }), false);
+  assert.equal(isPaymentFrame(null), false);
+});
+
+test("a picture that fails still puts the page back", async () => {
+  const tab = fakeTab({ [FILLED.url]: FILLED });
+  await runOnTab(tab, { action: "open", url: FILLED.url });
+  tab.calls.length = 0;
+  const cdp = tab.cdp.bind(tab);
+  tab.cdp = async (method, params) => {
+    if (method === "Page.captureScreenshot") throw new Error("no picture");
+    return cdp(method, params);
+  };
+  await assert.rejects(runOnTab(tab, { action: "screenshot" }), /no picture/);
+  assert.equal(tab.calls.filter((call) => call.method === "Runtime.callFunctionOn").length, 6);
 });
 
 test("a snapshot lists what can be acted on, each with a ref, and says the rest is left out", () => {

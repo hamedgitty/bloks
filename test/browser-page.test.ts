@@ -30,6 +30,20 @@ describe("formatSnapshot", () => {
     assert.match(out, /@e3 button "Submit" disabled/);
   });
 
+  test("a password or a card's details are said to be filled in, never with what", () => {
+    const out = scan([
+      { ref: "e1", role: "textbox", name: "Password", value: "hunter2", field: { nodeName: "INPUT", attributes: ["type", "password"] } },
+      { ref: "e2", role: "textbox", name: "Card number", value: "4242 4242", field: { nodeName: "INPUT", attributes: ["name", "field_9"] } },
+      { ref: "e3", role: "textbox", name: "Reference", value: "4111111111111111", field: { nodeName: "INPUT", attributes: [] } },
+      { ref: "e4", role: "textbox", name: "Email", value: "me@x.test", field: { nodeName: "INPUT", attributes: ["type", "email"] } },
+    ]);
+    assert.match(out, /@e1 textbox "Password" filled in, value hidden$/m);
+    assert.match(out, /@e2 textbox "Card number" filled in, value hidden$/m);
+    assert.match(out, /@e3 textbox "Reference" filled in, value hidden$/m);
+    assert.match(out, /@e4 textbox "Email" value="me@x\.test"$/m);
+    assert.doesNotMatch(out, /hunter2|4242|4111/);
+  });
+
   test("an unnamed control is kept, because it may be the one needed", () => {
     const out = scan([{ ref: "e1", role: "button", name: "" }]);
     assert.match(out, /@e1 button/);

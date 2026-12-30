@@ -192,6 +192,10 @@ function attributesOf(node) {
   return out;
 }
 
+/** What fieldKind and hidesValue read off a field. The agent's own Chrome
+ * collects these in the page (server/page-script.ts). */
+export const FIELD_ATTRIBUTES = ["type", "autocomplete", "name", "id", "aria-label", "placeholder", "data-elements-stable-field-name"];
+
 const PAYMENT_NAMES = /(card.?(number|num|no)|cc.?(num|number)|cardnumber|\bcvc\b|\bcvv\b|\bcsc\b|security.?code|card.?code|card.?expir|exp(iry|iration).?(date|month|year))/i;
 
 /**
@@ -213,6 +217,55 @@ export function fieldKind(node) {
   if ((tag === "input" || tag === "textarea") && PAYMENT_NAMES.test(names)) return "payment";
   return null;
 }
+
+/** Whether these digits are a payment card's: as many as one has, first
+ * the number a network's cards start with, and a last digit that agrees
+ * with the rest (the Luhn check every card number passes). */
+function isCardNumber(value) {
+  const digits = value.trim().replace(/[ -]/g, "");
+  if (!/^[2-6]\d{12,18}$/.test(digits)) return false;
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    const digit = Number(digits[digits.length - 1 - i]);
+    const doubled = i % 2 ? digit * 2 : digit;
+    sum += doubled > 9 ? doubled - 9 : doubled;
+  }
+  return sum % 10 === 0;
+}
+
+/**
+ * Whether what this field holds stays between the person and the page.
+ *
+ * Wider than what asks before typing (fieldKind), since here the label
+ * beside the field and the value itself are there to go by too: plenty of
+ * forms call the box "Card number" and name it field_9, and a card number
+ * pasted into some other box is still one. A field that only sounds like
+ * a payment one hides digits, not words, so "Card notes" can be read.
+ */
+export function hidesValue(node, { name = "", value = "" } = {}) {
+  const held = String(value);
+  const kind = fieldKind(node);
+  if (kind === "password") return true;
+  if (kind === "payment" && /\bcc-/i.test(attributesOf(node).autocomplete ?? "")) return true;
+  if ((kind === "payment" || PAYMENT_NAMES.test(name)) && /^[\d\s./-]+$/.test(held)) return true;
+  return isCardNumber(held);
+}
+
+const PAYMENT_FRAMES = /secure.{0,12}(card|payment|cvc|cvv|expir)|(credit|debit).?card|card.?(number|fields?\b|payment)|payment.{0,8}(input|frame|form|field)|hosted.?field|\bcv[cv]\b/i;
+
+/**
+ * Whether this frame is where a card is typed. Most shops leave that to a
+ * payment company's page inside their own, which only says what it is by
+ * the title and name on the frame.
+ */
+export function isPaymentFrame(node) {
+  if (String(node?.nodeName ?? node?.localName ?? "").toLowerCase() !== "iframe") return false;
+  const attrs = attributesOf(node);
+  return PAYMENT_FRAMES.test([attrs.title, attrs.name, attrs.id, attrs["aria-label"]].filter(Boolean).join(" "));
+}
+
+/** What a snapshot says instead: enough to know not to fill it again. */
+export const VALUE_HIDDEN = "filled in, value hidden";
 
 // ── the snapshot ───────────────────────────────────────────────────────
 
@@ -238,9 +291,10 @@ const axValue = (field) => (field && typeof field === "object" ? field.value : u
  * marked up to make one, and a page cannot forge a ref by writing an
  * attribute. Ignored and unnamed structural nodes are walked through
  * rather than listed; nesting is kept, shallowly, so a dialog's buttons
- * read as the dialog's.
+ * read as the dialog's. The nodes in `hidden` are said to be filled in,
+ * never with what (hiddenFields).
  */
-export function formatAxSnapshot(nodes, { url = "", title = "", limit = SNAPSHOT_LIMIT } = {}) {
+export function formatAxSnapshot(nodes, { url = "", title = "", limit = SNAPSHOT_LIMIT, hidden = new Set() } = {}) {
   const list = Array.isArray(nodes) ? nodes : [];
   const byId = new Map(list.map((node) => [String(node.nodeId), node]));
   const childIds = new Set(list.flatMap((node) => (node.childIds ?? []).map(String)));
@@ -250,7 +304,7 @@ export function formatAxSnapshot(nodes, { url = "", title = "", limit = SNAPSHOT
   let more = 0;
   const seen = new Set();
 
-  const walk = (node, depth) => {
+  const walk = (node, depth, within = false) => {
     if (!node || seen.has(node.nodeId)) return;
     seen.add(node.nodeId);
     const role = String(axValue(node.role) ?? "").toLowerCase();
@@ -258,6 +312,7 @@ export function formatAxSnapshot(nodes, { url = "", title = "", limit = SNAPSHOT
     const listed = !node.ignored && node.backendDOMNodeId != null &&
       (ACTIONABLE.has(role) || (LANDMARKS.has(role) && (name || role === "dialog" || role === "alertdialog")));
     let next = depth;
+    const hides = hidden.has(node.backendDOMNodeId);
     if (listed) {
       if (refs.size >= limit) more++;
       else {
@@ -266,10 +321,13 @@ export function formatAxSnapshot(nodes, { url = "", title = "", limit = SNAPSHOT
         const bits = [`@${ref}`, role === "image" ? "img" : role];
         if (name) bits.push(JSON.stringify(name));
         const value = axValue(node.value);
-        if (value !== undefined && value !== "" && role !== "link") bits.push(`value=${JSON.stringify(String(value).slice(0, 80))}`);
+        if (hides) bits.push(VALUE_HIDDEN);
+        else if (value !== undefined && value !== "" && role !== "link") bits.push(`value=${JSON.stringify(String(value).slice(0, 80))}`);
         const props = new Map((node.properties ?? []).map((p) => [p.name, axValue(p.value)]));
         if (role === "heading" && props.get("level")) bits.push(`level=${props.get("level")}`);
         for (const state of STATES) {
+          // which of a private list's options is picked is its value again
+          if (within && (state === "selected" || state === "checked")) continue;
           const said = props.get(state);
           if (said === true || said === "true" || said === "mixed") bits.push(said === "mixed" ? `${state}=mixed` : state);
           else if ((state === "checked" || state === "expanded" || state === "pressed") && (said === false || said === "false") && role !== "link") {
@@ -280,7 +338,7 @@ export function formatAxSnapshot(nodes, { url = "", title = "", limit = SNAPSHOT
       }
       next = depth + 1;
     }
-    for (const child of node.childIds ?? []) walk(byId.get(String(child)), next);
+    for (const child of node.childIds ?? []) walk(byId.get(String(child)), next, within || hides);
   };
   for (const root of roots) walk(root, 0);
 
@@ -403,6 +461,85 @@ async function press(tab, def) {
   await tab.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...key });
 }
 
+/**
+ * The filled-in fields of a page whose values are not an agent's to see,
+ * by node (hidesValue). What the browser says each one is comes from the
+ * page's own markup, asked for only where there is a value to hide. One
+ * that will not say, because it has just gone, is hidden.
+ */
+async function hiddenFields(tab, nodes) {
+  const filled = nodes.filter((node) => {
+    const value = axValue(node.value);
+    const role = String(axValue(node.role) ?? "").toLowerCase();
+    return node.backendDOMNodeId != null && value !== undefined && value !== "" && role !== "link" && ACTIONABLE.has(role);
+  });
+  const hidden = await Promise.all(filled.map(async (node) => {
+    const described = await tab.cdp("DOM.describeNode", { backendNodeId: node.backendDOMNodeId }).catch(() => null);
+    return !described?.node || hidesValue(described.node, { name: String(axValue(node.name) ?? ""), value: axValue(node.value) });
+  }));
+  return new Set(filled.filter((_node, i) => hidden[i]).map((node) => node.backendDOMNodeId));
+}
+
+/** Set one style on an element, answering what its own said before. */
+const COVER = `function (property, look) {
+  const said = [property, this.style.getPropertyValue(property), this.style.getPropertyPriority(property), this.hasAttribute("style")];
+  this.style.setProperty(property, look, "important");
+  return said;
+}`;
+const UNCOVER = `function (property, value, priority, styled) {
+  if (value) this.style.setProperty(property, value, priority);
+  else this.style.removeProperty(property);
+  // read first: Chrome writes the attribute out only when asked for it, and
+  // taking away one it has not written yet leaves an empty one behind
+  if (!styled && !this.getAttribute("style")) this.removeAttribute("style");
+}`;
+
+/** Text drawn as dots, the way a password's is. */
+const DOTS = ["-webkit-text-security", "disc"];
+/** A frame past reading. */
+const BLUR = ["filter", "blur(12px)"];
+
+/** The frames inside this page the same connection reaches: the site's
+ * own. Another site's is a page of its own to Chrome, and not listed. */
+async function innerFrames(tab) {
+  const within = (tree) => (tree?.childFrames ?? []).flatMap((child) => [child.frame?.id, ...within(child)]);
+  const said = await tab.cdp("Page.getFrameTree", {}).catch(() => null);
+  return within(said?.frameTree).filter(Boolean);
+}
+
+/**
+ * Cover the page's private fields for as long as a picture takes: each
+ * drawn as dots, and a payment company's frame, whose fields cannot be
+ * told apart from out here, blurred whole. Answers how to put them back,
+ * which the caller always does: the person is looking at the same page.
+ */
+export async function coverFields(tab) {
+  await tab.cdp("Accessibility.enable").catch(() => {});
+  const trees = await Promise.all([
+    tab.cdp("Accessibility.getFullAXTree", {}),
+    // one that goes while it is being read is not in the picture either
+    ...(await innerFrames(tab)).map((frameId) => tab.cdp("Accessibility.getFullAXTree", { frameId }).catch(() => null)),
+  ]);
+  const nodes = trees.flatMap((tree) => tree?.nodes ?? []);
+  const covered = [];
+  const uncover = async () => {
+    await Promise.all(covered.map(([node, said]) => onElement(tab, node, UNCOVER, said).catch(() => {})));
+  };
+  const cover = async (node, look) => {
+    const said = await onElement(tab, node, COVER, look).catch(() => null);
+    if (said) covered.push([node, said]);
+  };
+  const frames = nodes.filter((node) => node.backendDOMNodeId != null && String(axValue(node.role) ?? "").toLowerCase() === "iframe").map((node) => node.backendDOMNodeId);
+  await Promise.all([
+    hiddenFields(tab, nodes).then((fields) => Promise.all([...fields].map((node) => cover(node, DOTS)))),
+    ...frames.map(async (node) => {
+      const described = await tab.cdp("DOM.describeNode", { backendNodeId: node }).catch(() => null);
+      if (isPaymentFrame(described?.node)) await cover(node, BLUR);
+    }),
+  ]);
+  return uncover;
+}
+
 /** The tab's elements, read afresh, with their refs kept on the tab for
  * the commands that follow. A step a dialog cut short finishes on its
  * own once the dialog is answered; its late look at the page is not the
@@ -410,7 +547,8 @@ async function press(tab, def) {
 async function snapshot(tab, run = tab.run) {
   await tab.cdp("Accessibility.enable").catch(() => {});
   const tree = await tab.cdp("Accessibility.getFullAXTree", {});
-  const shaped = formatAxSnapshot(tree?.nodes ?? [], { url: tab.url(), title: tab.title() });
+  const nodes = tree?.nodes ?? [];
+  const shaped = formatAxSnapshot(nodes, { url: tab.url(), title: tab.title(), hidden: await hiddenFields(tab, nodes) });
   if (tab.run === run) tab.refs = shaped.refs;
   return shaped.text;
 }
@@ -551,7 +689,8 @@ export async function runOnTab(tab, command) {
       }
     }
     case "screenshot": {
-      const shot = await tab.cdp("Page.captureScreenshot", { format: "jpeg", quality: 70, captureBeyondViewport: false });
+      const uncover = await coverFields(tab);
+      const shot = await tab.cdp("Page.captureScreenshot", { format: "jpeg", quality: 70, captureBeyondViewport: false }).finally(uncover);
       if (!shot?.data) return { error: "the page would not make a picture. Open the Bloks window on this workspace and try again." };
       return { image: String(shot.data), mime: "image/jpeg" };
     }

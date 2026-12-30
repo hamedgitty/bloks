@@ -17,6 +17,7 @@
 // These are strings because they run in the page, not here. They are
 // written as one expression each so Runtime.evaluate can return a value
 // directly.
+import { FIELD_ATTRIBUTES, hidesValue, VALUE_HIDDEN } from "./browser-core.mjs";
 
 /** Elements an agent could plausibly act on or needs to read. */
 const INTERACTIVE =
@@ -60,7 +61,9 @@ export const SCAN = `(() => {
     }
     const wrapping = el.closest("label");
     if (wrapping?.innerText?.trim()) return wrapping.innerText.trim();
-    for (const attr of ["alt", "title", "placeholder", "value"]) {
+    // a button's value is its label; a text box's is what is typed in it
+    const said = role(el) === "textbox" ? ["alt", "title", "placeholder"] : ["alt", "title", "placeholder", "value"];
+    for (const attr of said) {
       const found = el.getAttribute?.(attr);
       if (found?.trim()) return found.trim();
     }
@@ -98,6 +101,11 @@ export const SCAN = `(() => {
     }
     if ((el.tagName === "INPUT" || el.tagName === "TEXTAREA") && el.value) {
       entry.value = String(el.value).slice(0, 80);
+      // what the field says it is, for formatSnapshot to decide by
+      entry.field = {
+        nodeName: el.tagName,
+        attributes: ${JSON.stringify(FIELD_ATTRIBUTES)}.flatMap((attr) => (el.hasAttribute(attr) ? [attr, el.getAttribute(attr)] : [])),
+      };
     }
     out.push(entry);
     if (n >= 250) break;
@@ -170,6 +178,8 @@ export interface ScanNode {
   disabled?: boolean;
   checked?: boolean;
   value?: string;
+  /** The markup of a field with something in it. */
+  field?: { nodeName: string; attributes: string[] };
 }
 
 /**
@@ -178,13 +188,15 @@ export interface ScanNode {
  * One line per control, shortest form that stays unambiguous. Unnamed
  * controls are kept rather than dropped: an unlabelled icon button is
  * often the one the task needs, and "button" with a ref is still
- * something the agent can try.
+ * something the agent can try. A password or a card's details are said
+ * to be filled in, never with what: the same rule as the Bloks browser's
+ * (browser-core.mjs hidesValue).
  */
 export function formatSnapshot(scan: { url: string; title: string; nodes: ScanNode[] }): string {
   const lines = scan.nodes.map((node) => {
     const bits = [`@${node.ref}`, node.role];
     if (node.name) bits.push(JSON.stringify(node.name));
-    if (node.value) bits.push(`value=${JSON.stringify(node.value)}`);
+    if (node.value) bits.push(hidesValue(node.field, node) ? VALUE_HIDDEN : `value=${JSON.stringify(node.value)}`);
     if (node.checked !== undefined) bits.push(node.checked ? "checked" : "unchecked");
     if (node.disabled) bits.push("disabled");
     return "  " + bits.join(" ");

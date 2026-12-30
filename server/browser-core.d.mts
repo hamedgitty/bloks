@@ -188,9 +188,17 @@ export function hostMatches(host: string, pattern: string): boolean;
 export function allowedForAgent(url: string, policy: NavigationPolicy | null | undefined): boolean;
 export function addressFor(typed: string): string | null;
 export function fieldKind(node: { nodeName?: string; localName?: string; attributes?: string[] } | null | undefined): FieldKind | null;
+export const FIELD_ATTRIBUTES: string[];
+export function isPaymentFrame(node: { nodeName?: string; localName?: string; attributes?: string[] } | null | undefined): boolean;
+export const VALUE_HIDDEN: string;
+export function hidesValue(
+  node: { nodeName?: string; localName?: string; attributes?: string[] } | null | undefined,
+  said?: { name?: string; value?: unknown },
+): boolean;
+export function coverFields(tab: Pick<TabHandle, "cdp">): Promise<() => Promise<void>>;
 export function formatAxSnapshot(
   nodes: AxNode[],
-  options?: { url?: string; title?: string; limit?: number },
+  options?: { url?: string; title?: string; limit?: number; hidden?: Set<number> },
 ): { text: string; refs: Map<string, number>; count: number };
 export function keyNamed(name: string): { key: string; code: string; keyCode: number; text?: string } | null;
 export function runOnTab(tab: TabHandle, command: Command): Promise<TabAnswer>;

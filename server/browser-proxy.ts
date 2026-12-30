@@ -14,6 +14,7 @@
 // stdout carries the protocol. Nothing may ever be printed to it.
 import { readJsonLines } from "./ndjson.ts";
 import { DEFAULT_PORT, launch, listTargets, Session } from "./cdp.ts";
+import { coverFields } from "./browser-core.mjs";
 import { clickScript, focusScript, formatSnapshot, READ, SCAN } from "./page-script.ts";
 
 const PROFILE = process.env.BLOKS_BROWSER_PROFILE ?? "";
@@ -254,7 +255,8 @@ async function invoke(id: unknown, name: string, args: Record<string, any>) {
 
     case "browser_screenshot": {
       const active = await page();
-      const shot = await active.send("Page.captureScreenshot", { format: "png" });
+      const uncover = await coverFields({ cdp: (method, params) => active.send(method, params) });
+      const shot = await active.send("Page.captureScreenshot", { format: "png" }).finally(uncover);
       if (!shot?.data) return say(id, "the page would not produce a screenshot", true);
       return emit({
         jsonrpc: "2.0",
