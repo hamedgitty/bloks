@@ -270,6 +270,15 @@
   --animate-send-in: send-in 0.22s var(--ease-out-quart);
   --animate-receive-in: receive-in 0.24s var(--ease-out-quart);
   --animate-pop: pop 0.26s var(--ease-out-quart);
+
+  /* The marks that move for as long as something is working. An agent can
+     work for hours, so these move in small steps rather than on every
+     frame of a display that draws 60 or 120 of them a second: at the size
+     of a dot or a spinner it reads the same, and between two steps there
+     is nothing for the graphics card to draw (GitHub 618). */
+  --animate-ping: ping 1.6s steps(12) infinite;
+  --animate-pulse: pulse 2s steps(10) infinite;
+  --animate-spin: spin 1s steps(24) infinite;
 }
 
 @layer base {
@@ -682,7 +691,7 @@
   margin-left: 2px;
   vertical-align: -2px;
   background: var(--muted-foreground);
-  animation: caret-blink 1s ease-in-out infinite;
+  animation: caret-blink 1s steps(6) infinite;
 }
 @keyframes caret-blink {
   50% {
@@ -791,11 +800,13 @@
  * found rather than seen; it is the drag handle's whole look, so the line
  * and its glow come up under the pointer and while it is dragged.
  *
- * The box is wider than the line so the blur has room inside the mask,
- * which would otherwise cut it off at the line's own edges. The colours
- * drift the way they do along the header line, a tile's length every 70
- * seconds, but by moving the strip rather than its background, so the
- * drift costs the compositor and not a repaint every frame. */
+ * Nothing here is worked out twice. The glow used to be a blurred strip
+ * four windows tall that drifted for as long as the app was open, which
+ * kept the graphics card drawing every frame of a window nobody touched
+ * (GitHub 618). It is the same light painted once: the strip's own colours
+ * under a mask that falls away to each side the way that blur did. The
+ * drift is still there, a tile's length every 70 seconds, for as long as
+ * the line is in hand, and it carries on from where it stopped. */
 .side-divider {
   position: absolute;
   top: 0;
@@ -822,9 +833,19 @@
   background-size: 100% 50%;
 }
 .side-divider::after {
-  /* the line and the 7px beside it, toward the page, blurred */
-  width: 8.5px;
-  filter: blur(6px);
+  /* the glow: the line and the 7px beside it, toward the page, as a 6px
+     blur leaves them. The stops are that blur's own falling away. */
+  --glow: linear-gradient(
+    to right,
+    rgb(0 0 0 / 0.03) 0px, rgb(0 0 0 / 0.082) 3px, rgb(0 0 0 / 0.18) 6px,
+    rgb(0 0 0 / 0.317) 9px, rgb(0 0 0 / 0.452) 12px, rgb(0 0 0 / 0.521) 15.5px,
+    rgb(0 0 0 / 0.452) 19px, rgb(0 0 0 / 0.317) 22px, rgb(0 0 0 / 0.18) 25px,
+    rgb(0 0 0 / 0.082) 28px, rgb(0 0 0 / 0.03) 31px, rgb(0 0 0 / 0.003) 36px
+  );
+  left: 0;
+  width: 36px;
+  -webkit-mask-image: var(--glow);
+  mask-image: var(--glow);
   /* barely there at rest; the glow comes up with the line in hand */
   opacity: 0.18;
   transition: opacity 150ms ease-out;
@@ -832,7 +853,13 @@
 @media (prefers-reduced-motion: no-preference) {
   .side-divider::before,
   .side-divider::after {
-    animation: side-divider-drift 70s linear infinite;
+    animation: side-divider-drift 70s linear infinite paused;
+  }
+  .side-edge:hover .side-divider::before,
+  .side-edge:hover .side-divider::after,
+  .side-edge[data-dragging] .side-divider::before,
+  .side-edge[data-dragging] .side-divider::after {
+    animation-play-state: running;
   }
 }
 @keyframes side-divider-drift {

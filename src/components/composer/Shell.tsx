@@ -84,7 +84,7 @@ export function SendStop({
         aria-hidden
         className={cn(
           "pointer-events-none absolute -inset-[3px] rounded-full border-[1.5px] border-transparent border-t-foreground/35 transition-opacity duration-200",
-          stop ? "animate-spin opacity-100 [animation-duration:1.4s] motion-reduce:animate-none" : "opacity-0",
+          stop ? "animate-spin opacity-100 [animation-duration:1.4s] [animation-timing-function:steps(42)] motion-reduce:animate-none" : "opacity-0",
         )}
       />
     </button>
