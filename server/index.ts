@@ -1538,8 +1538,8 @@ const workplaces: Workplaces = new Workplaces({
     const bot = store.bot(botId);
     if (!bot?.workplace || places.placeKey(bot.workplace) !== places.placeKey(place)) return;
     const before = bot.workplaceSeen?.key === places.placeKey(place) ? bot.workplaceSeen : null;
-    if (before?.home === seen.home && before?.node === seen.node) return;
-    store.patchBot(botId, { workplaceSeen: { ...(before ?? {}), key: places.placeKey(place), home: seen.home, node: seen.node, at: Date.now() } });
+    if (before?.home === seen.home && before?.node === seen.node && before?.mac === seen.mac && before?.xcode === seen.xcode) return;
+    store.patchBot(botId, { workplaceSeen: { ...(before ?? {}), key: places.placeKey(place), home: seen.home, node: seen.node, mac: seen.mac, xcode: seen.xcode, at: Date.now() } });
   },
 });
 
@@ -1584,6 +1584,8 @@ function placeBriefing(place: places.Workplace, seen: places.WorkplaceSeen | nul
       : "Bloks cannot undo what you change there, so take care with anything hard to reverse.",
   ];
   if (seen?.node === false) lines.push("There is no Node where you work, so the bloks command cannot run there.");
+  const mac = place.kind === "ssh" ? places.macWords(seen) : null;
+  if (mac) lines.push(mac);
   return lines.join(" ");
 }
 

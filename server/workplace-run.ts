@@ -38,6 +38,7 @@ import {
   AGENT_LABEL,
   DESKTOP_AS,
   LINE_HOSTS,
+  MAC_PROBE,
   SPEC_LABEL,
   bootstrapArgv,
   containerSpec,
@@ -68,6 +69,7 @@ import {
   type ExecAs,
   type PlaceState,
   type PlaceStatus,
+  type Probe,
   type TestReport,
   type Workplace,
 } from "./workplace.ts";
@@ -134,12 +136,15 @@ export interface WorkplaceDeps {
   /** A place's state changed: tell the clients. */
   onStatus(botId: string): void;
   /** What a place said of itself, to keep with the agent. */
-  onSeen?(botId: string, place: Workplace, seen: { home: string; node: boolean }): void;
+  onSeen?(botId: string, place: Workplace, seen: { home: string; node: boolean; mac?: string; xcode?: string }): void;
   /** Overrides for the programs, for a test that wants a stand-in by
    * path; otherwise found on PATH by name. */
   docker?: string;
   ssh?: string;
 }
+
+/** What a probe said of a Mac, with nothing kept where it is not one. */
+const macOf = (probe: Probe) => ({ ...(probe.mac ? { mac: probe.mac } : {}), ...(probe.xcode ? { xcode: probe.xcode } : {}) });
 
 export class Workplaces {
   private deps: WorkplaceDeps;
@@ -385,7 +390,7 @@ export class Workplaces {
 
   /** The quick question: is it there, and what is its home. */
   private async quick(bot: { id: string }, place: Workplace): Promise<{ home: string; node: boolean }> {
-    const ran = await this.sh(place, `printf 'home=%s\\n' "$HOME"; command -v node >/dev/null 2>&1 && echo node=yes; true`);
+    const ran = await this.sh(place, `printf 'home=%s\\n' "$HOME"; command -v node >/dev/null 2>&1 && echo node=yes; ${place.kind === "ssh" ? `${MAC_PROBE}; ` : ""}true`);
     if (ran.missing) throw new PlaceError(place.kind === "ssh" ? "ssh is not on this computer, so Bloks cannot reach another machine." : "Docker is not installed on this computer.");
     if (ran.code !== 0) {
       if (place.kind === "ssh") throw new PlaceError(sshProblem(ran.stderr, place));
@@ -394,7 +399,7 @@ export class Workplaces {
     const probe = readProbe(ran.stdout.toString());
     const node = /(^|\n)node=yes/.test(ran.stdout.toString());
     if (!probe.home.startsWith("/")) throw new PlaceError(`${placeLabel(place)} has no home folder Bloks can use.`);
-    this.deps.onSeen?.(bot.id, place, { home: probe.home, node });
+    this.deps.onSeen?.(bot.id, place, { home: probe.home, node, ...macOf(probe) });
     return { home: probe.home, node };
   }
 
@@ -836,7 +841,7 @@ export class Workplaces {
       return failed(said);
     }
     const probe = readProbe(ran.stdout.toString());
-    if (probe.home.startsWith("/")) this.deps.onSeen?.(input.bot.id, place, { home: probe.home, node: Boolean(probe.node) });
+    if (probe.home.startsWith("/")) this.deps.onSeen?.(input.bot.id, place, { home: probe.home, node: Boolean(probe.node), ...macOf(probe) });
     // A desktop's screen is part of Ready: the checks above all pass for
     // a session that cannot reach it (GitHub 541).
     const as = this.execAs(place);

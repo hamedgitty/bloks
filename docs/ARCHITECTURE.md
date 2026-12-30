@@ -5830,6 +5830,12 @@ stdin from the byte after. When the local `docker`/`ssh` client exits,
 however it exits, a reaper run there ends that pid (and its group, under
 SSH) if `/proc` still says it is this run's.
 
+A Mac over SSH is asked its macOS and Xcode with the same two questions,
+the Test's and the quick one before a turn, and its agent is told what
+follows from it (`macWords`): a shell over SSH has no screen, so an app it
+builds is for the person to look at, and a Simulator's screen can be saved
+as a picture. Its screen cannot be lent to an agent yet (GitHub 592).
+
 Bloks is reached from there through an SSH reverse tunnel bound to the
 far loopback, at `host.docker.internal` (the bridge's address on Linux,
 where the gate also listens), or with a container's network off, through

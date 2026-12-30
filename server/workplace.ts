@@ -100,6 +100,9 @@ export interface WorkplaceSeen {
   key: string;
   home?: string;
   node?: boolean;
+  /** Its macOS, when it is a Mac, and its Xcode, when it has one. */
+  mac?: string;
+  xcode?: string;
   at: number;
   /** Sign-ins the owner chose to copy there, and when. Never done on
    * Bloks' own initiative; see signInCopyPlan. */
@@ -673,6 +676,25 @@ export interface ProbeAsk {
   bloksUrl?: string;
 }
 
+/** Whether the other side is a Mac, and which Xcode it has: read from
+ * Xcode's own Info.plist, because asking `xcodebuild` takes a second, and
+ * on a Mac without it puts a window up offering to install one. */
+export const MAC_PROBE =
+  `[ "$(uname -s)" = Darwin ] && { printf 'mac=%s\\n' "$(sw_vers -productVersion 2>/dev/null)"; ` +
+  `x=$(xcode-select -p 2>/dev/null); [ -f "$x/../Info.plist" ] && printf 'xcode=%s\\n' "$(plutil -extract CFBundleShortVersionString raw "$x/../Info.plist" 2>/dev/null)"; }`;
+
+/** What an agent working on a Mac over SSH should know of it. Its shell is
+ * a session with no screen, so an app it builds runs where only the person
+ * can see it, and an agent that is not told says it looked (GitHub 592). */
+export function macWords(seen: Pick<WorkplaceSeen, "mac" | "xcode"> | null): string | null {
+  if (!seen?.mac) return null;
+  return [
+    `It is a Mac on macOS ${seen.mac}${seen.xcode ? ` with Xcode ${seen.xcode}` : ", without Xcode"}.`,
+    "What you start there over SSH cannot see or click its screen, so never say you looked at a Mac app's window: build it, test it, and ask the person to look.",
+    ...(seen.xcode ? ["An app in the iOS Simulator you can look at: `xcrun simctl io booted screenshot <file>` saves its screen as a picture."] : []),
+  ].join(" ");
+}
+
 /** One shell line that looks at everything a turn there would need and
  * says it as `name=value` lines. Read-only, apart from tidying away run
  * folders a crash left behind. */
@@ -686,6 +708,7 @@ export function probeScript(ask: ProbeAsk): string {
     `n=$(command -v node 2>/dev/null); printf 'node=%s\\n' "$n"`,
     `[ -n "$n" ] && printf 'nodeVersion=%s\\n' "$(node --version 2>/dev/null)"`,
     `printf 'tar=%s\\n' "$(command -v tar 2>/dev/null)"`,
+    MAC_PROBE,
     `f=${remoteWord(ask.folder)}; if [ -d "$f" ]; then echo folder=ok; elif [ -e "$f" ]; then echo folder=file; else echo folder=missing; fi`,
   ];
   if (ask.signIn === "claude") {
@@ -725,7 +748,13 @@ export interface Probe {
   authEnv: boolean;
   signedIn: "yes" | "no" | "";
   bloks: "yes" | "no" | "unknown" | "";
+  /** The macOS and Xcode it has, or "" for neither. */
+  mac: string;
+  xcode: string;
 }
+
+/** A version number and nothing else: these go into what an agent is told. */
+const versionOf = (said: string): string => (/^\d+(?:\.\d+){0,3}$/.test(said) ? said : "");
 
 export function readProbe(stdout: string): Probe {
   const seen = new Map<string, string>();
@@ -749,6 +778,8 @@ export function readProbe(stdout: string): Probe {
     authEnv: get("authEnv") === "yes",
     signedIn: (["yes", "no"].includes(get("signedIn")) ? get("signedIn") : "") as Probe["signedIn"],
     bloks: (["yes", "no", "unknown"].includes(get("bloks")) ? get("bloks") : "") as Probe["bloks"],
+    mac: versionOf(get("mac")),
+    xcode: versionOf(get("xcode")),
   };
 }
 
@@ -792,7 +823,7 @@ export function noVersionProbe(driverKind: string): boolean {
 // ── the Test button's answer ───────────────────────────────────────────
 
 export interface Check {
-  id: "reach" | "folder" | "engine" | "signedIn" | "node" | "bloks" | "tar" | "screen";
+  id: "reach" | "folder" | "engine" | "signedIn" | "node" | "bloks" | "tar" | "mac" | "screen";
   /** null is a check that could not be made. */
   ok: boolean | null;
   label: string;
@@ -925,6 +956,8 @@ export function testReport(input: {
     checks.push({ id: "tar", ok: false, label: "No tar there" });
     problems.push(`tar is not ${placePhrase(place).replace(/ over SSH$/, "")}, so files the agent makes there cannot be brought back as cards.`);
   }
+
+  if (probe.mac && place.kind === "ssh") checks.push({ id: "mac", ok: true, label: probe.xcode ? `macOS ${probe.mac}, Xcode ${probe.xcode}` : `macOS ${probe.mac}, no Xcode` });
 
   if (probe.bloks === "yes") checks.push({ id: "bloks", ok: true, label: "Reaches Bloks" });
   else if (probe.bloks === "no") {
