@@ -8,6 +8,7 @@
 // handed the hook that does.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -194,4 +195,155 @@ process.stdin.on("data", (c) => (input += c));
   assert.equal(posted?.topicId, release.id);
   assert.ok((await roomMessages(room)).some((m) => m.kind === "notice" && m.text === 'The workflow "Release" opened the topic "Release check".'));
   await idle(marlow.id);
+});
+
+test("a lead on an API engine moves work with a tool, held to the same rules", async (t) => {
+  // The stand-in provider: what each turn was offered and told, and the
+  // tool calls to answer the person's words with, one batch a request.
+  const heard: Array<{ who: string; last: string; tools: string[] }> = [];
+  const results: string[] = [];
+  let script: { on: string; batches: Array<Array<Record<string, unknown>>> } | null = null;
+  const provider = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      res.setHeader("content-type", "application/json");
+      if (req.url?.endsWith("/models")) return res.end(JSON.stringify({ data: [{ id: "grok-4" }] }));
+      const parsed = JSON.parse(body);
+      const said = (m: any) => (typeof m?.content === "string" ? m.content : JSON.stringify(m?.content ?? ""));
+      const last = parsed.messages.at(-1);
+      const asked = said(parsed.messages.filter((m: any) => m.role === "user").at(-1));
+      const who = /You are (\w+)/.exec(said(parsed.messages[0]))?.[1] ?? "?";
+      if (last.role === "tool") {
+        const from = parsed.messages.map((m: any) => m.role).lastIndexOf("assistant");
+        results.push(...parsed.messages.slice(from + 1).map(said));
+      } else heard.push({ who, last: asked, tools: (parsed.tools ?? []).map((x: any) => x.function.name) });
+      const batch = script && asked.includes(script.on) ? script.batches.shift() : undefined;
+      const message = batch
+        ? { role: "assistant", content: null, tool_calls: batch.map((args, i) => ({ id: `c${results.length}-${i}`, type: "function", function: { name: "move_to_topic", arguments: JSON.stringify(args) } })) }
+        : { role: "assistant", content: "Done." };
+      res.end(JSON.stringify({ choices: [{ message }] }));
+    });
+  });
+  // and a stand-in relay, which only says the plan that lets a room be shared
+  const relay = createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      const said = req.url === "/spaces"
+        ? { spaceId: "sp_1", agentToken: "agent-tok", clientToken: "client-tok", plan: "team" }
+        : req.url === "/space/agent/plan"
+          ? { plan: "team", workspaceId: "personal", spaces: { online: 1, limit: 3 } }
+          : null;
+      res.writeHead(!said ? 404 : req.url === "/spaces" ? 201 : 200, { "content-type": "application/json" });
+      res.end(JSON.stringify(said ?? {}));
+    });
+  });
+  const portOf = async (server: typeof relay) => {
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    return (server.address() as { port: number }).port;
+  };
+  const port = await portOf(provider);
+  const h = await startHarness({ BLOKS_RELAY_URL: `http://127.0.0.1:${await portOf(relay)}` });
+  t.after(async () => {
+    await h.stop();
+    for (const server of [provider, relay]) {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+  await h.json("/api/providers/grok/connect", { method: "POST", body: JSON.stringify({ key: "test-key", url: `http://127.0.0.1:${port}` }) });
+  const make = async (name: string) => {
+    const { bot } = await h.json("/api/bots", { method: "POST", body: JSON.stringify({ name }) });
+    await h.fetch(`/api/bots/${bot.id}`, { method: "PATCH", body: JSON.stringify({ modelSelection: { instanceId: "grok", model: "grok-4" } }) });
+    return bot;
+  };
+  const [marlow, ada, sam] = [await make("Marlow"), await make("Ada"), await make("Sam")];
+  const quiet = () => waitFor(async () => ((await h.json("/api/bots?messages=0")).bots.some((b: any) => b.busy) ? null : true));
+  const room = (await h.json("/api/bloks", { method: "POST", body: JSON.stringify({ name: "Core", memberIds: [marlow.id, ada.id, sam.id], leadId: marlow.id }) })).blok.id as string;
+  await h.fetch(`/api/bloks/${room}`, { method: "PATCH", body: JSON.stringify({ answers: "lead" }) });
+  const auth = (await h.json(`/api/bloks/${room}/topics`, { method: "POST", body: JSON.stringify({ title: "Auth", agents: [ada.id] }) })).topic.id as string;
+  const messages = async () => (await h.json(`/api/bloks/${room}/messages`)).messages as any[];
+  /** The person says it; the lead answers with these calls. */
+  const say = async (text: string, ...batches: Array<Array<Record<string, unknown>>>) => {
+    results.length = 0;
+    script = { on: text, batches };
+    const wanted = batches.flat().length;
+    await h.fetch(`/api/bloks/${room}/messages`, { method: "POST", body: JSON.stringify({ text }) });
+    assert.ok(await waitFor(() => heard.some((x) => x.last.includes(text)) && results.length >= wanted), `${text}: ${JSON.stringify(results)}`);
+    await quiet();
+    return { said: (await messages()).find((m) => m.role === "user" && m.text === text), first: heard.find((x) => x.last.includes(text))!, results: [...results] };
+  };
+
+  // the owner has not let it: no tool, no note, and a call made anyway is
+  // answered by nobody
+  const off = await say("The login page is broken.", [{ topic_id: auth }]);
+  assert.equal(off.first.who, "Marlow");
+  assert.equal(off.first.tools.includes("move_to_topic"), false);
+  assert.doesNotMatch(off.first.last, /may route work into topics/);
+  assert.match(off.results[0], /not available in this session/);
+  assert.equal(off.said.topicId, undefined);
+
+  await h.fetch(`/api/bloks/${room}`, { method: "PATCH", body: JSON.stringify({ leadRoutes: true }) });
+  const on = await say(
+    "People cannot sign in.",
+    [{ topic_id: "nope" }, { topic_id: auth, agents: ["Sam"] }, { topic_id: auth, new_title: "Both" }, {}],
+    [{ topic_id: auth, agents: ["ada"] }],
+    [{ topic_id: auth }],
+  );
+  assert.ok(on.first.tools.includes("move_to_topic"));
+  assert.ok(on.first.last.includes(`This message is ${on.said.id}`) && on.first.last.includes(`"Auth" (${auth})`), on.first.last);
+  assert.doesNotMatch(on.first.last, /topic move/, "it has no shell, so it is told of no command");
+  assert.match(on.results[0], /^Not moved: no such topic/);
+  assert.match(on.results[1], /^Not moved: only agents who work in that topic/);
+  assert.match(on.results[2], /^Not moved: move it into an open topic or into a new one, not both/);
+  assert.match(on.results[3], /^Not moved: say where it goes/);
+  assert.match(on.results[4], /^Moved into the topic "Auth" .*Ada will answer it there/);
+  assert.match(on.results[5], /^Not moved: that message is already in a topic/);
+  assert.equal(on.said.topicId, auth);
+  assert.equal(on.said.moved?.by, `agent:${marlow.id}`);
+  assert.ok((await messages()).some((m) => m.kind === "notice" && !m.topicId && /Marlow moved .*message into the topic "Auth": "People cannot sign in\."/.test(m.text)), "the move was not said in the main stream");
+  const inTopic = await waitFor(() => heard.find((x) => x.who === "Ada" && x.last.includes("People cannot sign in.") && x.last.includes('room\'s topic "Auth"')));
+  assert.ok(inTopic, "Ada was never woken in the topic");
+  assert.equal(inTopic!.tools.includes("move_to_topic"), false, "it is the lead's tool");
+  await quiet();
+
+  // new work into a topic of its own, waking whom it names
+  const fresh = await say("We need a pricing page.", [{ new_title: "Pricing page", category: "Web", agents: ["Sam"] }]);
+  assert.match(fresh.results[0], /^Moved into the topic "Pricing page" .*Sam will answer it there/);
+  const opened = (await h.json("/api/bloks?messages=0")).bloks.find((b: any) => b.id === room).topics.find((tp: any) => tp.title === "Pricing page");
+  assert.equal(opened.createdBy, `agent:${marlow.id}`);
+  assert.equal(fresh.said.topicId, opened.id);
+  await quiet();
+
+  // an agent's own words are not its to move, by their id either
+  const words = (await messages()).find((m) => m.from === marlow.id && m.kind === "text");
+  const theirs = await say("Anything else?", [{ message_id: words.id, topic_id: auth }]);
+  assert.match(theirs.results[0], /^Not moved: only a person's own message/);
+
+  // tries are the turn's changes, as runs of the command are
+  const many = await say("Try and try again.", Array.from({ length: 13 }, () => ({ topic_id: "nope" })));
+  assert.match(many.results[11], /no such topic/);
+  assert.match(many.results[12], /this turn has made its (twelve|12) changes/);
+
+  // another agent in the room, and the lead in a chat of its own, have no
+  // such tool
+  const named = await say("@Ada what do you think?");
+  assert.equal(named.first.who, "Ada");
+  assert.equal(named.first.tools.includes("move_to_topic"), false);
+  await h.fetch(`/api/bots/${marlow.id}/messages`, { method: "POST", body: JSON.stringify({ text: "Just between us." }) });
+  const alone = await waitFor(() => heard.find((x) => x.last.includes("Just between us.")));
+  assert.equal(alone?.tools.includes("move_to_topic"), false);
+  await quiet();
+
+  // and once the room is shared with other people, its lead still answers
+  // but has no tool and is told of none
+  assert.equal((await h.fetch("/api/relay/activate", { method: "POST", body: JSON.stringify({ key: `blok_live_${"c".repeat(32)}` }) })).status, 200);
+  const share = await h.fetch(`/api/bloks/${room}/share`, { method: "POST", body: JSON.stringify({ hostName: "Robin" }) });
+  assert.equal(share.status, 200, await share.clone().text());
+  const shared = await say("Is anyone here?", [{ topic_id: auth }]);
+  assert.equal(shared.first.who, "Marlow");
+  assert.equal(shared.first.tools.includes("move_to_topic"), false);
+  assert.doesNotMatch(shared.first.last, /may route work into topics/);
+  assert.match(shared.results[0], /not available in this session/);
+  assert.equal(shared.said.topicId, undefined);
 });

@@ -305,6 +305,16 @@ topic's agents are woken with it there through the room's queue
 (`RoomAuthor.existing` and `reach`), behind the round that is answering
 it. A new topic opened this way is the lead's, as one it opens itself.
 
+A lead on an API engine has no shell for that command, so it gets a
+`move_to_topic` tool and a note that names it (`routingToolNote`). The
+tool is on a turn only where the command would have been
+(`routesByTool`): the owner's own turn, in a room not shared with
+anybody, by the lead while the owner lets it route. It ends in the same
+`moveIntoTopic`, and each try is one of the turn's changes
+(`agents.turnChanges`), as each run of the command is. A model has the
+agents' names rather than their ids, so the tool takes either
+(`moveAsked`).
+
 A topic's folder is held where Bloks can hold it (`folderHold`). For a
 Claude Code turn on this computer in a topic with a folder, the driver
 hands the engine `server/topic-folder-hook.ts` as a PreToolUse hook on

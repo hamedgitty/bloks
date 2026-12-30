@@ -171,7 +171,10 @@ import {
   mayMove,
   movable,
   moveWakes,
+  MOVE_TOOL,
+  moveAsked,
   routingNote,
+  routingToolNote,
   MOVE_REFUSALS,
   topicForWriting,
   scheduledTopic,
@@ -5947,6 +5950,13 @@ async function onRuntimeEvent(event: RuntimeEvent) {
         void asker?.adapter.respondToRequest(event.threadId, event.requestId, { behavior: "answer", message: answer }).catch(() => {});
         break;
       }
+      // a room's lead moving a person's message into a topic, from an
+      // engine with no shell: the same move as the command's
+      if (event.tool === MOVE_TOOL && event.requestId) {
+        const answer = moveByTool(bot, event.threadId, (event.input ?? {}) as Record<string, unknown>);
+        void asker?.adapter.respondToRequest(event.threadId, event.requestId, { behavior: "answer", message: answer }).catch(() => {});
+        break;
+      }
       // the owner's instruction to change agents' models, from an engine
       // with no shell: the same checks as the command, the turn's own lane
       if (event.tool === "apply_model_instruction" && event.requestId) {
@@ -6837,6 +6847,7 @@ async function onRuntimeEvent(event: RuntimeEvent) {
       if (mailQueue.length) setTimeout(() => void drainMail(), 0);
       // whatever the agent was given to act with is spent
       agentTokens.revokeTask(event.threadId);
+      laneRoutes.delete(event.threadId);
       if (!handedOver) appBrowserTurnEnded(event.threadId, bot.id);
       // A turn another agent started that ended well without a word to
       // the person leaves nothing to read; anything else marks the chat.
@@ -7122,6 +7133,10 @@ const roundTopic = new Map<string, string>();
  * room, while its lead may route work: what `bloks topic move` moves when
  * it names no message. */
 const roundMessage = new Map<string, string>();
+/** The turns whose agent may move work into topics with a tool, since its
+ * engine has no shell for the command: which room, and how many changes
+ * it has left, the number a turn's credential is given (routesByTool). */
+const laneRoutes = new Map<string, { roomId: string; left: number; of: number }>();
 
 // ── who the person has been with ──────────────────────────────────────
 // Whatever is not pinned in the sidebar sorts by the last time it had
@@ -9295,6 +9310,11 @@ async function startClaimedTurn(
   // Its admitted inputs restore its own eligibility, including human joins,
   // rather than inheriting that other turn's flag.
   if (opts.serviceMessages?.length || !(opts.fallback || opts.retry || opts.carriedOn) || !answerAsked.has(task.id)) answerAsked.set(task.id, askedForAnswer);
+  // Whether it may move work into the room's topics, by the tool: said
+  // afresh for every turn, so none is left over from the one before
+  if (blok && !personSource && !groupSource && !guestMail && routesByTool(bloks.get(blok.id) ?? blok, bot, requester, instance)) {
+    laneRoutes.set(task.id, { roomId: blok.id, left: turnChanges, of: turnChanges });
+  } else laneRoutes.delete(task.id);
   // a goal judged before this turn began is not judging this one
   laneTurns.set(task.id, (laneTurns.get(task.id) ?? 0) + 1);
   // A retry, the backup or a pickup goes on with work that need not be
@@ -9385,6 +9405,7 @@ async function startClaimedTurn(
     releaseVm(task.id);
     void workplaces.end(task.id, null).catch(() => {});
     agentTokens.revokeTask(task.id);
+    laneRoutes.delete(task.id);
     if (sharing) broadcast({ kind: "room.activity", roomId: sharedRoom!.id, botId: bot.id, busy: false });
     store.setTaskBusy(task.id, false);
     // a Telegram request this turn took is answered with why it did not run
@@ -10139,6 +10160,7 @@ async function startClaimedTurn(
         ...(!owners ? { forOthers: true } : {}),
         ...(personSource && credential ? { person: { reply: (input: unknown) => replyToTelegramPerson(credential, input) } } : {}),
         ...(messageRoute === "tool" ? { messagePerson: true } : {}),
+        ...(laneRoutes.has(task.id) ? { routesTopics: true } : {}),
         ...(groupSource && replyCredential ? { reply: { reply: (input: unknown) => replyToTelegramPerson(replyCredential, input) } } : {}),
         text: turnText,
         ...(command && instance.driverKind === "codex" ? { compactOnly: true } : {}),
@@ -13618,17 +13640,25 @@ async function postToRoomNow(blok: BlokRecord, text: string, author: RoomAuthor,
   if (topic) roundTopic.set(blok.id, topic.id);
   // A person's words in the main stream, in a room whose lead may route
   // work: the lead is told the message's id, the open topics and the
-  // command that moves it (server/room-topics.ts, routingNote), and the
+  // command that moves it (server/room-topics.ts, routingNote), or the
+  // tool on an engine with no shell, and the
   // message is the one `bloks topic move` takes when it names none.
   const room = bloks.get(blok.id) ?? blok;
   const routing = !topic && !author.botId && !author.existing && (author.byYou || Boolean(author.personId)) && room.leadRoutes === true;
   const router = routing ? presentLead(room) : null;
-  const routerCli = router ? runsAProcess(registry.get(store.bot(router)?.modelSelection.instanceId ?? "")?.driverKind ?? "") : false;
+  const routerEngineHere = registry.get(store.bot(router ?? "")?.modelSelection.instanceId ?? "");
+  const routeNote = !router
+    ? null
+    : runsAProcess(routerEngineHere?.driverKind ?? "")
+      ? routingNote(blok.id, message.id, room.topics ?? [], CLI_COMMAND)
+      : routerEngineHere && routesByTool(room, store.bot(router)!, requester ?? "owner", routerEngineHere)
+        ? routingToolNote(message.id, room.topics ?? [])
+        : null;
   if (routing) roundMessage.set(blok.id, message.id);
   try {
     await dispatchRound(
       blok.id,
-      targets.map((id) => [id, id === router && routerCli ? `${said}\n\n${routingNote(blok.id, message.id, room.topics ?? [], CLI_COMMAND)}` : said] as const),
+      targets.map((id) => [id, id === router && routeNote ? `${said}\n\n${routeNote}` : said] as const),
       author.hops,
       requester,
       author.byYou,
@@ -23583,6 +23613,44 @@ function moveIntoTopic(blok: BlokRecord, actor: TopicActor, by: string, body: Re
     ...(moved.author ? { personId: moved.author } : { byYou: true }),
   }).catch(() => {});
   return { status: 200, body: { topic, message: moved, woke: names } };
+}
+
+/**
+ * Whether a turn of this agent's in this room may move work into topics
+ * with a tool: the turns that would be given the command, had their engine
+ * a shell to run it in. The owner's own, in a room not shared with
+ * anybody, from an engine that runs Bloks' tools, by the lead the owner
+ * lets route.
+ */
+function routesByTool(room: BlokRecord, bot: BotRecord, requester: string, instance: ProviderInstance): boolean {
+  return (
+    room.leadRoutes === true &&
+    !room.sharing &&
+    presentLead(room) === bot.id &&
+    access.runsAsOwner(bot, requester) &&
+    instance.adapter.capabilities.toolLoop === true &&
+    !runsAProcess(instance.driverKind)
+  );
+}
+
+/** The tool's answer: the move the command makes, by the same function and
+ * so by the same rules, or why not, in words for the model. Each try is
+ * one of the turn's changes, as each run of the command is. */
+function moveByTool(bot: BotRecord, laneId: string, input: Record<string, unknown>): string {
+  const turn = laneRoutes.get(laneId);
+  const room = turn ? bloks.get(turn.roomId) : undefined;
+  // asked for by a turn that was never given it, or in a room that has
+  // been shared or left since the turn began
+  if (!turn || !room || room.sharing || !room.memberIds.includes(bot.id)) return "Not moved: you cannot move work into topics in this conversation.";
+  if (turn.left <= 0) return `Not moved: this turn has made its ${changesInWords(turn.of)} changes. Finish up and say what you did in your reply.`;
+  turn.left--;
+  const asked = moveAsked(input, room.memberIds.map((id) => store.bot(id)).filter((b): b is BotRecord => Boolean(b)));
+  // the refusal for none names a command, which this engine cannot run
+  if (!asked.messageId && !roundMessage.has(room.id)) return "Not moved: say which message to move, by the id you were given with it.";
+  const done = moveIntoTopic(room, topicActorIn(room, bot.id), `agent:${bot.id}`, asked);
+  if (done.status !== 200) return `Not moved: ${(done.body as { error: string }).error}.`;
+  const { topic, woke } = done.body as { topic: RoomTopic; woke: string[] };
+  return `Moved into the topic "${topic.title}" (${topic.id}). ${woke.join(", ")} will answer it there, so do not answer it here as well.`;
 }
 
 /** A room's topics as they now stand, for the people in it: the owner's

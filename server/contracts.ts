@@ -240,6 +240,11 @@ export interface SendTurnInput {
    * room, so the agent may message one person privately on their behalf
    * (server/access.ts). Claude Code gets a message_person tool for it. */
   messagePerson?: boolean;
+  /** This agent leads the room this turn answers in, and the owner lets it
+   * move people's messages into topics (server/room-topics.ts). An API
+   * engine gets a move_to_topic tool for it; one with a shell has
+   * `bloks topic move` and is never sent this. */
+  routesTopics?: boolean;
   /** Codex speed, resolved when the turn is dispatched and kept for the
    * whole turn, steers included. Engines other than Codex ignore it. */
   codexSpeed?: import("./codex-speed.ts").CodexSpeedChoice;

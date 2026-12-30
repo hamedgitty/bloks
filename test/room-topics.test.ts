@@ -15,7 +15,10 @@ import {
   mayMove,
   movable,
   moveWakes,
+  MOVE_TOOL,
+  moveAsked,
   routingNote,
+  routingToolNote,
   cleanBranch,
   cleanFolder,
   newTopic,
@@ -275,6 +278,32 @@ describe("the lead routing work into topics", () => {
     assert.match(note, /--new "<title>"/);
     assert.match(routingNote("room-1", "m1", [], "bloks"), /no open topics yet/);
     assert.doesNotMatch(note, /[\u2013\u2014]/);
+  });
+});
+
+describe("the lead on an engine with no shell", () => {
+  const members = [{ id: "b-ada", name: "Ada" }, { id: "b-sam", name: "Sam Reed" }];
+
+  test("it is told the message, the open topics and the tool, never a command", () => {
+    const topics = [newTopic("t1", { title: "Auth" }, "owner"), setStatus(newTopic("t2", { title: "Old work" }, "owner"), "closed", "owner")];
+    const note = routingToolNote("m1", topics);
+    assert.match(note, /This message is m1/);
+    assert.match(note, /"Auth" \(t1\)/);
+    assert.doesNotMatch(note, /Old work/);
+    assert.ok(note.includes(MOVE_TOOL));
+    assert.doesNotMatch(note, /bloks |--into|[\u2013\u2014]/);
+    assert.match(routingToolNote("m1", []), /no open topics yet/);
+  });
+
+  test("agents are named as the room knows them, or by id", () => {
+    assert.deepEqual(moveAsked({ topic_id: " t1 ", agents: ["ada", "@Sam Reed", "b-ada"] }, members), { topicId: "t1", to: ["b-ada", "b-sam", "b-ada"] });
+    assert.deepEqual(moveAsked({ message_id: "m1", new_title: "Sign up", category: "Web", agents: [] }, members), { messageId: "m1", title: "Sign up", category: "Web" });
+  });
+
+  test("what is not a name or not a list is left for the move to refuse", () => {
+    assert.deepEqual(moveAsked({ topic_id: "t1", agents: ["Kim"] }, members).to, ["Kim"]);
+    assert.equal(moveAsked({ topic_id: "t1", agents: "Ada" }, members).to, "Ada");
+    assert.deepEqual(moveAsked({ topic_id: 4, message_id: {}, new_title: "  ", by: "owner", roomId: "other" }, members), {}, "and nothing else it says is passed on");
   });
 });
 

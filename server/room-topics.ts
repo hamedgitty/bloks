@@ -324,17 +324,56 @@ export function moveWakes(
  * stream, while it may route work: the message's id, the open topics, and
  * the command, so moving it is one step and never a guess. */
 export function routingNote(roomId: string, messageId: string, topics: readonly RoomTopic[], cli: string): string {
-  const open = topics.filter((t) => t.status === "open");
-  const list = open.length
-    ? `Open topics: ${open.map((t) => `"${t.title}" (${t.id}${t.category ? `, ${t.category}` : ""})`).join("; ")}.`
-    : "The room has no open topics yet.";
   return (
-    `(You lead this room and may route work into topics. This message is ${messageId}. ${list} ` +
+    `(You lead this room and may route work into topics. This message is ${messageId}. ${openTopicsSaid(topics)} ` +
     `When it is work that clearly belongs in an open topic, move it there with \`${cli} topic move ${roomId} ${messageId} --into <topic-id>\`; ` +
     `when it asks for new work, open a topic for it with \`${cli} topic move ${roomId} ${messageId} --new "<title>" [--category <name>]\`. ` +
     `Add --to <agent-id,...> to wake only some of the topic's agents. The move is said in the main stream for everyone. ` +
     `Answer questions, small talk and anything you are unsure of here yourself, and say in a line what you moved and why.)`
   );
+}
+
+function openTopicsSaid(topics: readonly RoomTopic[]): string {
+  const open = topics.filter((t) => t.status === "open");
+  return open.length
+    ? `Open topics: ${open.map((t) => `"${t.title}" (${t.id}${t.category ? `, ${t.category}` : ""})`).join("; ")}.`
+    : "The room has no open topics yet.";
+}
+
+/** The same, for a lead on an engine with no shell to type a command in:
+ * it has a tool for it (server/drivers/openai-compat.ts). */
+export function routingToolNote(messageId: string, topics: readonly RoomTopic[]): string {
+  return (
+    `(You lead this room and may route work into topics. This message is ${messageId}. ${openTopicsSaid(topics)} ` +
+    `When it is work that clearly belongs in an open topic, move it there with the ${MOVE_TOOL} tool and the topic's id; ` +
+    `when it asks for new work, open a topic for it with the same tool and a title. The move is said in the main stream for everyone. ` +
+    `Answer questions, small talk and anything you are unsure of here yourself, and say in a line what you moved and why.)`
+  );
+}
+
+/** The tool a room's lead on an API engine moves work with. */
+export const MOVE_TOOL = "move_to_topic";
+
+/**
+ * What that tool was asked for, as the move reads it (moveIntoTopic in
+ * server/index.ts): a model has the names of the agents in the room and
+ * not their ids, so either will do, and a name nobody there has is left
+ * as it is for the move to refuse.
+ */
+export function moveAsked(input: Record<string, unknown>, members: readonly { id: string; name: string }[]): Record<string, unknown> {
+  const said = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
+  const { agents } = input;
+  const named = (who: unknown) => {
+    const name = said(who)?.replace(/^@/, "").toLowerCase();
+    return members.find((m) => m.id === who || m.name.toLowerCase() === name)?.id ?? who;
+  };
+  return {
+    ...(said(input.message_id) ? { messageId: said(input.message_id) } : {}),
+    ...(said(input.topic_id) ? { topicId: said(input.topic_id) } : {}),
+    ...(said(input.new_title) ? { title: said(input.new_title) } : {}),
+    ...(said(input.category) ? { category: said(input.category) } : {}),
+    ...(agents === undefined || agents === null || (Array.isArray(agents) && !agents.length) ? {} : { to: Array.isArray(agents) ? agents.map(named) : agents }),
+  };
 }
 
 // ── holding a topic's folder ───────────────────────────────────────────

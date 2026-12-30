@@ -33,6 +33,7 @@ import { BOAT_API } from "../boat.ts";
 import { callSignature } from "../repeats.ts";
 import { PERSON_REPLY_TOOL } from "../person-turn.ts";
 import type { TurnImage } from "../attachments.ts";
+import { MOVE_TOOL } from "../room-topics.ts";
 import { CLOUD_ONLY, NO_SCREENS } from "../screens.ts";
 import { clampEffort, type Effort } from "../effort.ts";
 
@@ -355,6 +356,28 @@ export function refusedTools(status: number, body: string): boolean {
   return /tool|function/i.test(body);
 }
 
+
+/** For the lead of a room whose owner lets it route work into topics, on
+ * the turns that may (SendTurnInput.routesTopics): what `bloks topic move`
+ * is to an engine with a shell. The workspace holds it to the same rules. */
+const MOVE_TO_TOPIC = {
+  type: "function",
+  function: {
+    name: MOVE_TOOL,
+    description:
+      "Move a person's message from this room's main stream into one of its open topics, or into a new topic opened for it, and wake the agents who work there with it. Only for work that belongs in a topic; the move is said in the room for everyone.",
+    parameters: {
+      type: "object",
+      properties: {
+        message_id: { type: "string", description: "The message to move, by the id you were given with it. Leave it out for the one you are answering." },
+        topic_id: { type: "string", description: "The open topic it belongs in, by its id. Leave it out to open a new one." },
+        new_title: { type: "string", description: "A short title, to open a new topic for it instead" },
+        category: { type: "string", description: "For a new topic: the heading it goes under, if the room uses them" },
+        agents: { type: "array", items: { type: "string" }, description: "Wake only these agents of the topic's, by name. Leave it out to wake them all." },
+      },
+    },
+  },
+};
 
 function toolSchemas(hasComputer: boolean, hasSandbox: boolean) {
   const tools: any[] = [
@@ -1041,6 +1064,7 @@ export function openAiCompatDriver(spec: ProviderSpec, access?: CompatAccess): P
         const computer = turn.integrations?.computer;
         const sandbox = turn.integrations?.sandbox;
         const tools = toolSchemas(Boolean(computer), Boolean(sandbox));
+        if (turn.routesTopics) tools.push(MOVE_TO_TOPIC);
         if (turn.reply) tools.push({ type: "function", function: { name: PERSON_REPLY_TOOL.name, description: PERSON_REPLY_TOOL.description, parameters: PERSON_REPLY_TOOL.inputSchema } });
         // The connectors, as callable tools rather than a rumor. The CLI
         // engines mount Composio's MCP server themselves; API models have
@@ -1115,7 +1139,7 @@ export function openAiCompatDriver(spec: ProviderSpec, access?: CompatAccess): P
               type: "item.started",
               itemType: "tool",
               itemId: call.id,
-              title: name === "ask_user" ? "ask_user" : `${name}: ${String(args.command ?? args.url ?? args.query ?? args.fact ?? args.file ?? "").slice(0, 60)}`,
+              title: name === "ask_user" ? "ask_user" : `${name}: ${String(args.command ?? args.url ?? args.query ?? args.fact ?? args.file ?? args.new_title ?? "").slice(0, 60)}`,
               // the same malformed text twice is the same call twice
               signature: callSignature(name, parsed ? args : String(call.function?.arguments ?? "")),
             });
@@ -1133,7 +1157,8 @@ export function openAiCompatDriver(spec: ProviderSpec, access?: CompatAccess): P
               result = await requestSecret(threadId, turnId, args);
             } else if (
               name === "search_history" || name === "read_message" || name === "note_about_person" ||
-              name === "memory_read" || name === "memory_write" || name === "message_person" || name === "apply_model_instruction"
+              name === "memory_read" || name === "memory_write" || name === "message_person" || name === "apply_model_instruction" ||
+              (name === MOVE_TOOL && turn.routesTopics)
             ) {
               result = await askWorkspace(threadId, turnId, name, args ?? {});
             } else if (name === "sandbox_exec" && sandbox) {
