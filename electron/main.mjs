@@ -2395,6 +2395,9 @@ let hintWindow = () => null;
  * by workspace, extension and page. Never a window the app is shown in. */
 const extensionWindows = new Map();
 const isExtensionWindow = (win) => [...extensionWindows.values()].includes(win);
+/** The tab each popup was opened over: the one page it is told is the
+ * person's (openExtensionPage). */
+const extensionPopupOver = new WeakMap();
 function isWorkspaceWindow(win) {
   return Boolean(win) && !win.isDestroyed() && win !== quickWin && win !== notch.window() && win !== hintWindow() && !terminalWins.has(win) && !isExtensionWindow(win);
 }
@@ -3184,6 +3187,11 @@ async function openExtensionPage(event, slug, page, anchor) {
   if (page !== "popup" && page !== "options") throw new Error("An extension has a popup and an options page to open, and nothing else.");
   const held = browserFor(id);
   if (!held) throw new Error("This workspace has no browser here.");
+  // The tab in front as the person chose the popup, taken before anything
+  // is waited for: an agent opening one of its own meanwhile does not
+  // become the page they meant.
+  const over = page === "popup" ? held.browser.active : null;
+  const overPage = over ? (held.views.get(over.id)?.webContents ?? null) : null;
   await held.extensionsReady;
   const entry = browserExtensions.readList(ws.dataDir).find((e) => e.slug === slug);
   if (!entry?.enabled) throw new Error("That extension is not on in this browser.");
@@ -3194,10 +3202,17 @@ async function openExtensionPage(event, slug, page, anchor) {
   const key = `${id}|${slug}|${page}`;
   const had = extensionWindows.get(key);
   if (had && !had.isDestroyed()) {
-    had.show();
-    had.focus();
-    return { ok: true };
+    if ((extensionPopupOver.get(had) ?? null) === overPage) {
+      had.show();
+      had.focus();
+      return { ok: true };
+    }
+    // open still, over another tab: it was told of that one, and stays so
+    had.destroy();
   }
+  // What it fills goes into the page as the person's own typing would, so
+  // an agent driving the browser waits for it back, as it does then.
+  if (overPage && held.browser.control.by === "agent") held.browser.takeOver();
   await extensionWindowsKit.openExtensionWindow({
     BrowserWindow,
     screen,
@@ -3208,8 +3223,12 @@ async function openExtensionPage(event, slug, page, anchor) {
     url,
     extensionId: entry.extensionId,
     anchor,
+    preload: path.join(HERE, "extension-popup.cjs"),
+    // that tab for as long as it is this browser's, and never another
+    front: () => (over && overPage && !overPage.isDestroyed() && held.views.get(over.id)?.webContents === overPage ? overPage.id : null),
     made: (win) => {
       extensionWindows.set(key, win);
+      extensionPopupOver.set(win, overPage);
       win.once("closed", () => {
         if (extensionWindows.get(key) === win) extensionWindows.delete(key);
       });

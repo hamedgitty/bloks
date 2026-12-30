@@ -24,7 +24,7 @@ import {
   setEnabled,
 } from "../electron/browser-extensions.mjs";
 import { folderPath, openableExtensions, type BrowserExtensionRow } from "../src/lib/browserExtensions.ts";
-import { BLUR_GRACE_MS, POPUP_MAX, POPUP_MIN, anchorFrom, openExtensionWindow, popupPosition, popupSize } from "../electron/extension-windows.mjs";
+import { BLUR_GRACE_MS, FRONT_TAB, POPUP_MAX, POPUP_MIN, anchorFrom, openExtensionWindow, popupPosition, popupSize } from "../electron/extension-windows.mjs";
 
 function unpacked(root: string, name: string, manifest: Record<string, unknown>) {
   const dir = join(root, name);
@@ -92,7 +92,8 @@ test("what an extension is, and what of it works here, is said before it is adde
   assert.match(missing, /native messaging/);
   assert.match(missing, /right-click menu/);
   assert.match(missing, /chrome\.alarms/);
-  assert.match(missing, /Filling a page from its popup/, "a popup of its own window cannot tell which tab is yours, and says so");
+  assert.ok(fit.works.includes("Filling the page you have in front from its popup, on sites it may change"));
+  assert.match(missing, /Filling from its popup if its background does the filling/, "its background is not told which tab is yours, and that is said");
   assert.doesNotMatch(missing, /options page/);
 
   // a server's own Chrome has nearly all of it; what needs a screen or a
@@ -104,6 +105,12 @@ test("what an extension is, and what of it works here, is said before it is adde
   assert.match(onServer.missing.join("\n"), /native messaging\): there is no password manager's desktop app there/);
   assert.match(onServer.missing.join("\n"), /right-click menu, which the pictures of the page do not show/);
   assert.doesNotMatch(onServer.missing.join("\n"), /Electron/);
+  assert.match(onServer.missing.join("\n"), /Filling a page from its popup, which cannot tell which tab you mean/, "a server's popup is not told");
+  assert.doesNotMatch(onServer.works.join("\n"), /Filling/);
+  // one that does its filling from its popup alone has nothing missing
+  const small = unpacked(root, "small", { manifest_version: 3, name: "Small filler", version: "1", permissions: ["scripting"], host_permissions: ["https://*/*"], action: { default_popup: "popup.html" } });
+  assert.equal(compatibility(readBrowserExtension(small)).verdict, "works");
+  assert.equal(compatibility(readBrowserExtension(small), { host: "server" }).verdict, "partly");
 
   // nothing that would run at all is unlikely to be of use
   const bare = unpacked(root, "bare", { manifest_version: 3, name: "Bare", version: "1", permissions: ["somethingNew"] });
@@ -257,7 +264,9 @@ function fakeWindowKit() {
       on: (name: string, fn: (...args: any[]) => void) => this.wcListeners.set(name, [...(this.wcListeners.get(name) ?? []), fn]),
       setWindowOpenHandler: (fn: (d: { url: string }) => { action: string }) => (this.openHandler = fn),
       getZoomFactor: () => 1,
+      ipc: { handle: (channel: string, fn: (event: any) => unknown) => this.asked.set(channel, fn) },
     };
+    asked = new Map<string, (event: any) => unknown>();
     constructor(options: Record<string, any>) {
       this.options = options;
       made.push(this);
@@ -376,6 +385,119 @@ test("an extension's popup opens in a window of its own: its session, no bridge,
   assert.equal(made.length, 3);
 });
 
+test("a popup is told which tab was in front, asked on its own window, by its own page; an options page is told nothing", async () => {
+  const { FakeWindow, screen } = fakeWindowKit();
+  const id = "abcdefghijklmnopabcdefghijklmnop";
+  let front: number | null = 7;
+  const open = (page: "popup" | "options", more: Record<string, unknown> = { front: () => front }) =>
+    openExtensionWindow({ BrowserWindow: FakeWindow, screen, parent: new FakeWindow({}), page, partition: "persist:x", title: "Vault", url: `chrome-extension://${id}/${page}.html`, extensionId: id, preload: "/app/electron/extension-popup.cjs", ...more });
+  const popup = await open("popup");
+  assert.equal(popup.options.webPreferences.preload, "/app/electron/extension-popup.cjs");
+  assert.equal(popup.options.webPreferences.contextIsolation, true, "the preload is apart from the popup's own scripts");
+  assert.equal(popup.options.webPreferences.sandbox, true);
+  assert.deepEqual([...popup.asked.keys()], [FRONT_TAB], "one question, on this window alone");
+  const ask = (url: string | null, parent: unknown = null) => popup.asked.get(FRONT_TAB)({ senderFrame: url === null ? null : { url, parent } });
+  assert.equal(ask(`chrome-extension://${id}/popup.html`), 7);
+  assert.equal(ask(`chrome-extension://${"b".repeat(32)}/popup.html`), null, "not another extension");
+  assert.equal(ask("https://example.com/"), null, "not a site");
+  assert.equal(ask(`chrome-extension://${id}/frame.html`, {}), null, "not a frame in it");
+  assert.equal(ask(null), null, "not a page that is gone");
+  front = null;
+  assert.equal(ask(`chrome-extension://${id}/popup.html`), null, "nor once the tab has closed");
+
+  const options = await open("options");
+  assert.equal("preload" in options.options.webPreferences, false);
+  assert.equal(options.asked.size, 0);
+  const plain = await open("popup", {});
+  assert.equal("preload" in plain.options.webPreferences, false);
+  assert.equal(plain.asked.size, 0);
+});
+
+/** The popup's preload, run as Electron runs it: the function it sends to
+ * the page is written out and read back there, so it can use nothing of
+ * its own file, and the page's `chrome` is Electron's. */
+function popupPage(front: number | null | Error, tabs: Array<Record<string, any>>) {
+  const invoked: unknown[][] = [];
+  const natively: Array<Record<string, any>> = [];
+  const chrome: any = {
+    runtime: { lastError: undefined },
+    tabs: {
+      query(info: Record<string, any>, callback?: (list?: unknown[]) => void) {
+        assert.equal(this, chrome.tabs, "called as it was");
+        natively.push(info);
+        const wrong = info.url === "not a pattern" ? "Invalid url pattern" : null;
+        const list = tabs.filter((tab) => (info.active === undefined || tab.active === info.active) && (info.url === undefined || tab.url === info.url));
+        if (!callback) return wrong ? Promise.reject(new Error(wrong)) : Promise.resolve(list);
+        chrome.runtime.lastError = wrong ? { message: wrong } : undefined;
+        callback(wrong ? undefined : list);
+        chrome.runtime.lastError = undefined;
+      },
+      get: "Electron's",
+      sendMessage: "Electron's",
+    },
+    scripting: { executeScript: "Electron's" },
+  };
+  const page: Record<string, any> = { chrome };
+  page.globalThis = page;
+  const electron = {
+    ipcRenderer: { invoke: async (...args: unknown[]) => { invoked.push(args); if (front instanceof Error) throw front; return front; } },
+    contextBridge: {
+      executeInMainWorld: ({ func, args }: { func: (...a: any[]) => unknown; args: unknown[] }) => new Function("globalThis", `return (${func.toString()})`)(page)(...args),
+      exposeInMainWorld: () => assert.fail("nothing is left on the page"),
+    },
+  };
+  const source = readFileSync(new URL("../electron/extension-popup.cjs", import.meta.url), "utf8");
+  new Function("require", source)((name: string) => (name === "electron" ? electron : assert.fail(`it needs ${name}`)));
+  return { page, chrome, invoked, natively };
+}
+
+test("the popup's question for the active tab is answered with the one in front, and every other call stays Electron's", async () => {
+  // as Electron lists them while the popup has the keyboard: none active,
+  // and no address for a site the extension has no permission for
+  const tabs = [
+    { id: 3, active: false, highlighted: false, windowId: 0, url: "https://bank.example.com/", title: "Bank" },
+    { id: 4, active: false, highlighted: false, windowId: 0, url: "https://other.example.com/", title: "Other" },
+    { id: 5, active: false, highlighted: false, windowId: 0 },
+  ];
+  const { page, chrome, invoked, natively } = popupPage(3, tabs);
+  const mine = [{ ...tabs[0], active: true, highlighted: true, selected: true }];
+  assert.deepEqual(await chrome.tabs.query({ active: true, currentWindow: true }), mine);
+  assert.deepEqual(natively, [{}], "Electron's own list, asked without the word it cannot answer");
+  assert.deepEqual(invoked, [[FRONT_TAB]]);
+  for (const info of [{ active: true }, { active: true, lastFocusedWindow: true }, { active: true, windowId: -2 }, { active: true, windowId: 0 }, { active: true, highlighted: true }, { active: true, url: "https://bank.example.com/" }]) {
+    assert.deepEqual(await chrome.tabs.query(info), mine, JSON.stringify(info));
+  }
+  assert.deepEqual(await new Promise((done) => chrome.tabs.query({ active: true, currentWindow: true }, done)), mine, "the callback form");
+  // it must still be what was asked for
+  assert.deepEqual(await chrome.tabs.query({ active: true, url: "https://other.example.com/" }), []);
+  assert.deepEqual(await chrome.tabs.query({ active: true, windowId: 9 }), []);
+  // a question about something else is Electron's to answer
+  const before = invoked.length;
+  assert.deepEqual(await chrome.tabs.query({ active: true, currentWindow: false }), []);
+  assert.deepEqual(await chrome.tabs.query({ active: false }), tabs);
+  assert.deepEqual(await chrome.tabs.query({}), tabs, "and says of the front tab what it said before");
+  assert.equal(invoked.length, before);
+  // a refusal is Electron's too, said the way it says it
+  await assert.rejects(chrome.tabs.query({ active: true, url: "not a pattern" }), /Invalid url pattern/);
+  assert.deepEqual(await new Promise((done) => chrome.tabs.query({ active: true, url: "not a pattern" }, (list: unknown) => done([list, chrome.runtime.lastError?.message]))), [undefined, "Invalid url pattern"]);
+  // the calls that reach a page are left as they were, and nothing is added
+  assert.equal(chrome.tabs.get, "Electron's");
+  assert.equal(chrome.tabs.sendMessage, "Electron's");
+  assert.equal(chrome.scripting.executeScript, "Electron's");
+  assert.deepEqual(Object.keys(page), ["chrome", "globalThis"]);
+});
+
+test("a front tab that is gone, not permitted or not this workspace's is not made up", async () => {
+  const tabs = [{ id: 3, active: false, windowId: 0, url: "https://bank.example.com/" }, { id: 5, active: false, windowId: 0 }];
+  const ask = (front: number | null | Error) => popupPage(front, tabs).chrome.tabs.query({ active: true, currentWindow: true });
+  assert.deepEqual(await ask(null), []);
+  assert.deepEqual(await ask(new Error("the window is closing")), []);
+  assert.deepEqual(await ask(99), [], "Electron lists this session's tabs only, and one it does not list is not answered");
+  const [hidden] = await ask(5);
+  assert.equal(hidden.id, 5);
+  assert.equal("url" in hidden, false, "no address the extension may not have");
+});
+
 test("a popup is placed on the screen, and an anchor from the page is only numbers", () => {
   const area = { x: 0, y: 25, width: 1440, height: 875 };
   assert.deepEqual(popupPosition({ anchor: { x: 10, y: 10, width: 20, height: 20 }, content: { x: 0, y: 25, width: 800, height: 600 }, size: { width: 360, height: 400 }, area }), { x: 0, y: 59 }, "never off the left edge");
@@ -401,7 +523,18 @@ test("the app opens an extension's pages through that window, out of every agent
   assert.match(opener, /partition: partitionFor\(id\)/, "the workspace's own browser session");
   assert.match(opener, /extensionWorkspace\(event\)/, "for a workspace this app runs, from its own window");
   assert.match(opener, /entry\?\.enabled/, "only one the owner switched on");
-  assert.doesNotMatch(opener, /debugger|held\.views|makeBrowserTab/, "no debugger, and never one of the tabs");
+  assert.doesNotMatch(opener, /debugger|held\.views\.set|makeBrowserTab/, "no debugger, and never one of the tabs");
+  // the tab in front is taken as the person chose, before anything is
+  // waited for, from this workspace's own browser, for a popup alone, and
+  // is good only while it is still that browser's
+  assert.match(opener, /const over = page === "popup" \? held\.browser\.active : null;/);
+  assert.ok(opener.indexOf("held.browser.active") < opener.indexOf("await "), "an agent's new tab meanwhile is not the page the person meant");
+  assert.match(opener, /front: \(\) => \(over && overPage && !overPage\.isDestroyed\(\) && held\.views\.get\(over\.id\)\?\.webContents === overPage \? overPage\.id : null\)/);
+  assert.match(opener, /if \(\(extensionPopupOver\.get\(had\) \?\? null\) === overPage\) \{[\s\S]{0,120}return \{ ok: true \};\n    \}[\s\S]{0,120}had\.destroy\(\);/, "one left open over another tab is not shown as this one's");
+  assert.match(opener, /if \(overPage && held\.browser\.control\.by === "agent"\) held\.browser\.takeOver\(\);/, "an agent driving waits, as when the person types in the page");
+  // nothing else hears the question or answers it
+  assert.equal(main.includes("extension-popup:"), false);
+  assert.equal(main.match(/extension-popup\.cjs/g)?.length, 1);
   assert.match(opener, /out: \(to\) => \{\n\s+if \(!\/\^https\?:\/i\.test\(to\) \|\| refusedNavigation\(to/, "a link out goes to the person's tab under the browser's own rules");
   assert.match(opener, /newTab\(\{ kind: "person" \}\)/, "as the person's tab, never an agent's");
   // the app never takes one of these windows for one of its own

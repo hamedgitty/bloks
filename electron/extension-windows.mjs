@@ -11,6 +11,12 @@
 // is handed back (`out`), for main.mjs to open as the person's tab in
 // the Bloks browser, under that browser's rules.
 //
+// A popup is told one thing of the browser it was opened from: which tab
+// was in front (extension-popup.cjs, answerFrontTab), so its fill button
+// has the person's page to fill. That tab and no other, for as long as it
+// is there; and not what is in it, which is between the extension's own
+// permissions and Electron.
+//
 // Electron is handed in rather than imported, so the helpers that decide
 // something are tested without it (test/browser-extensions.test.ts) and
 // a scratch window can run this very code.
@@ -53,9 +59,29 @@ export function popupPosition({ anchor, zoom = 1, content, size, area }) {
   };
 }
 
+/** The question a popup's preload asks: which tab is the person's. */
+export const FRONT_TAB = "extension-popup:front-tab";
+
+/**
+ * Answers it, for this popup alone: heard on its own contents, never on a
+ * channel another page could send on, and only from the extension's own
+ * page in its top frame. `front` says the tab the popup was opened over,
+ * by Electron's number for it, or null once that is gone.
+ */
+export function answerFrontTab(wc, extensionId, front) {
+  wc.ipc.handle(FRONT_TAB, (event) => {
+    const frame = event.senderFrame;
+    if (!frame || frame.parent || !isPageOf(frame.url, extensionId)) return null;
+    const id = front();
+    return Number.isInteger(id) ? id : null;
+  });
+}
+
 /** The window for one of an extension's pages: in the workspace's
- * browser session, sandboxed, with no preload of ours at all. */
-export function windowOptions({ page, partition, title, parent }) {
+ * browser session, sandboxed. A popup has `preload`, which tells it which
+ * tab is the person's and gives it nothing to call; an options page has
+ * no preload of ours at all. */
+export function windowOptions({ page, partition, title, parent, preload }) {
   const popup = page === "popup";
   return {
     ...(popup
@@ -85,6 +111,7 @@ export function windowOptions({ page, partition, title, parent }) {
       allowRunningInsecureContent: false,
       // a popup is as big as its page wants, within Chrome's bounds
       ...(popup ? { enablePreferredSizeMode: true } : {}),
+      ...(popup && preload ? { preload } : {}),
     },
   };
 }
@@ -112,14 +139,17 @@ export function guardExtensionWindow(wc, extensionId, out = () => {}) {
  * the window once its page has loaded. `BrowserWindow` and `screen` are
  * Electron's; `parent` the window it was opened from; `url` the page,
  * already checked to be the extension's own (pageUrl); `made` hears of
- * the window as soon as it is there, before its page loads.
+ * the window as soon as it is there, before its page loads. `front` and
+ * `preload` are a popup's: the tab it was opened over, and the script
+ * that asks for it.
  */
-export async function openExtensionWindow({ BrowserWindow, screen, parent, page, partition, title, url, extensionId, anchor, out, made = () => {}, now = Date.now }) {
+export async function openExtensionWindow({ BrowserWindow, screen, parent, page, partition, title, url, extensionId, anchor, front, preload, out, made = () => {}, now = Date.now }) {
   const popup = page === "popup";
   const owner = parent && !parent.isDestroyed() ? parent : null;
-  const win = new BrowserWindow(windowOptions({ page, partition, title, parent: owner }));
+  const win = new BrowserWindow(windowOptions({ page, partition, title, parent: owner, ...(front ? { preload } : {}) }));
   win.setContentProtection(true);
   guardExtensionWindow(win.webContents, extensionId, out);
+  if (popup && front) answerFrontTab(win.webContents, extensionId, front);
   made(win);
   if (popup) {
     const at = anchorFrom(anchor);

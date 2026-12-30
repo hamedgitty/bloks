@@ -4091,8 +4091,8 @@ link, another scheme or a path that climbs out; `pageUrl` makes the
 call `browser-extensions:open` (the app's page only, a workspace this app
 runs, an extension the owner switched on and Electron has loaded) opens
 the page with `electron/extension-windows.mjs`: a window of its own in
-the workspace's browser session, sandboxed, with no preload of ours, no
-debugger, and no place among the tabs, so no agent's tab list, tab
+the workspace's browser session, sandboxed, with no bridge of ours to
+call, no debugger, and no place among the tabs, so no agent's tab list, tab
 picture or command reaches it. Its picture is kept from the screen's own
 capture (`setContentProtection`), so an agent working the computer
 cannot read a vault off the screen either. A popup is frameless, sits
@@ -4106,11 +4106,34 @@ removing it or forgetting the workspace closes its windows, and the app
 never takes one for a window of its own (`isWorkspaceWindow`,
 `pointWindows`).
 
-Being a page of its own rather than a bubble over a tab, a popup cannot
-tell which tab is the person's (`chrome.tabs.query({ active: true })`
-answers the popup itself, since it has the focus), so a password
-manager's "fill" button in its popup does not reach the page; its fill
-on the page itself does, and the compatibility list says so.
+Being a window of its own rather than a bubble over a tab, a popup is not
+told by Electron which tab is the person's: a tab counts as active there
+only while its page has the keyboard, which it never has while a popup is
+open, so `chrome.tabs.query({ active: true, currentWindow: true })`
+answered with nothing and a password manager's "fill" button had no page.
+A popup's preload (`electron/extension-popup.cjs`) answers that one
+question. It runs before the popup's own scripts, in the popup window and
+nowhere else (an options page has none), replaces `tabs.query` for an
+active tab in this window, and leaves nothing on the page to call. The
+main process names the tab (`answerFrontTab`, heard on that popup's own
+contents and only from the extension's page in its top frame): the one in
+front when the person chose the popup, taken before anything is waited
+for, by Electron's number, or nothing once it has closed. A popup still
+open over another tab is closed and opened again.
+
+What the extension may know of that tab and do to it is not ours to
+decide twice. Its address and title come from Electron's own list, which
+leaves them out for a site the extension has no permission for;
+`tabs.get`, `tabs.sendMessage` and `scripting.executeScript` are
+Electron's own, which hold a script to the extension's host permissions,
+a message to its own content scripts, and all of them to the tabs of that
+workspace's browser session. Opening a popup over a tab while an agent
+drives the browser is the person taking over (`takeOver`), as typing in
+the page is: the agent's next step waits for it back. What a fill leaves
+in the page is what typing leaves there, and an agent reads it under the
+same rules. An extension whose popup leaves the filling to its background
+still cannot fill that way, since the background is told nothing; its
+fill on the page itself works, and the compatibility list says so.
 
 Agents never install, open or switch one. `chrome-extension:` addresses
 are refused in every tab (`refusedNavigation`). An extension moving a tab
@@ -4146,6 +4169,7 @@ a restart, so switching one off or removing it is `Extensions.uninstall`
 and the list. A Chrome that refuses the method has the reason said on
 each extension (`extensionLoadProblem`). What is said to be missing
 there: native messaging (no password manager's desktop app on a server),
+filling from a popup (which cannot tell which tab is the person's there),
 `activeTab`, context menus, notifications, side panels, devtools panels
 and keyboard shortcuts.
 

@@ -14,7 +14,14 @@ export interface Rect {
 export function anchorFrom(rect: unknown): Rect | null;
 export function popupSize(size: { width?: number; height?: number } | null | undefined): { width: number; height: number };
 export function popupPosition(options: { anchor: Rect; zoom?: number; content: Rect; size: { width: number; height: number }; area: Rect }): { x: number; y: number };
-export function windowOptions(options: { page: "popup" | "options"; partition: string; title: string; parent?: unknown }): Record<string, any> & { webPreferences: Record<string, unknown> };
+export function windowOptions(options: { page: "popup" | "options"; partition: string; title: string; parent?: unknown; preload?: string }): Record<string, any> & { webPreferences: Record<string, unknown> };
+
+export const FRONT_TAB: string;
+export function answerFrontTab(
+  wc: { ipc: { handle(channel: string, listener: (event: any) => unknown): void } },
+  extensionId: string,
+  front: () => number | null,
+): void;
 
 export interface GuardedContents {
   on(event: string, listener: (event: any, ...args: any[]) => void): unknown;
@@ -32,6 +39,8 @@ export function openExtensionWindow(options: {
   url: string;
   extensionId: string;
   anchor?: unknown;
+  front?: () => number | null;
+  preload?: string;
   out?: (url: string) => void;
   made?: (win: any) => void;
   now?: () => number;

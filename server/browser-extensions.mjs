@@ -186,12 +186,17 @@ export function compatibility(info, { host = "app" } = {}) {
     } else if (SUPPORTED.has(p)) works.push(named);
     else missing.push(UNSUPPORTED[p] ?? `The ${p} permission, which Electron does not list as supported`);
   }
-  // its popup and options page open from the extensions button, each a
-  // page of its own rather than a bubble over a tab, so the popup cannot
-  // tell which tab is yours: filling from it does not reach the page
+  // Its popup and options page open from the extensions button, each a
+  // page of its own rather than a bubble over a tab. The app tells the
+  // popup which tab was in front (electron/extension-popup.cjs); its
+  // background is told nothing, and a server's popup neither.
   if (info.popup) {
     works.push("Its toolbar popup, opened from the extensions button in the Bloks browser");
-    missing.push("Filling a page from its popup, which cannot tell which tab you mean; filling on the page itself works");
+    if (server) missing.push("Filling a page from its popup, which cannot tell which tab you mean; filling on the page itself works");
+    else {
+      works.push("Filling the page you have in front from its popup, on sites it may change");
+      if (info.background) missing.push("Filling from its popup if its background does the filling, which cannot tell which tab you mean; filling on the page itself works");
+    }
   }
   if (info.options) works.push("Its options page, opened from the same button");
   if (info.devtools) missing.push("Its developer tools panel");
