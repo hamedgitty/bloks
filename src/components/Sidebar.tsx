@@ -59,6 +59,7 @@ import { openSearch } from "./CommandPalette";
 import { setLanesInSidebar, useConversationsView } from "@/lib/conversationsView";
 import { agentRowShape, bareTrailing, useCompactAgentRows, type AgentRowShape } from "@/lib/agentRows";
 import { filterAgents, useAgentFilter } from "@/lib/agentFilter";
+import { goToPlace } from "@/lib/agentPlaces";
 import { Segmented } from "@/components/ui/segmented";
 import { Loader2 } from "@/components/icons";
 import { ListTree } from "@/components/icons";
@@ -1260,7 +1261,12 @@ export function Sidebar({ drawer = false }: { drawer?: boolean } = {}) {
                 {moreAgents > 0 && (
                   <button
                     type="button"
-                    onClick={() => dispatch({ type: "openPage", page: "agents" })}
+                    onClick={() => {
+                      // the ones not listed here, so never the page's own
+                      // Favorites, wherever it was left
+                      goToPlace("all");
+                      dispatch({ type: "openPage", page: "agents" });
+                    }}
                     className="flex h-8 items-center gap-2 rounded-xl px-2.5 text-left text-small text-muted-foreground transition-colors duration-150 hover:bg-accent/60 hover:text-foreground"
                   >
                     <Users size={13} className="shrink-0" aria-hidden />

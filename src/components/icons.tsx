@@ -130,6 +130,7 @@ import TrashHero from "@heroicons/react/24/outline/TrashIcon.js";
 import UserHero from "@heroicons/react/24/outline/UserIcon.js";
 import UserCircleHero from "@heroicons/react/24/outline/UserCircleIcon.js";
 import UserGroupHero from "@heroicons/react/24/outline/UserGroupIcon.js";
+import UserMinusHero from "@heroicons/react/24/outline/UserMinusIcon.js";
 import UserPlusHero from "@heroicons/react/24/outline/UserPlusIcon.js";
 import ViewfinderCircleHero from "@heroicons/react/24/outline/ViewfinderCircleIcon.js";
 import WalletHero from "@heroicons/react/24/outline/WalletIcon.js";
@@ -323,6 +324,15 @@ const GitBranchShape = drawn(
     <path d="M17.25 9v.75a3.75 3.75 0 0 1-3.75 3.75h-3a3.75 3.75 0 0 0-3.75 3" />
   </>,
 );
+// The one who leads a room or a team. It was Heroicons' star until a star
+// came to mean a favorite, on cards that carry both.
+const CrownShape = drawn(
+  "Crown",
+  <>
+    <path d="M5.25 16.5 3.75 7.5l4.65 3.6L12 5.25l3.6 5.85 4.65-3.6-1.5 9z" />
+    <path d="M5.25 19.5h13.5" />
+  </>,
+);
 // A handle to drag a row by: two columns of three dots, the mark every
 // reorderable list uses, filled so they hold up at 14px.
 const GripVerticalShape = drawn(
@@ -406,7 +416,7 @@ export const CornerDownLeft = icon(ArrowTurnDownLeftHero, "CornerDownLeft");
 export const CornerDownRight = icon(ArrowTurnDownRightHero, "CornerDownRight");
 export const CornerUpLeft = icon(ArrowUturnLeftHero, "CornerUpLeft");
 export const Cpu = icon(CpuChipHero, "Cpu");
-export const Crown = icon(StarHero, "Crown");
+export const Crown = CrownShape;
 export const Download = icon(ArrowDownTrayHero, "Download");
 export const Eraser = icon(BackspaceHero, "Eraser");
 export const ExternalLink = icon(ArrowTopRightOnSquareHero, "ExternalLink");
@@ -527,6 +537,7 @@ export const TriangleAlert = icon(ExclamationTriangleHero, "TriangleAlert");
 export const Undo2 = icon(ArrowUturnLeftHero, "Undo2");
 export const Upload = icon(ArrowUpTrayHero, "Upload");
 export const User = icon(UserHero, "User");
+export const UserMinus = icon(UserMinusHero, "UserMinus");
 export const UserPlus = icon(UserPlusHero, "UserPlus");
 export const UserRound = icon(UserCircleHero, "UserRound");
 export const Users = icon(UserGroupHero, "Users");

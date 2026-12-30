@@ -2369,9 +2369,23 @@ The sidebar can list Favorites instead of every agent
 (`src/lib/agentFilter.ts`, a choice kept on the device): the pinned
 agents, the one on screen, and any other only while it has an unread
 reply or a conversation stopped for the person. A line under the list
-counts the rest and opens the Agents page, whose last group lists the
-archived agents with Restore beside each (the same `restoreBot` the
-sidebar's archive uses; deleting for good stays there).
+counts the rest and opens the Agents page on everyone.
+
+That page is laid out as the Library is, with its places down the left
+(`src/lib/agentPlaces.ts`, `src/components/agents`): everyone, the
+favorites, each team, the agents in no team, and the archived with
+Restore beside each (the same `restoreBot` the sidebar's archive uses;
+deleting for good stays there). The place is kept for the window, and
+the search looks within it. A favorite is a pin and nothing else: the
+star on a card is the `placeRow` that Pin in the sidebar's menu is. A
+card dragged onto Favorites is starred, and dragged onto a team it opens
+the dialog Move to team opens, with both sides already chosen, so what
+the rooms are told and what happens to the reporting line are decided in
+one place. `planDrop` says what letting go would do while the card is
+still in the air, or why it would do nothing: the team is full, the
+agent is in it already, or the team it would leave has only two. The
+server has the last word either way. A narrow window has no column and
+so no dragging; the card's menu does all of it.
 
 A team stays a room. A separate teams store was the other way, and it
 would have held a second list of members and a second lead beside the
@@ -2385,7 +2399,7 @@ member put under that lead in `registry.json` (`withTeamLead`). A line
 that cannot be drawn (the lead is under one of them) refuses the lot
 before the room is made. Each agent's card on the page shows its model,
 skills and teams, and its menu opens its conversation and settings,
-makes it a team's lead, or moves it. Moving is `POST
+stars it, makes it a team's lead, or moves it. Moving is `POST
 /api/registry/agents/:id/team` with the team it leaves and the one it
 joins, either of them none; a team is never left with one agent, never
 given a ninth, and both rooms say what happened in a notice. A new lead
