@@ -139,6 +139,7 @@ const BINARY_SHA256 = {
   "0.38.0": "2bb8dc4a7e69185ffd04c4a9c0eab590bd2c54b72c2c1be13ab675be4f487732",
   "0.73.7": "5a20e20d1decb87a411edbc9bacc5da3496761abd09033a50fba56fe5876c9b9",
   "0.82.1": "f9338e9e0e5899f9b979a8e8df51c1f641ef2fdf0ee73fb7f420821c58713434",
+  "0.84.0": "fa45c90ef9b708ead7067df9355f41fa88bac322962d3e034ffadcded5108829",
 };
 const BINARY_OUT = "stage/cua-driver";
 rmSync(BINARY_OUT, { force: true });
