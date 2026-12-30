@@ -248,6 +248,9 @@ export interface SendTurnInput {
   /** Internal callbacks for personal words admitted while this turn is
    * being prepared. Never supplied by a client. */
   preparation?: TurnPreparation;
+  /** Spend the lane's one retry on a continuation of a prompt the
+   * engine accepted. Only the harness can grant it. */
+  takeRetry?: (reason: string) => boolean;
   /** The pictures `text` attaches, read back as bytes, for an engine that
    * takes pictures rather than paths (capabilities.images). The words
    * still name each one. Set only for such an engine. */
@@ -482,6 +485,8 @@ export interface ProviderAdapter {
     toolLoop?: boolean;
     /** Takes `compactFirst` on a turn (see SendTurnInput). */
     compactsFirst?: boolean;
+    /** Can spend the ordinary retry in the running turn (SendTurnInput.takeRetry). */
+    inSessionRetry?: boolean;
     /** Takes a turn's attached pictures as pictures (SendTurnInput.images).
      * Absent on an engine that is sent only their paths, which one with a
      * shell opens itself and an API model cannot see at all. */
