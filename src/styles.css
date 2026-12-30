@@ -76,6 +76,10 @@
   --destructive-foreground: #ffffff;
   --success: #1f7048;
   --warning: #8f5a09;
+  /* A favorite's star. Gold, and only ever a shape, so it needs the 3:1 of
+     a shape and not what words need: the warning's own brown is that same
+     hue made to be read at 11px, and a star in it looks burnt. */
+  --star: #c98200;
   /* A conversation that is working. Fixed, unlike --brand, which follows
      the workspace accent: a green or amber accent would then read as
      finished (--success) or waiting on you (--warning). The mark's deep
@@ -149,6 +153,7 @@
   --destructive-foreground: #1a0d0e;
   --success: #3dd68c;
   --warning: #f5a524;
+  --star: #f5b833;
   /* the same deep blue, lifted in lightness only until it reads on every
      dark surface it sits on, the selected row's grey included */
   --working: #2e86ff;
@@ -200,6 +205,7 @@
   --color-destructive-foreground: var(--destructive-foreground);
   --color-success: var(--success);
   --color-warning: var(--warning);
+  --color-star: var(--star);
   --color-working: var(--working);
   --color-teammate: var(--teammate);
   --color-border: var(--border);

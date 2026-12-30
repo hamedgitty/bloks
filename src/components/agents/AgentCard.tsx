@@ -209,7 +209,7 @@ export function AgentCard({
             aria-pressed={favorite}
             onClick={() => actions.onFavorite(agent.id, !favorite)}
             className={cn(
-              favorite ? "text-warning hover:text-warning" : "opacity-0 focus-visible:opacity-100 group-hover/card:opacity-100 pointer-coarse:opacity-100",
+              favorite ? "text-star hover:text-star" : "opacity-0 focus-visible:opacity-100 group-hover/card:opacity-100 pointer-coarse:opacity-100",
             )}
           >
             {favorite ? <StarFilled size={16} aria-hidden /> : <Star size={16} aria-hidden />}

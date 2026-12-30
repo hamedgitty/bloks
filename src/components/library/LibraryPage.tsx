@@ -582,7 +582,7 @@ function StarButton({ item, onStar, className }: { item: LibraryItem; onStar: ()
         }}
         aria-label={label}
         aria-pressed={item.starred}
-        className={cn(iconButton, "size-7", item.starred && "text-warning hover:text-warning", className)}
+        className={cn(iconButton, "size-7", item.starred && "text-star hover:text-star", className)}
       >
         {item.starred ? <StarFilled size={15} /> : <Star size={15} />}
       </button>
