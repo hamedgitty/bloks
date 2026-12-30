@@ -349,10 +349,12 @@ the panel stays open where it is, so nothing moves under your hands.
 It is careful in the same way the rest of Bloks is. In Ask first, a site
 not on your list asks on a card the first time an agent goes there;
 blocked sites are never opened; a password, a card number or a file to
-upload always asks you, whatever the mode. What a page says reaches an
-agent framed as untrusted data, never as instructions. When the desktop
-app runs the workspace, your phone's conversation says the agent is
-browsing there, with a small live picture of the page. On a server, the
+upload always asks you, whatever the mode. What you have typed into a
+password or card field reaches an agent only as "filled in", and is
+covered in the screenshots it takes. What a page says reaches an agent
+framed as untrusted data, never as instructions. When the desktop app
+runs the workspace, your phone's conversation says the agent is browsing
+there, with a small live picture of the page. On a server, the
 browser needs Chrome or Chromium installed there
 ([SELF_HOSTING.md](docs/SELF_HOSTING.md#the-bloks-browser-on-your-server)).
 
