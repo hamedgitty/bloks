@@ -47,6 +47,7 @@ const canvas = (name: string, extra: Partial<LibraryCanvas> = {}): LibraryCanvas
   createdAt: 0,
   modifiedAt: 1,
   elements: 0,
+  authors: [],
   starred: false,
   collections: [],
   ...extra,

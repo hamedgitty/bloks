@@ -298,7 +298,7 @@ test("a probe reads as checks, and each problem as one thing to do", () => {
 
 test("a Mac over SSH says its macOS and Xcode, and its agent is told what it cannot see there (GitHub 592)", async () => {
   const place: SshPlace = { kind: "ssh", host: "studio", path: "~/app" };
-  const report = (said: string, at: Workplace = place) =>
+  const report = (said: string, at: Parameters<typeof testReport>[0]["place"] = place) =>
     testReport({ place: at, driverKind: "codex", engineName: "Codex", command: "codex", probe: readProbe(`home=/Users/dev\nengine=/opt/homebrew/bin/codex\nnode=yes\ntar=yes\nfolder=ok\nbloks=yes\n${said}`), localSignIn: false, line: "tunnel" }).checks.find((c) => c.id === "mac");
   assert.equal(report("mac=26.6.2\nxcode=26.6\n")?.label, "macOS 26.6.2, Xcode 26.6");
   assert.equal(report("mac=15.7\n")?.label, "macOS 15.7, no Xcode");
