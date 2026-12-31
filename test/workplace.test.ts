@@ -42,6 +42,8 @@ import {
   remoteCommand,
   shippedEnv,
   shQuote,
+  signInAsk,
+  signInFiles,
   signedInThere,
   sshArgs,
   sshConfigHosts,
@@ -273,6 +275,14 @@ test("the reaper ends the engine its run started and takes its folder, and leave
 });
 
 // ── what a probe says ──────────────────────────────────────────────────
+
+test("workplaces check and copy Pi's sign-in file", () => {
+  const files = [".pi/agent/auth.json"];
+  assert.deepEqual(signInAsk("pi"), { files, env: [] });
+  assert.deepEqual(signInFiles("pi"), files);
+  assert.equal(signedInThere("pi", readProbe("engine=/home/dev/.local/bin/pi-acp\nauthFile=no\n")), false);
+  assert.equal(signedInThere("pi", readProbe("engine=/home/dev/.local/bin/pi-acp\nauthFile=yes\n")), true);
+});
 
 test("a probe reads as checks, and each problem as one thing to do", () => {
   const probe = readProbe(

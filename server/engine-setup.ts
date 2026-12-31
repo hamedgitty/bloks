@@ -18,7 +18,7 @@ import { accessSync, chmodSync, constants, existsSync, realpathSync, statSync, w
 import { constants as os, homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { installCommand, windowsUpdateCommand } from "./engine-commands.ts";
-import { ENGINE_PACKAGES } from "./engine-updates.ts";
+import { ENGINE_PACKAGES, homebrewPi } from "./engine-updates.ts";
 import { resolveOnPath, widenPath } from "./path.ts";
 import { shellFor } from "./terminal.ts";
 
@@ -46,7 +46,7 @@ export const ENGINE_SETUP: Record<string, EngineSetup> = {
   geminiCli: { install: npmUser("@google/gemini-cli"), signIn: "gemini" },
   opencode: { install: npmUser("opencode-ai"), signIn: "opencode auth login" },
   omp: { install: installCommand("omp")!, signIn: "omp login" },
-  pi: { install: npmUser("--ignore-scripts @earendil-works/pi-coding-agent pi-acp") },
+  pi: { install: npmUser("--ignore-scripts @earendil-works/pi-coding-agent pi-acp"), signIn: "pi-acp --terminal-login" },
   antigravity: { install: "curl -fsSL https://antigravity.google/cli/install.sh | bash" },
   grokCli: { install: "curl -fsSL https://x.ai/cli/install.sh | bash" },
   // Cursor's own installer, which writes cursor-agent into ~/.local/bin
@@ -220,6 +220,9 @@ export async function updateEngine(
   kind: string,
   o: { command: string; path?: string | null; home?: string },
 ): Promise<InstallResult & { path?: string }> {
+  if (kind === "pi" && homebrewPi(o.path)) {
+    return { ok: false, problem: "This copy of Pi is managed by Homebrew. Run brew upgrade pi-coding-agent.", log: "" };
+  }
   const known = ENGINE_PACKAGES[kind];
   if (!known) return { ok: false, problem: "Bloks does not know how to update that one.", log: "" };
   const own = join(o.home ?? homedir(), ".local", "bin", o.command);
@@ -228,8 +231,12 @@ export async function updateEngine(
   if (o.path === own && ENGINE_SETUP[kind]) return installEngine(kind);
   const inPlace = await runSetupScript(known.update);
   if (inPlace.ok || !ENGINE_SETUP[kind] || !(inPlace.denied || installedByOthers(o.command))) return inPlace;
+  return updateUserCopy(kind, o.command, own, o.path);
+}
+
+async function updateUserCopy(kind: string, command: string, own: string, chosenPath?: string | null): Promise<InstallResult & { path?: string }> {
   const copied = await installEngine(kind);
-  if (!copied.ok || o.path || !existsSync(own) || resolveOnPath(o.command) === own) return copied;
+  if (!copied.ok || chosenPath || !existsSync(own) || resolveOnPath(command) === own) return copied;
   return { ...copied, path: own };
 }
 

@@ -44,9 +44,10 @@ test("nothing is sent with no level chosen, an unknown one, or an engine with no
 
 test("each engine says the levels it passes on", () => {
   const spec = (kind: string) => ACP_SPECS.find((s) => s.kind === kind);
-  // Grok CLI is given what it always was; the other ACP agents are given none
+  // Grok CLI keeps its levels. Pi narrows these levels per model.
   assert.deepEqual(spec("grokCli")?.efforts, ["low", "medium", "high"]);
-  for (const kind of ["opencode", "geminiCli", "pi"]) assert.equal(spec(kind)?.efforts, undefined, kind);
+  assert.deepEqual(spec("pi")?.efforts, server.EFFORTS);
+  for (const kind of ["opencode", "geminiCli"]) assert.equal(spec(kind)?.efforts, undefined, kind);
   // and only the levels turnArgs is given reach Grok's command line
   const args = spec("grokCli")!.turnArgs!({ fullAuto: false, effort: "high" });
   assert.equal(args[args.indexOf("--reasoning-effort") + 1], "high");

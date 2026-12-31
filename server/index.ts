@@ -3913,6 +3913,7 @@ async function checkEngineUpdates() {
         version: d.snapshot.version ?? null,
         available: d.snapshot.state === "available",
       })),
+      cfg.enginePaths?.pi,
     );
     broadcast({ kind: "engineUpdates", updates });
   } catch {
@@ -33012,6 +33013,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
           version: d.snapshot.version ?? null,
           available: d.snapshot.state === "available",
         })),
+        cfg.enginePaths?.pi,
       );
       return json(res, 200, { updates, canUpdate: enginesHere });
     }
