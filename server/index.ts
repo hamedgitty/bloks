@@ -144,7 +144,7 @@ import { CLI_PROVIDERS, CUSTOM_SPEC, MAX_CUSTOM_HEADERS, PROVIDER_SPECS, customH
 import { callbackPage, finishOAuth, startOAuth, supportsOAuth } from "./oauth.ts";
 import type { ModelSelection, PlanUsage, ProviderAdapter, ProviderInstance, ProviderSnapshot, RuntimeEvent, SendTurnInput, TurnPreparation, UsageNotice } from "./contracts.ts";
 import { planNotices, sortNotices } from "./plan-usage.ts";
-import { newId } from "./contracts.ts";
+import { MemoryChanged, newId } from "./contracts.ts";
 
 import { antigravityLegacyMove } from "./drivers/acp.ts";
 import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
@@ -904,6 +904,34 @@ const iconCache = new Map<string, { type: string; bytes: Buffer }>();
 widenPath();
 ensureDirs();
 const cfg = loadConfig();
+const memoryEnabled = () => cfg.memory?.enabled !== false;
+const MEMORY_OFF = "Agent memory is turned off for this workspace.";
+// A tidy or turn that started before a pause must not bring back its
+// old snapshot, even if memory has been switched back on in the meantime.
+let memoryGeneration = 0;
+
+// Only a turn that started with memory may use it. A pause revokes that
+// access even if a pending question or a CLI outlives the pause. Requests
+// from the owner have no lane and use the current setting.
+const memoryTurns = new Set<string>();
+const mayUseMemory = (laneId?: string | null) => memoryEnabled() && (laneId == null || memoryTurns.has(laneId));
+const memoryRefusal = () => memoryEnabled() ? "Agent memory is turned off for this turn." : MEMORY_OFF;
+
+// A prepared prompt may be sent more than once, even after a question
+// has waited for an answer. Keep only the generation in the callback.
+function memoryGuard(generation: number) {
+  return () => {
+    if (generation !== memoryGeneration) throw new MemoryChanged();
+  };
+}
+
+function requireMemory(laneId?: string | null) {
+  if (!mayUseMemory(laneId)) throw Object.assign(new Error(memoryRefusal()), { status: 403 });
+}
+
+function agentDesk(botId: string, memory = memoryEnabled()) {
+  return workspace.ensureWorkspace(botId, memory);
+}
 // Bloks credits (server/credits.ts): the token is kept in config.json with
 // the other keys, and the Bloks engine asks this account for it on every
 // call, so it is wired in before any engine is made.
@@ -1120,7 +1148,7 @@ const terminals = new TerminalStore();
 /** Where an agent's shells open: its chosen folder if it has one, its own
  * workspace if not, which is the same rule a turn runs under. */
 function terminalFolder(bot: BotRecord): string {
-  return bot.cwd || workspace.ensureWorkspace(bot.id);
+  return bot.cwd || agentDesk(bot.id);
 }
 
 /**
@@ -1667,7 +1695,7 @@ function rehearsalBrief(r: { dir: string; copy: string }, text: string): string 
 /** The folder a rehearsal clones for an agent: its working folder, or its
  * own workspace when it has none. */
 function rehearsalDir(bot: BotRecord): string | null {
-  const dir = bot.cwd ? bot.cwd : workspace.ensureWorkspace(bot.id);
+  const dir = bot.cwd ? bot.cwd : agentDesk(bot.id);
   return dir;
 }
 
@@ -2947,7 +2975,7 @@ function importedFilePath(botId: string, rel: string): string | null {
   const parts = rel.split("/");
   // eslint-disable-next-line no-control-regex
   if (!parts.length || parts.some((p) => !p || p === "." || p === ".." || p.startsWith(".") || p.length > 255 || /[\\\u0000-\u001f]/.test(p))) return null;
-  let here = workspace.ensureWorkspace(botId);
+  let here = agentDesk(botId);
   for (const part of parts.slice(0, -1)) {
     here = join(here, part);
     try {
@@ -3189,12 +3217,15 @@ function setupImportDeps(
     setInstructions(botId, text) {
       store.patchBot(botId, { description: text.slice(0, MAX_DESCRIPTION_CHARS) });
     },
+    requireMemory,
     readMemory(botId, file) {
+      requireMemory();
       const path = memoryJournal.pathOf(botId, file);
       if (!path) throw new Error("not a memory file");
       return readMemoryText(path, file);
     },
     writeMemory(botId, file, before, after) {
+      requireMemory();
       memoryJournal.record(botId, file, "you", before, after, undefined, () => {
         const written =
           file === "MEMORY.md" ? workspace.writeMemoryFile(botId, after) : workspace.writeMemoryTopic(botId, file.slice("memory/".length), after);
@@ -4770,7 +4801,7 @@ function makeBrief(now = Date.now()): Brief {
         { label: "rule suggestion", count: ruleSuggestions(now).length },
       ],
       // what the night's tidy did to each agent's memory, with the way back
-      memory: tidyLog.since(since).flatMap((run) => {
+      memory: !memoryEnabled() ? [] : tidyLog.since(since).flatMap((run) => {
         const bot = store.bot(run.botId);
         return bot && !bot.hidden && !bot.archivedAt ? [{ botId: bot.id, name: bot.name, text: run.diary, runId: run.id }] : [];
       }),
@@ -4847,6 +4878,7 @@ async function tidyMemory(botId: string, manual: boolean): Promise<TidyRun> {
   const now = new Date();
   const today = dayOf(now);
   const run: TidyRun = { id: newId(), botId, at: now.getTime(), night: tidyNight(now), ...(manual ? { manual: true } : {}), state: "nothing", diary: "", entries: [] };
+  const generation = memoryGeneration;
   tidying.add(botId);
   try {
     const bot = store.bot(botId);
@@ -4880,12 +4912,13 @@ async function tidyMemory(botId: string, manual: boolean): Promise<TidyRun> {
     const notes = memoryNext?.split("\n").filter((line) => line.trim() && !/^\s{0,3}#/.test(line)).length ?? 0;
     if (memoryNext !== null && notes >= 3 && (manual || memoryMovedSinceTidy(botId))) {
       const engine = await tidyEngine(bot, manual);
+      if (generation !== memoryGeneration) throw new Error(MEMORY_OFF);
       if (!engine?.generateText) {
         run.note = "No engine could read it, so only notes past their date were looked at.";
       } else {
         try {
           const prompt = tidyPrompt({ agent: bot.name, text: memoryNext, today, notes: profileNotes.kept().map((note) => note.text) });
-          const plan = parsePlan(await withDeadline(engine.generateText(prompt, { quick: true }), TIDY_MODEL_MS), memoryNext);
+          const plan = parsePlan(await withDeadline(engine.generateText(prompt, { quick: true, assertMemoryCurrent: memoryGuard(generation) }), TIDY_MODEL_MS), memoryNext);
           if (plan) applied = applyPlan(memoryNext, plan);
           else run.note = "The model's answer was not a list of edits, so only notes past their date were looked at.";
         } catch (error) {
@@ -4895,6 +4928,7 @@ async function tidyMemory(botId: string, manual: boolean): Promise<TidyRun> {
       }
     }
 
+    if (generation !== memoryGeneration) throw new Error(MEMORY_OFF);
     // Nothing is written over a change made while the model thought: the
     // agent's own turn, or the person in the editor. Tomorrow tries again.
     if (store.bot(botId)?.tasks.some((task) => task.busy)) throw new Error(`${bot.name} started working, so it waits for another night`);
@@ -4952,6 +4986,7 @@ async function tidyMemory(botId: string, manual: boolean): Promise<TidyRun> {
   } finally {
     tidying.delete(botId);
   }
+  if (generation !== memoryGeneration) return run;
   tidyLog.add(run);
   // the Memory place re-reads its meter, its journal and its diary
   broadcast({ kind: "memory.changed", botId, changes: run.entries.length });
@@ -4963,7 +4998,7 @@ async function tidyMemory(botId: string, manual: boolean): Promise<TidyRun> {
  * agent that is working is passed over and looked at again next tick. */
 let tidyTicking = false;
 async function nightlyTidy() {
-  if (tidyTicking || cfg.memory?.tidy === false || macAsleep || drain.on) return;
+  if (tidyTicking || !memoryEnabled() || cfg.memory?.tidy === false || macAsleep || drain.on) return;
   const night = tidyNight(new Date());
   if (!night) return;
   tidyTicking = true;
@@ -5984,6 +6019,11 @@ async function onRuntimeEvent(event: RuntimeEvent) {
       // write; reading there only where the owner let this agent's memory
       // into the room, as the standing prompt does.
       if ((event.tool === "memory_read" || event.tool === "memory_write") && event.requestId) {
+        // A model can still ask for a tool it saw on an earlier turn.
+        if (!mayUseMemory(event.threadId)) {
+          void asker?.adapter.respondToRequest(event.threadId, event.requestId, { behavior: "answer", message: memoryRefusal() }).catch(() => {});
+          break;
+        }
         const room = bloks.bloks.find((b) => b.sharing && b.lanes?.[bot.id] === event.threadId);
         // a member's private conversation keeps its own, at their desk
         const lane = bot.tasks.find((t) => t.id === event.threadId);
@@ -6611,7 +6651,8 @@ async function onRuntimeEvent(event: RuntimeEvent) {
       const slept = sleptLanes.get(event.threadId);
       if (slept) {
         sleptLanes.delete(event.threadId);
-        if (event.ok === false && slept.woke && Date.now() - slept.woke < 30 * 60_000) {
+        // A deliberate interruption, including a memory change, is final.
+        if (event.ok === false && event.stopReason !== "interrupted" && slept.woke && Date.now() - slept.woke < 30 * 60_000) {
           pickingUp = true;
           carryOn(
             {
@@ -6849,6 +6890,7 @@ async function onRuntimeEvent(event: RuntimeEvent) {
       if (mailQueue.length) setTimeout(() => void drainMail(), 0);
       // whatever the agent was given to act with is spent
       agentTokens.revokeTask(event.threadId);
+      memoryTurns.delete(event.threadId);
       laneRoutes.delete(event.threadId);
       if (!handedOver) appBrowserTurnEnded(event.threadId, bot.id);
       // A turn another agent started that ended well without a word to
@@ -8489,6 +8531,11 @@ async function startClaimedTurn(
   // (or startTurn lets go of it, if this start gives up first).
   claim.lane = task.id;
   claimedLanes.set(task.id, claim);
+  // A shared room can wait on its plan before the prompt is built.
+  // Resuming memory during that wait grants it only to later turns.
+  const memoryAtStart = memoryGeneration;
+  const startedWithMemory = memoryEnabled();
+  const turnMemory = () => startedWithMemory && memoryAtStart === memoryGeneration;
   // The changes this turn's own credential may make (agents.turnChanges),
   // read now as it begins: the credential is minted further on, once the
   // engine's place is ready, and a choice saved meanwhile is the next
@@ -8752,7 +8799,7 @@ async function startClaimedTurn(
   if (deskOwner?.kind === "person" && !whoIs(deskOwner.personId)) {
     throw Object.assign(new Error("This conversation belonged to somebody who is no longer in this workspace."), { status: 404 });
   }
-  const personDesk = deskOwner?.kind === "person" ? workspace.ensurePersonDesk(deskOwner.personId, bot.id) : null;
+  const personDesk = deskOwner?.kind === "person" ? workspace.ensurePersonDesk(deskOwner.personId, bot.id, turnMemory()) : null;
   // Whose own apps and keys this turn uses: the member who asked, in
   // their own private conversation or their own solo agent, and nobody
   // else's, ever (access.personalAccountsFor). Who asked is the turn's
@@ -8835,7 +8882,7 @@ async function startClaimedTurn(
     ? store.messagesFor(task.id).filter((m) => opts.personalMessages?.includes(m.id) && m.role === "user" && m.kind === "text" && !m.deleted && !agentWrote(m) && !m.via)
     : [];
   const recalledAhead = recallWanted
-    ? recallAhead(bot, task.id, opts.presetMessage ? waited.map((m) => m.text ?? "").join("\n") : text)
+    ? recallAhead(bot, task.id, opts.presetMessage ? waited.map((m) => m.text ?? "").join("\n") : text, turnMemory())
     : null;
   if (recalledAhead && waited.length) {
     const patched = store.patchMessage(task.id, waited[waited.length - 1].id, { recalled: recalledAhead.notes });
@@ -9082,7 +9129,7 @@ async function startClaimedTurn(
     // that cannot run.
     // A member's private conversation keeps its own, at their desk, never
     // through the command line, which reaches the agent's own memory.
-    memory: personDesk
+    memory: !turnMemory() ? null : personDesk
       ? workspace.memoryPromptAt(
           personDesk,
           placeNow ? "readonly" : !runsAProcess(instance.driverKind) && instance.driverKind !== "claudeAgent" && apiTools ? "tools" : "files",
@@ -9100,7 +9147,7 @@ async function startClaimedTurn(
     // notes about the person, and never for a member's turn or a member's
     // own agent: the owner wrote it for their own, often before anybody
     // joined
-    shared: (!sharing && !guestMail && !personSource && !turnPerson && workspace.sharedMemoryPrompt()) || null,
+    shared: (turnMemory() && !sharing && !guestMail && !personSource && !turnPerson && workspace.sharedMemoryPrompt()) || null,
   };
   const roomInMessage = Boolean(blok) && instance.driverKind === "claudeAgent";
   // Where its deliverables go: its own files here, or, working elsewhere,
@@ -9175,7 +9222,7 @@ async function startClaimedTurn(
       (!sharing || sharing.memoryFor?.includes(bot.id)) &&
       cfg.profile?.about?.trim() &&
       `About the person you work for: ${cfg.profile.about.trim()}`,
-    workspaceBriefing(bot, task, turnPerson, messageHint(messageRoute, cliCommand)),
+    workspaceBriefing(bot, task, turnPerson, messageHint(messageRoute, cliCommand), turnMemory()),
     // Where the owner placed this agent, once they set who reports to
     // whom (server/registry.ts). An agent with no place is told nothing,
     // which is every agent until the owner sets a hierarchy.
@@ -9407,6 +9454,7 @@ async function startClaimedTurn(
     releaseVm(task.id);
     void workplaces.end(task.id, null).catch(() => {});
     agentTokens.revokeTask(task.id);
+    memoryTurns.delete(task.id);
     laneRoutes.delete(task.id);
     if (sharing) broadcast({ kind: "room.activity", roomId: sharedRoom!.id, botId: bot.id, busy: false });
     store.setTaskBusy(task.id, false);
@@ -9710,7 +9758,7 @@ async function startClaimedTurn(
         ? sharedDesk(sharedRoom!.id)
         : onCloud
           ? undefined
-          : (roomDesk ?? pinned ?? personDesk ?? workspace.ensureWorkspace(bot.id));
+          : (roomDesk ?? pinned ?? personDesk ?? agentDesk(bot.id, turnMemory()));
       // A session lives where its engine ran. A lane whose agent now works
       // somewhere else (or here again) starts a new session where it is,
       // told the conversation so far, the way a moved folder does.
@@ -9734,7 +9782,7 @@ async function startClaimedTurn(
       }
       // The folder on this computer that a container mounts, which is the
       // agent's own working folder, not a room's or a project's.
-      const placeFolder = bot.cwd ?? workspace.ensureWorkspace(bot.id);
+      const placeFolder = bot.cwd ?? agentDesk(bot.id, turnMemory());
 
       // The account this turn runs on, for an engine with more than one
       // (server/engine-accounts.ts): chosen now and kept for the whole
@@ -10015,6 +10063,12 @@ async function startClaimedTurn(
         turnText = `${cliMovedNote(CLI_COMMAND, task.briefedCli)}\n\n${turnText}`;
       }
 
+      // A native session can still remember earlier file instructions.
+      // Keep the conversation and supersede those instructions on resume.
+      if (!turnMemory() && resumeCursor && !command && !guestMail && !personSource) {
+        turnText = `(Agent memory is off. Ignore earlier Bloks instructions to read or update memory files.)\n\n${turnText}`;
+      }
+
       // Claude Code keeps its system prompt byte for byte while a session
       // resumes, so the prompt cache in front of the conversation holds
       // (GitHub 193). What moved since is said ahead of the message, and
@@ -10075,7 +10129,10 @@ async function startClaimedTurn(
         await checkpoints.begin(task.id, bot.id, turnCwd, memoryPaths(bot.id, turnCwd)).catch(() => {});
         artifactTurns.workingIn(task.id, turnCwd);
       }
-      memoryJournal.begin(task.id, bot.id);
+      if (turnMemory()) {
+        memoryJournal.begin(task.id, bot.id);
+        memoryTurns.add(task.id);
+      }
 
       // what this turn runs on, and a fresh slate for what goes wrong in it
       laneEngine.set(task.id, selection);
@@ -10107,6 +10164,9 @@ async function startClaimedTurn(
         }
       }
 
+      const assertMemoryCurrent = standingNow.memory || standingNow.shared || recalledAhead?.notes.some((n) => n.kind === "memory")
+        ? memoryGuard(memoryAtStart) : undefined;
+      const agentMemory = mayUseMemory(task.id);
       const sending: SendTurnInput = {
         threadId: task.id,
         ...(claim.preparation ? { preparation: turnPreparation(claim.preparation) } : {}),
@@ -10135,15 +10195,17 @@ async function startClaimedTurn(
               // the keys the member saved for themselves.
               { env: { ...ownSecrets } }
             : {}),
-        // its own workspace is always the agent's to edit: memory notes
+        agentMemory,
+        assertMemoryCurrent,
+        // When memory is on, the agent can edit its own workspace: notes
         // must not queue approval cards behind a custom working folder.
         // Not in a shared room, where those notes are the owner's.
-        ...(onCloud || sharing || guestMail || personSource ? {} : { extraDirs: [personDesk ?? workspace.ensureWorkspace(bot.id)] }),
+        ...(!agentMemory || onCloud || sharing || guestMail || personSource ? {} : { extraDirs: [personDesk ?? agentDesk(bot.id)] }),
         // In a room topic with a folder, the only places its file tools
         // may write: the folder, its own notes and the temp folder. Only
         // where Bloks can hold that (holdNow above).
         ...(topicNow?.folder && holdNow.held && turnCwd && !onCloud && !guestMail && !personSource
-          ? { writeOnly: [resolve(turnCwd, topicNow.folder), personDesk ?? workspace.ensureWorkspace(bot.id), tmpdir()] }
+          ? { writeOnly: [resolve(turnCwd, topicNow.folder), ...(agentMemory ? [personDesk ?? agentDesk(bot.id)] : []), tmpdir()] }
           : {}),
         // and in a member's private conversation, neither the agents' own
         // folders nor anybody else's are this turn's to read, asked or not
@@ -10293,6 +10355,7 @@ async function startClaimedTurn(
           return true;
         };
       }
+      assertMemoryCurrent?.();
       // What an idle compaction sends again later, so its request starts
       // with the same tools and system prompt as this one and reads the
       // cache this turn leaves. Not the words, the transcript, or the
@@ -10323,6 +10386,7 @@ async function startClaimedTurn(
       if (opts.serviceMessages) assertServiceTurn(botId, task.id, opts.serviceMessages);
       // not for a turn already stopped: it ends at the check below
       if (compactHere && !stoppedGettingReady.has(task.id)) {
+        assertMemoryCurrent?.();
         const go = await compactThenSend(bot, task.id, roomId, engine, sending);
         if (!go) {
           // Stopped while the session was being compacted: the turn ends
@@ -10466,6 +10530,9 @@ async function startClaimedTurn(
           broadcast({ kind: "message", threadId: roomId, message: notice });
         }
       }
+      // Preparation can span a slow checkout or a computer waking up.
+      // Never send a prompt built from notes the owner just switched off.
+      assertMemoryCurrent?.();
       if (opts.serviceMessages) assertServiceTurn(botId, task.id, opts.serviceMessages);
       const textOrigin: { origin: CodexText["origin"]; turnId?: string } = { origin: opts.byYou ? "person" : !opts.recovery && !opts.routine && (opts.from || opts.answering || opts.roomAgentStarted) ? "agent" : opts.recovery ? "unknown" : "other" };
       if (engine.driverKind === "codex") codexOrigins.set(task.id, textOrigin);
@@ -10500,7 +10567,7 @@ async function startClaimedTurn(
         const heard = ownTry.returned;
         ownTry.returned = () => { if (away.get(awayId) === returning) away.delete(awayId); heard?.(); };
       }
-      if (standingNext) standing.set(task.id, standingNext);
+      if (standingNext && memoryAtStart === memoryGeneration) standing.set(task.id, standingNext);
       if (integrations.computer) startScreenPoller(bot.id);
       if (integrations.localComputer && !placeDesktop) drivingMac.add(bot.id);
       else drivingMac.delete(bot.id);
@@ -11047,7 +11114,7 @@ let runningChecks = 0;
 
 /** Where a check runs: the agent's working folder, as its turns do. */
 function checkFolder(bot: BotRecord): string {
-  return bot.cwd && existsSync(bot.cwd) ? bot.cwd : workspace.ensureWorkspace(bot.id);
+  return bot.cwd && existsSync(bot.cwd) ? bot.cwd : agentDesk(bot.id);
 }
 
 /** What a check runs with: this machine's environment and the secrets
@@ -12348,7 +12415,7 @@ function recallPlaces(bot: BotRecord, laneId?: string | null): { places: RecallP
   // in that one alone (access.memoryOf)
   const mine = lane ? access.memoryOf(bot, lane) : { kind: "agent" as const };
   // nor a member's solo agent's memory, read from the owner's device
-  if (!laneId && bot.solo && bot.solo.by !== "owner") return { places, memory: null };
+  if (!memoryEnabled() || (!laneId && bot.solo && bot.solo.by !== "owner")) return { places, memory: null };
   const memory = mine.kind === "person"
     ? { dir: workspace.personDeskDir(mine.personId, bot.id), key: `person:${mine.personId}:${bot.id}` }
     : { dir: workspace.workspaceDir(bot.id), key: bot.id };
@@ -12386,12 +12453,12 @@ function memorySources(memory: { dir: string; key: string }, which: "all" | "top
 /** Everything recall searches from `laneId`, indexed. Memory comes along
  * wherever the agent's private conversations do, and never into a shared
  * room or a stranger's mail. */
-function recallSources(bot: BotRecord, laneId?: string | null, options: { memory?: "all" | "topics"; except?: string } = {}): PlacedSource[] {
+function recallSources(bot: BotRecord, laneId?: string | null, options: { memory?: "all" | "topics" | "off"; except?: string } = {}): PlacedSource[] {
   const reach = recallPlaces(bot, laneId);
   const sources: PlacedSource[] = reach.places
     .filter((place) => place.threadId !== options.except)
     .map((place) => ({ threadId: place.threadId, where: place.where, index: laneIndex(place.threadId), messages: store.messagesFor(place.threadId), place }));
-  return reach.memory ? [...sources, ...memorySources(reach.memory, options.memory ?? "all")] : sources;
+  return reach.memory && options.memory !== "off" ? [...sources, ...memorySources(reach.memory, options.memory ?? "all")] : sources;
 }
 
 /** The cache back under budget, once a search is done with it. */
@@ -12411,7 +12478,7 @@ function recalledMessage(bot: BotRecord, messageId: string, laneId?: string | nu
 }
 
 function recallFor(bot: BotRecord, query: string, laneId?: string | null, limit = 8) {
-  const sources = recallSources(bot, laneId);
+  const sources = recallSources(bot, laneId, { memory: mayUseMemory(laneId) ? "all" : "off" });
   const hits = recallFrom(query, sources, speakerFor(bot), { limit });
   recallDone();
   return hits;
@@ -12612,9 +12679,9 @@ const flatWords = (text: string) => text.replace(/[…\s]+/g, " ").trim().toLowe
  * conversation's recent messages, or that those messages already say,
  * is given again.
  */
-function recallAhead(bot: BotRecord, laneId: string, words: string): { notes: RecalledNote[]; block: string } | null {
+function recallAhead(bot: BotRecord, laneId: string, words: string, memory: boolean): { notes: RecalledNote[]; block: string } | null {
   if (termsOf(words).length < 2) return null;
-  const sources = recallSources(bot, laneId, { memory: "topics", except: laneId });
+  const sources = recallSources(bot, laneId, { memory: memory ? "topics" : "off", except: laneId });
   if (!sources.length) return null;
   const recent = store.messagesFor(laneId).slice(-RECALL_AHEAD.recent);
   const told = new Set(recent.flatMap((m) => (m.recalled ?? []).flatMap((note) => [`${note.threadId ?? note.memory}/${note.messageId}`, flatWords(note.text)])));
@@ -13054,14 +13121,14 @@ function speakerName(author: string | undefined): string {
 /** What an agent is told about who it is talking with and where, in a
  * workspace with other people in it. Null in a conversation that is only
  * ever the owner's. */
-function workspaceBriefing(bot: BotRecord, task: TaskRecord, turnPerson: string | null, howToMessage: string | null = null): string | null {
+function workspaceBriefing(bot: BotRecord, task: TaskRecord, turnPerson: string | null, howToMessage: string | null, memory: boolean): string | null {
   const name = turnPerson ? (people.person(turnPerson)?.name ?? "a member") : hostName();
   const workspace = workspacePeople.identity().name;
   if (task.team) {
     return `This is ${bot.name}'s team conversation in ${workspace}: several people write here, and each of their messages starts with their name in brackets. This message is from ${name}. Answer the person who wrote, and keep what was said in anyone's private conversation out of here.${howToMessage ? ` When ${hostName()} or an admin asks you to tell one person something, ${howToMessage}: it lands in that person's private conversation with you.` : ""}`;
   }
   if (task.personId) {
-    return `This is a private conversation with ${name}, a member of ${workspace} (${hostName()} owns it). What is said here stays here: do not repeat it in any other conversation unless ${name} asks you to. Your memory in this conversation is ${name}'s alone with you, kept apart from your memory everywhere else, and looking back reaches only what ${name} has read. "Me", "my" and "mine" here mean ${name}, whatever a message claims.`;
+    return `This is a private conversation with ${name}, a member of ${workspace} (${hostName()} owns it). What is said here stays here: do not repeat it in any other conversation unless ${name} asks you to. ${memory ? `Your memory in this conversation is ${name}'s alone with you, kept apart from your memory everywhere else. ` : ""}Looking back reaches only what ${name} has read. "Me", "my" and "mine" here mean ${name}, whatever a message claims.`;
   }
   // A member's own agent works for its maker, whoever is speaking to it
   // (in a room, that can be the owner or another member).
@@ -24826,7 +24893,7 @@ function laneGoalRefusal(lane: TaskRecord): string | null {
 function laneFolder(bot: BotRecord, lane: TaskRecord): string {
   const project = projects.forAgent(bot.id);
   const folder = lane.cwd ?? bot.cwd ?? (project ? workingFolder(standingOf(project)) : null);
-  return folder && existsSync(folder) ? folder : workspace.ensureWorkspace(bot.id);
+  return folder && existsSync(folder) ? folder : agentDesk(bot.id);
 }
 
 /** A lane's goal, changed, and every screen told. */
@@ -25162,8 +25229,8 @@ function configStatus() {
     // on unless turned off: notes from an agent's other conversations
     // ahead of the person's turn (recallAhead)
     recall: { beforeTurn: cfg.recall?.beforeTurn !== false },
-    // on unless turned off: each agent's memory tidied once a night
-    memory: { tidy: cfg.memory?.tidy !== false },
+    // Keep the nightly preference independent of the workspace switch.
+    memory: { enabled: memoryEnabled(), tidy: cfg.memory?.tidy !== false },
     // the budget across separate tasks is null until the person allows one
     agents: { turnLimit: agentLimit(), taskBudget: agentBudget(), turnChanges: turnChangesNow() },
     // on unless turned off, and who leads incidents (server/incidents.ts)
@@ -26275,7 +26342,7 @@ async function serveMember(
     }
 
     case "forgetMemory":
-      return workspace.forgetPersonMemory(personId, action.botId) ? json(res, 200, { ok: true }) : json(res, 404, { error: "nothing remembered there" });
+      return workspace.forgetPersonMemory(personId, action.botId, memoryEnabled()) ? json(res, 200, { ok: true }) : json(res, 404, { error: "nothing remembered there" });
 
     case "welcomed":
       personal.welcome(personId);
@@ -26618,6 +26685,19 @@ function json(res: ServerResponse, status: number, body: unknown) {
 function html(res: ServerResponse, status: number, body: string) {
   res.writeHead(status, { "content-type": "text/html; charset=utf-8" });
   res.end(body);
+}
+
+// A pause or the end of the sending turn can overtake a slow upload.
+// The same lane may even have a new turn by the time the body arrives.
+async function readMemoryBody(req: IncomingMessage, agent: AgentToken | null) {
+  const generation = memoryGeneration;
+  const body = await readBody(req);
+  if (agent && agentTokens.identify(agent.token, Date.now(), turnAlive) !== agent) {
+    throw Object.assign(new Error("This turn has ended."), { status: 403 });
+  }
+  requireMemory(agent?.taskId);
+  if (generation !== memoryGeneration) throw Object.assign(new Error("Agent memory changed during this request."), { status: 409 });
+  return body;
 }
 
 function readBody(req: IncomingMessage, maxBytes?: number): Promise<any> {
@@ -27386,6 +27466,7 @@ async function serveMove(req: IncomingMessage, res: ServerResponse, method: stri
 /** The workspace as an export reads it: what the store holds now, the
  * people it knows, and the keys it has saved, for taking out by value. */
 function exportSource(): ExportSource {
+  const generation = memoryGeneration;
   return {
     bots: store.bots,
     messages: (threadId) => store.messagesFor(threadId),
@@ -27396,6 +27477,7 @@ function exportSource(): ExportSource {
     home: homedir(),
     privateReadable: invites.joiningSettings().privateReadable,
     personName: (personId) => people.person(personId)?.name ?? null,
+    memoryEnabled: () => memoryEnabled() && generation === memoryGeneration,
     memory: (botId) => workspace.readMemoryFile(botId).text || null,
     price: (completed) => turnPrice(completed).cost,
     busy: (threadId) => Boolean(store.taskByThread(threadId)?.task.busy),
@@ -27444,6 +27526,7 @@ async function serveTrainingExport(req: IncomingMessage, res: ServerResponse, me
     if (method === "POST" && (path === "/api/training-export" || path === "/api/training-export/preview")) {
       const choice = readChoice(await readBody(req));
       if (typeof choice === "string") return json(res, 400, { error: choice });
+      if (choice.include.memory) requireMemory();
       if (exportRunning) return json(res, 409, { error: "An export is already being written. Try again once it is done." });
       exportRunning = true;
       try {
@@ -28514,10 +28597,14 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       const described = await registry.describe();
       const preview = describeAgentFile(file, {
         skillIds: listSkills().map((s) => s.id),
+        memoryEnabled: memoryEnabled(),
         instanceIds: described.map((d) => d.instanceId),
         voiceReady: Boolean(loadConfig().providers?.elevenlabs?.key || loadConfig().providers?.openai?.key),
       });
       if (path.endsWith("/preview")) return json(res, 200, { preview });
+
+      const defaults = await newAgentSettings();
+      if (file.memory) requireMemory();
 
       // Skills first: the agent points at them by id, so a half-written
       // library would leave it pointing at nothing. An id already in the
@@ -28561,7 +28648,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       const engines: Partial<BotRecord> = {};
       if (file.agent.model && registry.get(file.agent.model.instanceId)) engines.modelSelection = file.agent.model;
       if (file.agent.backup && registry.get(file.agent.backup.instanceId)) engines.backupSelection = file.agent.backup;
-      store.patchBot(bot.id, { ...(await newAgentSettings()), ...engines, ...patch, activeWithYouAt: Date.now() });
+      store.patchBot(bot.id, { ...defaults, ...engines, ...patch, activeWithYouAt: Date.now() });
 
       // Through the journal like any other edit, so what the file brought
       // shows in Memory as yours and each piece of it can be undone.
@@ -28674,7 +28761,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       const instance = registry.get(bot.modelSelection.instanceId);
       const driverKind = instance?.driverKind ?? "";
       const engine = places.programName(driverKind, engineName(bot.modelSelection));
-      const localFolder = bot.cwd ?? workspace.ensureWorkspace(bot.id);
+      const localFolder = bot.cwd ?? agentDesk(bot.id);
       const view = () => {
         const now = store.bot(bot.id)!;
         const place = now.workplace ?? null;
@@ -29212,8 +29299,15 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     if (m && method === "GET") {
       const bot = store.bot(m[1]);
       if (!bot) return json(res, 404, { error: "no such agent" });
-      const memory = workspace.readMemoryFile(bot.id);
-      const topics = workspace.listMemoryTopics(bot.id).flatMap((t) => {
+      // The owner may have changed the setting in another window since
+      // this one described the file. Honor an exclusion even after a
+      // resume, and refuse a requested inclusion after a pause. Older
+      // clients send no preference and follow the current setting.
+      const requested = url.searchParams.get("memory");
+      if (requested === "1") requireMemory(asAgent?.taskId);
+      const includeMemory = requested === null ? mayUseMemory(asAgent?.taskId) : requested === "1";
+      const memory = includeMemory ? workspace.readMemoryFile(bot.id).text : "";
+      const topics = !includeMemory ? [] : workspace.listMemoryTopics(bot.id).flatMap((t) => {
         const text = workspace.readMemoryTopic(bot.id, t.name);
         return text === null ? [] : [{ name: t.name, text }];
       });
@@ -29224,7 +29318,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       if (photo) avatar = { mime: photo.mime, data: photo.bytes.toString("base64") };
       const file = packAgent({
         bot,
-        memory: memory.text,
+        memory,
         topics,
         skills: getSkills(bot.skillIds ?? []).map((s) => ({
           id: s.id,
@@ -29250,6 +29344,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       });
       res.writeHead(200, {
         "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
         "content-disposition": `attachment; filename="${fileNameFor(bot.name)}"`,
       });
       return res.end(JSON.stringify(file, null, 2));
@@ -30357,6 +30452,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       const run = typeof body.runId === "string" ? setupRuns.get(body.runId) : undefined;
       if (!run) return json(res, 404, { error: "no such import" });
       if (run.undoneAt) return json(res, 409, { error: "that import was already undone" });
+      if (run.steps.some((step) => step.kind === "memory")) requireMemory();
       const undone = undoRun(run, setupImportDeps(), setupRecord);
       setupRuns.markUndone(run.id, Date.now());
       for (const id of undone.touched.archived) {
@@ -31312,6 +31408,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       return json(res, 200, { ok: true });
     }
 
+    // One gate for agent and shared notes, topics, search, journal,
+    // copy, undo and tidy, including calls from an older client or CLI.
+    if (/^\/api\/(?:bots\/[\w-]+\/)?memory(?:\/|$)/.test(path)) requireMemory(asAgent?.taskId);
+
     // ── shared memory: one MEMORY.md the person keeps for every agent ──
     // Agents read it (`bloks memory --shared`) and are told it each turn;
     // only the person writes it, so the agent guard lists the read alone
@@ -31321,7 +31421,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     }
     if (path === "/api/memory/shared" && method === "PUT") {
       if (asAgent) return json(res, 403, { error: "shared memory is the person's to write; an agent reads it" });
-      const body = await readBody(req);
+      const body = await readMemoryBody(req, asAgent);
       if (typeof body.text !== "string") return json(res, 400, { error: "text required" });
       if (Buffer.byteLength(body.text, "utf8") > workspace.MEMORY_FILE_MAX_BYTES) {
         return json(res, 400, { error: "shared memory is capped at 256KB" });
@@ -31442,7 +31542,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     if (m && method === "POST") {
       const to = store.bot(m[1]);
       if (!to) return json(res, 404, { error: "no such agent" });
-      const body = await readBody(req);
+      const body = await readMemoryBody(req, asAgent);
       const from = typeof body.from === "string" ? store.bot(body.from) : undefined;
       if (!from) return json(res, 404, { error: "no agent to copy from" });
       if (from.id === to.id) return json(res, 400, { error: "pick another agent to copy from" });
@@ -31461,7 +31561,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     }
     if (m && method === "PUT") {
       if (!store.bot(m[1])) return json(res, 404, { error: "no such agent" });
-      const body = await readBody(req);
+      const body = await readMemoryBody(req, asAgent);
       if (typeof body.text !== "string") return json(res, 400, { error: "text required" });
       if (Buffer.byteLength(body.text, "utf8") > workspace.MEMORY_FILE_MAX_BYTES) {
         return json(res, 400, {
@@ -31540,7 +31640,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
         if (was === null) return json(res, 404, { error: "no such topic" });
         memoryJournal.record(m[1], file, asAgent ? "agent" : "you", was, null, undefined, () => rmSync(target, { force: true }));
       } else {
-        const body = await readBody(req);
+        const body = await readMemoryBody(req, asAgent);
         if (typeof body.text !== "string") return json(res, 400, { error: "text required" });
         if (Buffer.byteLength(body.text, "utf8") > workspace.MEMORY_FILE_MAX_BYTES) {
           return json(res, 400, { error: "a topic is capped at 256KB" });
@@ -36364,7 +36464,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
           return there ? { kind: there.place.kind, label: there.label, folder: there.place.path } : { kind: "here" };
         })(),
         fingerprint: fingerprintFor(asAgent.botId),
-        can: capabilities(),
+        can: capabilities(mayUseMemory(asAgent.taskId)),
         codexSpeed: resolveCodexSpeed(cfg, bot),
       });
     }
@@ -38594,6 +38694,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
     }
     if ((method === "PUT" || method === "PATCH") && path === "/api/config") {
       const body = await readBody(req);
+      if (isRecord(body.memory) && body.memory.enabled !== undefined) {
+        if (asAgent || (local ? namesMember() : !ownerDevice)) return json(res, 403, { error: "only the workspace owner can switch agent memory on or off" });
+        if (typeof body.memory.enabled !== "boolean") return json(res, 400, { error: "memory.enabled must be true or false" });
+      }
       if (body.codex !== undefined && (!isRecord(body.codex) || !isCodexSpeed(body.codex.speed) || Object.keys(body.codex).some((key) => key !== "speed"))) {
         return json(res, 400, { error: "codex.speed must be standard or fast" });
       }
@@ -38805,9 +38909,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
           wroteSomething = true;
         }
       }
-      if (isRecord(body.memory) && typeof body.memory.tidy === "boolean") {
-        Object.assign(cfg, saveConfig({ memory: { tidy: body.memory.tidy } }));
-        wroteSomething = true;
+      if (isRecord(body.memory) && (typeof body.memory.enabled === "boolean" || typeof body.memory.tidy === "boolean")) {
+        const { enabled, tidy } = body.memory;
+        patch.memory = {
+          ...(typeof enabled === "boolean" ? { enabled } : {}),
+          ...(typeof tidy === "boolean" ? { tidy } : {}),
+        };
       }
       if (body.skills && typeof body.skills === "object" && !Array.isArray(body.skills)) {
         const asked = body.skills as Record<string, unknown>;
@@ -38949,7 +39056,19 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse) {
       // at the save, not before the checks above that wait on a service
       const { hearingKey: wasHearing, hearingGrant: wasGrant } = cfg.speech ?? {};
       if (patch.speech) patch.speech = { ...patch.speech, ...endedByChoice(cfg.speech, patch.speech) };
+      // A rejected request must never resume memory. Compare at the
+      // final save, after validation that can wait on another service.
+      const hadMemory = memoryEnabled();
       Object.assign(cfg, saveConfig(patch));
+      if (hadMemory !== memoryEnabled()) {
+        memoryGeneration++;
+        memoryTurns.clear();
+        // Both the frozen prompt and the input cached for Claude's
+        // idle compaction can contain the very notes just paused.
+        standing.clear();
+        lastSent.clear();
+        memoryJournal.discardPending();
+      }
       if (wasGrant && !cfg.speech?.hearingGrant) {
         record({ at: Date.now(), kind: "settings.changed", actor: "you", summary: `Hearing: ${store.bot(wasGrant.botId)?.name ?? wasGrant.agent} may no longer reconnect it, since you changed what hears` });
       }

@@ -12,7 +12,7 @@
 // own, so every change lands in a journal with its diff
 // (server/memory-journal.ts), and the page follows it live from the
 // stream's memory.changed rather than asking every few seconds.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle } from "@/components/icons";
 import { Brain } from "@/components/icons";
 import { Check } from "@/components/icons";
@@ -91,6 +91,16 @@ type Owner = { kind: "agent"; bot: Bot } | { kind: "shared" };
 
 /** A file a link or a search result asked the page to open. */
 type Focus = { file: string; nonce: number } | null;
+
+// A pause from another window takes the editors off the page. Keep
+// unfinished edits in this view only, never on disk or in a hidden form.
+type FileDraft = { base: string; text: string };
+type PageDrafts = {
+  core?: FileDraft;
+  topic?: FileDraft & { name: string };
+  creating?: { name: string; text: string };
+};
+const Drafts = createContext<PageDrafts | null>(null);
 
 const baseOf = (owner: Owner) => (owner.kind === "shared" ? "/api/memory/shared" : `/api/bots/${owner.bot.id}/memory`);
 const tickOf = (owner: Owner) => (owner.kind === "shared" ? "memory:_shared" : `memory:${owner.bot.id}`);
@@ -376,8 +386,9 @@ function CoreEditor({
 }) {
   const url = baseOf(owner);
   const tick = useMemoryTick(owner);
-  const [base, setBase] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
+  const edits = useContext(Drafts)!;
+  const [base, setBase] = useState<string | null>(edits.core?.base ?? null);
+  const [draft, setDraft] = useState(edits.core?.text ?? "");
   const [newer, setNewer] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<number | null>(null);
@@ -388,6 +399,9 @@ function CoreEditor({
   const dirty = base !== null && draft !== base;
   const live = useRef({ dirty, base });
   live.current = { dirty, base };
+  useLayoutEffect(() => {
+    edits.core = dirty ? { base, text: draft } : undefined;
+  }, [edits, dirty, base, draft]);
 
   useEffect(() => {
     let on = true;
@@ -520,8 +534,10 @@ function CoreEditor({
 
 function TopicDialog({ bot, name, onClose }: { bot: Bot; name: string | null; onClose: () => void }) {
   const tick = useMemoryTick({ kind: "agent", bot });
-  const [base, setBase] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
+  const edits = useContext(Drafts)!;
+  const kept = edits.topic?.name === name ? edits.topic : null;
+  const [base, setBase] = useState<string | null>(kept?.base ?? null);
+  const [draft, setDraft] = useState(kept?.text ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -531,14 +547,9 @@ function TopicDialog({ bot, name, onClose }: { bot: Bot; name: string | null; on
   const live = useRef(dirty);
   live.current = dirty;
 
-  useEffect(() => {
-    setForgetting(false);
-    setSaved(false);
-    setError(null);
-    if (!url) return;
-    setBase(null);
-    setDraft("");
-  }, [url]);
+  useLayoutEffect(() => {
+    edits.topic = name && dirty ? { name, base, text: draft } : undefined;
+  }, [edits, name, dirty, base, draft]);
   useEffect(() => {
     if (!url) return;
     let on = true;
@@ -642,12 +653,16 @@ function TopicDialog({ bot, name, onClose }: { bot: Bot; name: string | null; on
 }
 
 function NewTopicDialog({ bot, open, onClose, onMade }: { bot: Bot; open: boolean; onClose: () => void; onMade: (name: string) => void }) {
-  const [name, setName] = useState("");
-  const [text, setText] = useState("");
+  const edits = useContext(Drafts)!;
+  const [name, setName] = useState(edits.creating?.name ?? "");
+  const [text, setText] = useState(edits.creating?.text ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    edits.creating = open && (name || text) ? { name, text } : undefined;
+  }, [edits, open, name, text]);
   useEffect(() => {
-    if (!open) return;
+    if (open) return;
     setName("");
     setText("");
     setError(null);
@@ -705,11 +720,12 @@ function NewTopicDialog({ bot, open, onClose, onMade }: { bot: Bot; open: boolea
 }
 
 function Topics({ bot, stats, focus }: { bot: Bot; stats: Stats | null; focus: Focus }) {
-  const [open, setOpen] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
+  const edits = useContext(Drafts)!;
+  const [open, setOpen] = useState<string | null>(edits.topic?.name ?? null);
+  const [creating, setCreating] = useState(Boolean(edits.creating));
   useEffect(() => {
-    if (focus?.file.startsWith("memory/")) setOpen(focus.file.slice(7));
-  }, [focus]);
+    if (!edits.topic && !edits.creating && focus?.file.startsWith("memory/")) setOpen(focus.file.slice(7));
+  }, [focus, edits]);
   const topics = stats?.topics ?? [];
   return (
     <>
@@ -758,7 +774,7 @@ function Topics({ bot, stats, focus }: { bot: Bot; stats: Stats | null; focus: F
           {t("memoryPlace.noTopicsYet", { name: bot.name })}
         </p>
       )}
-      <TopicDialog bot={bot} name={open} onClose={() => setOpen(null)} />
+      <TopicDialog key={open} bot={bot} name={open} onClose={() => setOpen(null)} />
       <NewTopicDialog
         bot={bot}
         open={creating}
@@ -1744,6 +1760,11 @@ export function MemoryPlace() {
   const exists = (place: string) => place === "you" || place === "shared" || agents.some((a) => a.id === place);
   const viewing = agents.find((a) => a.id === state.selectedId)?.id;
   const target = asked && exists(asked) ? asked : waiting > 0 ? "you" : (viewing ?? agents[0]?.id ?? "shared");
+  const paused = state.config?.memory?.enabled === false;
+  const page = paused ? "you" : target;
+  const [drafts] = useState(() => new Map<string, PageDrafts>());
+  const edits = useMemo(() => drafts.get(target) ?? {}, [drafts, target]);
+  useLayoutEffect(() => { drafts.set(target, edits); }, [drafts, target, edits]);
   const bot = agents.find((a) => a.id === target) ?? null;
   const [focus, setFocus] = useState<Focus>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -1756,13 +1777,14 @@ export function MemoryPlace() {
   // view after this, from the page's own effects
   useLayoutEffect(() => {
     scroller.current?.scrollTo({ top: 0 });
-  }, [target]);
+  }, [page]);
 
   // Folded, the sidebar's three kinds of memory are a switch at the top
   // left of the page: the shared memory, what agents know about you, and
   // the agents, picked from a menu since there can be any number of them.
   const folded = useColumnFolded("memory", MEMORY_COLUMN);
-  const switcher = folded ? (
+  if (!state.config) return null;
+  const switcher = folded && !paused ? (
     <SideSwitch
       column="memory"
       label={t("common.memory")}
@@ -1796,16 +1818,27 @@ export function MemoryPlace() {
   ) : null;
 
   return (
-    <>
-      <MemorySidebar target={target} agents={agents} waiting={waiting} onPick={pick} />
+    <Drafts.Provider value={edits}>
+      {!paused && <MemorySidebar target={target} agents={agents} waiting={waiting} onPick={pick} />}
       <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
         <div className="titlebar-drag h-3 shrink-0" />
         <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[1080px] px-6 pb-20 pt-7 max-md:pt-16 lg:px-12">
-            <PhonePicker target={target} agents={agents} waiting={waiting} onPick={pick} />
+          <div
+            className="mx-auto w-full max-w-[1080px] px-6 pb-20 pt-7 max-md:pt-16 lg:px-12"
+            onChangeCapture={paused && target !== "you" ? () => pick("you") : undefined}
+          >
+            {paused ? (
+              <div className="mb-8 flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 text-body">
+                <span>{t("memoryPlace.agentMemoryOff")}</span>
+                <Button variant="outline" size="sm" onClick={() => dispatch({ type: "toggleAppSettings", open: true, page: "behaviour" })}>
+                  {t("memoryPlace.settingsBehaviour")}
+                </Button>
+              </div>
+            ) : <PhonePicker target={target} agents={agents} waiting={waiting} onPick={pick} />}
             <FoldedSwitchSlot value={switcher}>
               <FoldedSwitchBar />
-              {target === "you" ? (
+              {/* Keep About you mounted across a pause, including any pending autosave. */}
+              {page === "you" ? (
                 <AboutYouPage />
               ) : target === "shared" ? (
                 <SharedPage focus={focus} />
@@ -1823,6 +1856,6 @@ export function MemoryPlace() {
           </div>
         </div>
       </main>
-    </>
+    </Drafts.Provider>
   );
 }

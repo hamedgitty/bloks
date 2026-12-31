@@ -3168,6 +3168,8 @@ export interface ImportDeps {
   engine(engine: Engine): { instanceId: string; model: string } | null;
   setInstructions(botId: string, text: string): void;
   /** null when the file is not there; throws when it cannot be read. */
+  /** Check before creating an agent whose notes could not be saved. */
+  requireMemory?(): void;
   readMemory(botId: string, file: string): string | null;
   /** Through the memory journal, so it can be undone. */
   writeMemory(botId: string, file: string, before: string | null, after: string): void;
@@ -3711,6 +3713,7 @@ export async function applyImport(scan: Scan, picks: unknown, deps: ImportDeps, 
           break;
         }
         case "memory": {
+          deps.requireMemory?.();
           const botId = agentFor(pick, item);
           const file = item.topic ? `memory/${item.topic}` : "MEMORY.md";
           const block = item.topic ? item.text : `## From ${sourceName}: ${item.title}\n\n${item.text}`;
@@ -4017,6 +4020,7 @@ function importAgent(
   }
 
   const long = a.instructions.length > MAX_DESCRIPTION_CHARS;
+  if (long) deps.requireMemory?.();
   const heading = `Instructions from ${source.name}`;
   const settings: Partial<AgentSettings> = {
     title: a.title,

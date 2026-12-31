@@ -190,6 +190,7 @@ export const SETTINGS_PAGE_INDEX = [] = [
     rows: [
       "settingsPages.behaviour.row.suggestSkills",
       "settingsPages.behaviour.row.bringUpOtherConversations",
+      "settingsPages.behaviour.row.useAgentMemory",
       "settingsPages.behaviour.row.tidyMemoryEveryNight",
       "settingsPages.behaviour.row.messagesWhileAnAgentWorks",
       "settingsPages.behaviour.row.agentToAgentLimit",

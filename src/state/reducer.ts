@@ -656,7 +656,7 @@ export interface ConfigStatus {
    * your turn. On unless turned off. */
   recall?: { beforeTurn: boolean };
   /** Each agent's memory tidied once a night; on unless turned off. */
-  memory?: { tidy: boolean };
+  memory?: { enabled?: boolean; tidy: boolean };
   /** Agents' turn limit, 1 to 50, the turns in a row the person allows
    * across separate tasks, or null for none (server/agent-chain.ts), and
    * the changes one turn of the owner's own agents may make, 12 or 24

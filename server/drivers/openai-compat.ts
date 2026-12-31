@@ -24,7 +24,7 @@ import type {
   FrozenPreparation,
 } from "../contracts.ts";
 import { callMcpTool, listMcpTools, type McpAccess } from "../composio.ts";
-import { newEventId, newId } from "../contracts.ts";
+import { MemoryChanged, newEventId, newId } from "../contracts.ts";
 import { sendableHeaders, type ProviderSpec } from "../providers.ts";
 import { CREDITS_KIND, CreditsEmpty, EMPTY_WORDS, serviceWords, type CompatAccess } from "../credits.ts";
 import { tagHeaders, type CallTags } from "../bloks-ai.ts";
@@ -768,18 +768,21 @@ export function openAiCompatDriver(spec: ProviderSpec, access?: CompatAccess): P
       const send = async (url: string, init: RequestInit, tags?: CallTags, makeBody?: () => string): Promise<Response> => {
         await credential();
         const extra = access ? tagHeaders(tags) : {};
-        const made = makeBody ? { ...init, body: makeBody() } : init;
         // fetch drops the key when a redirect crosses to another host, but
         // keeps headers of the endpoint's own, which are kept like keys:
         // with any of those, a redirect is refused rather than followed
-        const request: RequestInit = Object.keys(config.headers ?? {}).length ? { ...made, redirect: "error" } : made;
-        let res = await fetch(url, { ...request, headers: { ...headers(), ...extra } });
+        const submit = () => {
+          const made = makeBody ? { ...init, body: makeBody() } : init;
+          const request: RequestInit = Object.keys(config.headers ?? {}).length ? { ...made, redirect: "error" } : made;
+          return fetch(url, { ...request, headers: { ...headers(), ...extra } });
+        };
+        let res = await submit();
         if (res.status === 401 && access) {
           const fresh = await access.refresh(apiKey);
           if (fresh && fresh !== apiKey) {
             await res.body?.cancel().catch(() => {});
             apiKey = fresh;
-            res = await fetch(url, { ...request, headers: { ...headers(), ...extra } });
+            res = await submit();
           }
         }
         if (res.status === 402 && access) {
@@ -888,7 +891,7 @@ export function openAiCompatDriver(spec: ProviderSpec, access?: CompatAccess): P
       const complete = async (
         messages: Array<{ role: string; content: string | ReturnType<typeof withImages> }>,
         model: string,
-        opts: { stream: boolean; signal?: AbortSignal; onDelta?: (d: string) => void; tags?: CallTags; boundary?: { before: () => void; accepted: () => void }; effort?: Effort },
+        opts: { stream: boolean; signal?: AbortSignal; onDelta?: (d: string) => void; tags?: CallTags; boundary?: { before: () => void; accepted?: () => void }; effort?: Effort },
       ): Promise<{ text: string; usage: Usage | null }> => {
         const thinking = opts.effort ? { reasoning_effort: opts.effort } : {};
         const res = await send(`${config.url}/chat/completions`, {
@@ -903,7 +906,7 @@ export function openAiCompatDriver(spec: ProviderSpec, access?: CompatAccess): P
         }
         if (!opts.stream) {
           const json: any = await res.json();
-          if (Array.isArray(json?.choices)) opts.boundary?.accepted();
+          if (Array.isArray(json?.choices)) opts.boundary?.accepted?.();
           return { text: json.choices?.[0]?.message?.content ?? "", usage: readUsage(json.usage, priced) };
         }
         let text = "";
@@ -956,7 +959,7 @@ export function openAiCompatDriver(spec: ProviderSpec, access?: CompatAccess): P
             }
             // some gateways surface provider failures inside the stream
             if (chunk.error) throw new Error(scrubbed(String(chunk.error.message ?? chunk.error)).slice(0, 200));
-            if (Array.isArray(chunk.choices) || chunk.usage) opts.boundary?.accepted();
+            if (Array.isArray(chunk.choices) || chunk.usage) opts.boundary?.accepted?.();
             const delta = chunk.choices?.[0]?.delta?.content;
             if (delta) {
               text += delta;
@@ -1063,7 +1066,10 @@ export function openAiCompatDriver(spec: ProviderSpec, access?: CompatAccess): P
       ) => {
         const computer = turn.integrations?.computer;
         const sandbox = turn.integrations?.sandbox;
-        const tools = toolSchemas(Boolean(computer), Boolean(sandbox));
+        const schemas = toolSchemas(Boolean(computer), Boolean(sandbox));
+        const tools = turn.agentMemory === false
+          ? schemas.filter((t) => t.function.name !== "memory_read" && t.function.name !== "memory_write")
+          : schemas;
         if (turn.routesTopics) tools.push(MOVE_TO_TOPIC);
         if (turn.reply) tools.push({ type: "function", function: { name: PERSON_REPLY_TOOL.name, description: PERSON_REPLY_TOOL.description, parameters: PERSON_REPLY_TOOL.inputSchema } });
         // The connectors, as callable tools rather than a rumor. The CLI
@@ -1097,7 +1103,7 @@ export function openAiCompatDriver(spec: ProviderSpec, access?: CompatAccess): P
         let usageTotal = { input: 0, output: 0 };
 
         for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-          const { message, usage } = await completeRaw(messages, model, tools, signal, turn.tags, round === 0 ? boundary : undefined, effort);
+          const { message, usage } = await completeRaw(messages, model, tools, signal, turn.tags, boundary, effort);
           if (usage) {
             usageTotal = { input: usageTotal.input + usage.input, output: usageTotal.output + usage.output };
             addPrice(spent, usage);
@@ -1123,6 +1129,8 @@ export function openAiCompatDriver(spec: ProviderSpec, access?: CompatAccess): P
 
           messages.push(message);
           for (const call of calls) {
+            // A previous call in this batch may have waited on a person.
+            turn.assertMemoryCurrent?.();
             const name = call.function?.name ?? "tool";
             let args: any = {};
             let parsed = true;
@@ -1353,9 +1361,15 @@ export function openAiCompatDriver(spec: ProviderSpec, access?: CompatAccess): P
           { role: "user", content: sees ? withImages(turn.text, turn.images) : turn.text },
         ];
         let prepared: ReturnType<FrozenPreparation["commit"]> | undefined;
+        let started = false;
         let confirmed = false;
         const boundary = {
           before() {
+            // Recheck every request, including tool results and a retry
+            // after refreshing credentials. Prepare the user message once.
+            turn.assertMemoryCurrent?.();
+            if (started) return;
+            started = true;
             prepared = turn.preparation?.freeze().commit();
             if (prepared?.text) {
               const words = `${turn.text}\n\n${prepared.text}`;
@@ -1452,7 +1466,7 @@ export function openAiCompatDriver(spec: ProviderSpec, access?: CompatAccess): P
               ...base(threadId, turnId),
               type: "turn.completed",
               ok: false,
-              stopReason: aborted ? "interrupted" : "error",
+              stopReason: aborted || e instanceof MemoryChanged ? "interrupted" : "error",
               cost: priceOf(spent),
               ...unpriced(),
             });
@@ -1541,9 +1555,10 @@ export function openAiCompatDriver(spec: ProviderSpec, access?: CompatAccess): P
         },
         // A one-shot is Bloks' own bookkeeping (a summary, a tidy, a title)
         // unless the caller says somebody is waiting on it.
-        generateText: async (prompt: string, options?: { work?: CallTags["work"] }) => {
+        generateText: async (prompt, options) => {
           const { text } = await complete([{ role: "user", content: prompt }], spec.small || models.default, {
             stream: false,
+            boundary: options?.assertMemoryCurrent && { before: options.assertMemoryCurrent },
             tags: { work: options?.work ?? "automation" },
           });
           return text;

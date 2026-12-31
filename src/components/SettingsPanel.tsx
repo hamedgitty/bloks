@@ -500,7 +500,7 @@ export function AgentSettingsPage({ bot }: { bot: Bot }) {
               </Section>
 
               <Section id="memory" title={t("common.memory")}>
-                <MemorySummary bot={bot} />
+                {state.config && state.config.memory?.enabled !== false && <MemorySummary bot={bot} />}
                 <Group>
                   <RecallRow bot={bot} patch={patch} />
                 </Group>
@@ -541,7 +541,7 @@ export function AgentSettingsPage({ bot }: { bot: Bot }) {
               <Section id="export" title={t("settingsPanel.signatureAndExport")}>
                 <Group>
                   <SignatureRow bot={bot} />
-                  <ExportRow bot={bot} />
+                  {state.config && <ExportRow bot={bot} memory={state.config.memory?.enabled !== false} />}
                 </Group>
               </Section>
 
@@ -1632,7 +1632,7 @@ function SignatureRow({ bot }: { bot: Bot }) {
 /** An agent as a file. What leaves is the agent: who it is, the skills it
  * carries and what it has learned. Its conversations stay here, because
  * they belong to this workspace rather than to the agent. */
-function ExportRow({ bot }: { bot: Bot }) {
+function ExportRow({ bot, memory }: { bot: Bot; memory: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1640,7 +1640,7 @@ function ExportRow({ bot }: { bot: Bot }) {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/bots/${bot.id}/export`);
+      const res = await fetch(`/api/bots/${bot.id}/export?memory=${memory ? "1" : "0"}`);
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? t("settingsPanel.exportFailed"));
       // the filename the server chose, so what lands on disk is what the
       // server says it is rather than something guessed here
@@ -1661,7 +1661,7 @@ function ExportRow({ bot }: { bot: Bot }) {
   return (
     <SettingRow
       label={bot.name ? t("settingsPanel.takeWithYou", { name: bot.name }) : t("settingsPanel.takeItWithYou")}
-      description={t("settingsPanel.oneFileWithItsRole")}
+      description={memory ? t("settingsPanel.oneFileWithItsRole") : t("settingsPanel.exportWithoutMemory")}
       control={
         <Button variant="secondary" size="sm" disabled={busy} onClick={save}>
           <Download size={13} />

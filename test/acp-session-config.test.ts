@@ -7,6 +7,7 @@ import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { ACP_SPECS, acpDriver } from "../server/drivers/acp.ts";
+import { MemoryChanged } from "../server/contracts.ts";
 import { widenPath } from "../server/path.ts";
 
 // How a turn chooses the model and the approval mode. pi-acp 0.0.34
@@ -91,7 +92,7 @@ async function withAgent(agent: Agent, fn: (received: () => any[]) => Promise<vo
     }
 }
 
-async function runTurn(opts: { model?: string; fullAuto?: boolean; preparation?: import("../server/contracts.ts").TurnPreparation }) {
+async function runTurn(opts: { model?: string; fullAuto?: boolean; preparation?: import("../server/contracts.ts").TurnPreparation; assertMemoryCurrent?: () => void }) {
     const spec = ACP_SPECS.find((s) => s.kind === "pi")!;
     const inst = await acpDriver(spec).create({
         instanceId: "pi",
@@ -103,7 +104,7 @@ async function runTurn(opts: { model?: string; fullAuto?: boolean; preparation?:
     await inst.catalogReady;
     const events: any[] = [];
     inst.adapter.onEvent((e) => events.push(e));
-    await inst.adapter.sendTurn({ threadId: "t1", text: "hello", model: opts.model, ...(opts.preparation ? { preparation: opts.preparation } : {}) });
+    await inst.adapter.sendTurn({ threadId: "t1", text: "hello", model: opts.model, preparation: opts.preparation, assertMemoryCurrent: opts.assertMemoryCurrent });
     for (let i = 0; i < 50 && !events.some((e) => e.type === "turn.completed"); i++) {
         await new Promise((r) => setTimeout(r, 100));
     }
@@ -112,6 +113,16 @@ async function runTurn(opts: { model?: string; fullAuto?: boolean; preparation?:
 }
 
 const methods = (received: any[]) => received.map((m) => m.method);
+
+test("ACP checks memory again after opening a session", async () => {
+    await withAgent({ session: { models: MODELS } }, async (received) => {
+        const { events } = await runTurn({ assertMemoryCurrent: () => {
+            if (methods(received()).includes("session/new")) throw new MemoryChanged();
+        } });
+        assert.ok(!methods(received()).includes("session/prompt"));
+        assert.equal(events.find(e => e.type === "turn.completed")?.stopReason, "interrupted");
+    });
+});
 
 test("an ACP turn includes additions before session/prompt and keeps next-turn fallback", async () => {
     const outcomes: string[] = [];

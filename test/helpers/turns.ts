@@ -30,6 +30,8 @@ export async function fakeProvider(t: { after: (fn: () => unknown) => void }) {
     answerAtOnce: false,
     /** A turn whose body has this in it gets a question back, once. */
     askOn: "",
+    /** Optional calls in the same response, waiting behind the question. */
+    afterAsk: [] as Array<{ id: string; type: "function"; function: { name: string; arguments: string } }>,
     /** Asked to summarise a conversation (a fold), answer like any other
      * call; or fail, so the fold changes nothing; or hold it in `folds`
      * until the test lets it go, and then fail. A fold failed or held is
@@ -66,6 +68,7 @@ export async function fakeProvider(t: { after: (fn: () => unknown) => void }) {
                       type: "function",
                       function: { name: "ask_user", arguments: JSON.stringify({ question: "Ship it?", choices: ["Yes", "No"] }) },
                     },
+                    ...state.afterAsk,
                   ],
                 },
               },

@@ -8,7 +8,7 @@
 // and that a shortened record says so.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -249,6 +249,16 @@ test("a member's private conversation comes in only when reading them is on and 
   const ticked = await runExport(source, choose({ include: { memberPrivate: true } }));
   assert.equal(ticked.summary.records, 4);
   assert.ok(ticked.summary.warnings.some((w) => /ask them before you share it/.test(w)));
+});
+
+test("pausing memory during a disk export stops it and removes the partial file", async (t) => {
+  const { dir, data, source } = workspace(t);
+  const out = join(dir, "paused.jsonl");
+  const running = runExport(source, choose({ include: { memory: true } }), { out });
+  // The export has the settings it started with and is reading transcripts.
+  writeFileSync(join(data, "config.json"), JSON.stringify({ memory: { enabled: false } }));
+  await assert.rejects(running, /memory is turned off/i);
+  assert.ok(!existsSync(out) && !existsSync(`${out}.partial`));
 });
 
 test("descriptions and memory are left out unless asked for", async (t) => {

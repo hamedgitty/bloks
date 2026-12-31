@@ -235,6 +235,14 @@ export interface TurnPreparation {
   unavailable(): void;
 }
 
+/** A workspace setting interrupted the turn. Retrying an engine error
+ * would repeat the user's request without the answer to a pending tool. */
+export class MemoryChanged extends Error {
+  constructor() {
+    super("Agent memory changed during this turn. Please send your message again.");
+  }
+}
+
 export interface SendTurnInput {
   /** The owner or an admin started this turn in a team conversation or a
    * room, so the agent may message one person privately on their behalf
@@ -364,6 +372,11 @@ export interface SendTurnInput {
    * harness grants its own workspace (memory lives there) so an agent
    * with a custom working folder can still keep notes. */
   extraDirs?: string[];
+  /** Offer the built-in tools for agent memory unless the workspace
+   * has switched it off. Searching conversations is independent. */
+  agentMemory?: boolean;
+  /** Check again before resending a prompt after a tool call or retry. */
+  assertMemoryCurrent?: () => void;
   /** Folders this turn's file tools may not read or change, even with a
    * yes: in a member's private conversation, the agent's own workspace
    * and every other person's folder (GitHub 431). A driver whose engine
@@ -684,7 +697,7 @@ export interface ProviderInstance {
    * `quick` is for an answer someone is waiting on as they type: the
    * engine skips any thinking it would do before writing, which it may
    * ignore when it has none to skip. */
-  generateText?(prompt: string, options?: { quick?: boolean; work?: import("./bloks-ai.ts").WorkTag }): Promise<string>;
+  generateText?(prompt: string, options?: { quick?: boolean; work?: import("./bloks-ai.ts").WorkTag; assertMemoryCurrent?: () => void }): Promise<string>;
   /** Whether generateText runs on a model its provider names as small and
    * cheap, rather than the engine's main one. What a decision made on
    * every message is allowed to use (server/delivery.ts); a slower or

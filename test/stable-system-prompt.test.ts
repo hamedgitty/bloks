@@ -120,6 +120,25 @@ test("a memory change between resumed turns leaves the system prompt alone and i
   assert.equal(third.message, "Once more.");
 });
 
+test("pausing memory drops the cached agent and shared notes without resetting the conversation", async (t) => {
+  const s = await setup(t);
+  const put = (path: string, value: unknown) => s.h.json(path, { method: "PUT", body: JSON.stringify(value) });
+  s.remember("- SAVED_AGENT_LINE\n");
+  await put("/api/memory/shared", { text: "SAVED_SHARED_LINE" });
+  const first = await s.turn("Hello.");
+  assert.match(first.persona, /SAVED_AGENT_LINE/);
+  assert.match(first.persona, /SAVED_SHARED_LINE/);
+
+  await put("/api/config", { memory: { enabled: false } });
+  const next = await s.turn("Carry on.");
+  assert.ok(next.argv.includes("--resume"));
+  assert.doesNotMatch(next.persona + next.message, /SAVED_AGENT_LINE|SAVED_SHARED_LINE|You keep persistent memory/);
+  assert.match(next.message, /Agent memory is off/);
+
+  await put("/api/config", { memory: { enabled: true } });
+  assert.match((await s.turn("And now?")).persona, /SAVED_AGENT_LINE/);
+});
+
 test("a kept note about the person is told in the message, not the system prompt", async (t) => {
   const s = await setup(t);
   const first = await s.turn("Hello.");

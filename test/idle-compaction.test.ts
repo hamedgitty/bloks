@@ -209,6 +209,30 @@ test("a quiet Claude Code lane is compacted without a word in the person's name,
   assert.equal(runs().filter((r) => r.said === "/compact").length, 2);
 });
 
+test("pausing memory drops the prompt cached for idle compaction", async (t) => {
+  const home = fakeClaudeHome(10);
+  const h = await startHarness({ HOME: home, BLOKS_IDLE_CACHE_MS: "8000" });
+  t.after(async () => {
+    await h.stop();
+    rmSync(home, { recursive: true, force: true });
+  });
+  const turn = async (name: string) => {
+    const { bot } = await h.json("/api/bots", { method: "POST", body: JSON.stringify({ name }) });
+    const path = `/api/bots/${bot.id}`;
+    await h.fetch(path, { method: "PATCH", body: JSON.stringify({ modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } }) });
+    await h.fetch(`${path}/messages`, { method: "POST", body: JSON.stringify({ text: name }) });
+    const messages = async () => (await h.json(`${path}/messages?limit=100`)).messages as any[];
+    assert.ok(await waitFor(async () => (await messages()).some((m) => m.text?.startsWith("Reply "))));
+    return messages;
+  };
+  const before = await turn("Ivy");
+  await h.json("/api/config", { method: "PUT", body: JSON.stringify({ memory: { enabled: false } }) });
+  // The later lane reaching the same window proves the idle sweep ran.
+  const after = await turn("Jo");
+  assert.ok(await waitFor(async () => (await after()).some((m) => m.compaction?.idle)));
+  assert.equal((await before()).some((m) => m.compaction?.idle), false);
+});
+
 test("an idle compaction cut off by a restart is dropped, not picked up", async (t) => {
   // long enough to still be running when the server goes
   const home = fakeClaudeHome(20_000);

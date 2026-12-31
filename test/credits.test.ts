@@ -17,7 +17,7 @@ import {
   type CompatAccess,
 } from "../server/credits.ts";
 import { openAiCompatDriver } from "../server/drivers/openai-compat.ts";
-import type { RuntimeEvent } from "../server/contracts.ts";
+import { MemoryChanged, type RuntimeEvent } from "../server/contracts.ts";
 import { readAiBalance } from "../server/bloks-ai.ts";
 import { startFakeCredits, UPSTREAM_MODEL, type FakeCredits } from "./helpers/fake-credits.ts";
 
@@ -288,6 +288,21 @@ test("a token refused mid-session is renewed once and the call goes through", as
   assert.ok(events.some((e) => e.type === "turn.completed" && e.ok), "answered after one renewal");
   assert.equal(service.issued.length, 2);
   assert.equal(service.bearers.at(-1), service.issued[1]);
+});
+
+test("a tidy cannot send its notes again after a pause during token renewal", async (t) => {
+  const service = await withService(t);
+  const account = new CreditsAccount({ store: memoryStore({ licence: LICENCE }), envToken: () => null });
+  const { instance } = await engine(service, account);
+  await instance.generateText!("first");
+  service.revoke(service.issued[0]);
+  await assert.rejects(instance.generateText!("tidy these notes", {
+    assertMemoryCurrent: () => {
+      if (service.issued.length > 1) throw new MemoryChanged();
+    },
+  }), MemoryChanged);
+  assert.equal(service.issued.length, 2);
+  assert.equal(service.completions.length, 1);
 });
 
 test("a used-up allowance ends the turn with the service's words, marked as credits", async (t) => {

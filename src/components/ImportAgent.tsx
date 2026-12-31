@@ -56,20 +56,23 @@ export function ImportAgentDialog({
   text: string;
   onClose: () => void;
 }) {
-  const { dispatch } = useStore();
+  const { state, dispatch } = useStore();
+  const paused = state.config?.memory?.enabled === false;
   const [preview, setPreview] = useState<AgentPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
 
   useEffect(() => {
     let live = true;
+    setPreview(null);
+    setError(null);
     api("/api/agents/import/preview", { method: "POST", body: JSON.stringify({ text }) })
       .then((r) => live && setPreview(r.preview))
       .catch((e: Error) => live && setError(e.message));
     return () => {
       live = false;
     };
-  }, [text]);
+  }, [text, paused]);
 
   const bringItIn = () => {
     if (importing) return;
@@ -198,7 +201,7 @@ export function ImportAgentDialog({
           <Button variant="ghost" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button disabled={!preview || importing} onClick={bringItIn}>
+          <Button disabled={!preview || importing || (paused && Boolean(preview.memoryBytes || preview.topics))} onClick={bringItIn}>
             {importing ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
             {importing ? t("importAgent.importing") : t("importAgent.import")}
           </Button>

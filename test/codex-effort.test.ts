@@ -10,6 +10,7 @@ import { test, type TestContext } from "node:test";
 
 import type { RuntimeEvent, SendTurnInput } from "../server/contracts.ts";
 import { CodexDriver } from "../server/drivers/codex.ts";
+import { MemoryChanged } from "../server/contracts.ts";
 
 interface Options {
   rejectEffort?: boolean;
@@ -125,6 +126,17 @@ for (const resumed of [false, true]) {
     assert.equal(completed.type === "turn.completed" && completed.ok, true);
   });
 }
+
+test("Codex checks memory after setup and before retrying a refused effort", async (t) => {
+  const h = await setup(t, { rejectEffort: true });
+  for (const allowed of [0, 1]) {
+    const completed = await h.turn({ effort: "high", assertMemoryCurrent: () => {
+      if (sent(h.frames, "turn/start").length >= allowed) throw new MemoryChanged();
+    } });
+    assert.equal(sent(h.frames, "turn/start").length, allowed);
+    assert.equal(completed.type === "turn.completed" && completed.stopReason, "interrupted");
+  }
+});
 
 test("an older server's non-standard effort rejection still retries without effort", async (t) => {
   const h = await setup(t, { rejectEffort: true, errorCode: -32000 });

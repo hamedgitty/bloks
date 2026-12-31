@@ -12,7 +12,7 @@
 // a sentence instead of the page, as Backups does.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronRight, Download, Eye, FolderOpen, Loader2, ShieldCheck, Trash2, TriangleAlert } from "@/components/icons";
-import { api } from "@/state/store";
+import { api, useStore } from "@/state/store";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
@@ -124,6 +124,8 @@ function Tick({ id, checked, mixed, onChange, label }: { id?: string; checked: b
 }
 
 function TrainingExport() {
+  const { state } = useStore();
+  const memoryEnabled = state.config?.memory?.enabled !== false;
   const [listing, setListing] = useState<Listing | null>(null);
   const [refused, setRefused] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -190,11 +192,11 @@ function TrainingExport() {
       minTokens: whole(minTokens),
       maxTokens: whole(maxTokens),
       privacy,
-      include,
+      include: { ...include, memory: memoryEnabled && include.memory },
       compression: { toolResultChars: shortenOn ? whole(resultChars) : null, repeats, capTokens: capOn ? whole(capTokens) : null },
       metadata,
     };
-  }, [format, unit, picked, conversations.length, from, to, offEngines, listing, finishedWell, uncorrected, thumbsUp, completeResults, minTokens, maxTokens, privacy, include, shortenOn, resultChars, repeats, capOn, capTokens, metadata]);
+  }, [format, unit, picked, conversations.length, from, to, offEngines, listing, finishedWell, uncorrected, thumbsUp, completeResults, minTokens, maxTokens, privacy, include, memoryEnabled, shortenOn, resultChars, repeats, capOn, capTokens, metadata]);
 
   // anything changed is a new export: the old preview no longer says what it would write
   const key = JSON.stringify(body);
@@ -417,7 +419,7 @@ function TrainingExport() {
         <SettingRow
           label={t("trainingExport.agentMemory")}
           description={t("trainingExport.agentMemoryHint")}
-          control={<Switch aria-label={t("trainingExport.agentMemory")} checked={include.memory} onCheckedChange={(on) => setInclude((i) => ({ ...i, memory: on }))} />}
+          control={<Switch aria-label={t("trainingExport.agentMemory")} disabled={!memoryEnabled} checked={memoryEnabled && include.memory} onCheckedChange={(on) => setInclude((i) => ({ ...i, memory: on }))} />}
         />
       </SettingsGroup>
 

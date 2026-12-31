@@ -1309,7 +1309,7 @@ const COMMANDS = {
   memory: {
     use: "memory [--write <text>] | memory --topics | memory --topic <name> [--write <text> | --forget] | memory --shared",
     about:
-      "read what you remember between conversations, or replace it; list, read, write or forget a topic file; or read the shared memory the person keeps for every agent (read only)",
+      "when agent memory is on, read or replace your notes, list, read, write or forget a topic file, or read the shared memory the person keeps for every agent",
     run: async (args) => {
       const flags = parseFlags(args);
       // the person writes the shared memory; an agent only reads it
@@ -1356,7 +1356,7 @@ const COMMANDS = {
   fresh: {
     use: "fresh",
     about:
-      "start a fresh engine session in the conversation you are in, once this turn ends: the transcript stays, but your next turn begins without the old context. Put anything you need to keep in memory first",
+      "start a fresh engine session in the conversation you are in, once this turn ends: the transcript stays, but your next turn begins without the old context.",
     run: async () => {
       const me = await request("GET", "/api/agent/whoami");
       return request("POST", `/api/bots/${me.botId}/tasks/${me.taskId}/fresh`);
@@ -1377,7 +1377,7 @@ const COMMANDS = {
     use: "summary [--clear]",
     about:
       "what the older messages of the conversation you are in were summarised into, if they were. --clear drops a summary that is stale or wrong: " +
-      "the transcript stays, and your next turn replays it and summarises again when it fills up. Keep anything the summary held that you still need in memory first",
+      "the transcript stays, and your next turn replays it and summarises again when it fills up.",
     run: async (args) => {
       if (args.some((arg) => arg !== "--clear")) throw new Error("summary takes only --clear");
       const me = await request("GET", "/api/agent/whoami");

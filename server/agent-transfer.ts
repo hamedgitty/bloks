@@ -459,6 +459,8 @@ export interface PreviewContext {
   instanceIds: string[];
   /** Whether a voice could actually be spoken here. */
   voiceReady?: boolean;
+  /** A paused workspace can preview a file but cannot add its notes. */
+  memoryEnabled?: boolean;
 }
 
 export interface AgentPreview {
@@ -517,7 +519,9 @@ export function describeAgentFile(file: AgentFile, ctx: PreviewContext): AgentPr
   }
   const memoryBytes = bytes(file.memory?.text ?? "");
   if (memoryBytes || file.memory?.topics.length) {
-    notes.push("Its memory comes with it, so it arrives knowing what it knew.");
+    notes.push(ctx.memoryEnabled === false
+      ? "This file includes notes. To import it, turn on agent memory in Settings under Behaviour."
+      : "Its memory comes with it, so it arrives knowing what it knew.");
   }
   notes.push("Its conversations stay behind. This is the agent, not the history.");
   // Workspace setup that names an agent is not part of the agent, and an

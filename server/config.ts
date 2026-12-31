@@ -274,9 +274,9 @@ export interface AppConfig {
    * said elsewhere that matches. Unset is on; each agent can also turn it
    * off for itself (BotRecord.recallBeforeTurn). */
   recall?: { beforeTurn?: boolean };
-  /** Whether each agent's memory is tidied once a night, in the small
-   * hours (server/memory-tidy.ts). Unset is on; Tidy now works either way. */
-  memory?: { tidy?: boolean };
+  /** Both default to on. Pausing agent memory leaves the files and the
+   * person's choice about nightly tidying in place for when it resumes. */
+  memory?: { enabled?: boolean; tidy?: boolean };
   /** Agent-started turns in a row, 1 to 50, default 12. There is no Off;
    * anything else stored here is read as 12 (agentTurnLimit). taskBudget
    * is the turns in a row the person allows across separate tasks, 2 to

@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,6 +57,23 @@ test("a dry run says what it would write, shows the first record, and writes not
   assert.equal(parsed.summary.records, 1);
   assert.equal(parsed.first.format, "bloks.trajectory");
   assert.equal(parsed.first.engine.kind, "codex");
+});
+
+test("a workspace with memory off can export conversations but not saved notes", async (t) => {
+  const { data, env } = setup(t);
+  const args = ["--dry-run", "--include", "memory"];
+  const on = await cli(args, env);
+  assert.equal(on.code, 0, on.err);
+  assert.match(on.out, /The build runs with npm test/);
+  const config = join(data, "config.json");
+  writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, "utf8")), memory: { enabled: false } }));
+  const off = await cli(args, env);
+  assert.equal(off.code, 7);
+  assert.match(off.err, /memory is turned off/i);
+  assert.equal(off.out, "");
+  const chats = await cli(["--dry-run"], env);
+  assert.equal(chats.code, 0, chats.err);
+  assert.doesNotMatch(chats.out, /The build runs with npm test/);
 });
 
 test("an export writes one line per record, where it was asked to or in the exports folder", async (t) => {
