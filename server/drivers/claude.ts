@@ -72,7 +72,7 @@ import type {
   RuntimeEventListener,
   SendTurnInput,
 } from "../contracts.ts";
-import { newEventId, newId } from "../contracts.ts";
+import { MemoryChanged, newEventId, newId } from "../contracts.ts";
 import type { Effort } from "../effort.ts";
 import { appendNative } from "./native.ts";
 import { installCommand } from "../engine-commands.ts";
@@ -443,6 +443,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     const sendTurn = async (turn: SendTurnInput) => {
       const { threadId } = turn;
       if (running.has(threadId) || processOwners.has(threadId)) throw new Error("a turn is already running on this thread");
+      turn.assertMemoryCurrent?.();
 
       const turnId = newId();
       // A health refresh cannot change the protocol of an already running CLI.
@@ -1476,6 +1477,16 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           !inputs?.selectedResult &&
           turn.text !== "/compact"
         ) {
+          // A fresh process would read the old system prompt from disk.
+          try {
+            turn.assertMemoryCurrent?.();
+          } catch (error) {
+            preparedCancel?.();
+            committedPrepared?.settle("refused");
+            emit({ ...envelope(threadId, turnId), type: "runtime.error", message: (error as Error).message });
+            finish(false, "interrupted");
+            return;
+          }
           retriedMissingSession = true;
           activeResume = null;
           missingSession = false;
@@ -1740,13 +1751,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
               await new Promise((resolve) => setTimeout(resolve, 100));
             }
             if (sealed || stopping) return;
+            turn.assertMemoryCurrent?.();
             personReady = true;
             if (!sendInitial(turn.text)) inputFailed();
           } catch (error) {
             if (sealed) return;
             sealed = true;
             emit({ ...envelope(threadId, turnId), type: "runtime.error", message: (error as Error).message });
-            finish(false, "person_guard");
+            finish(false, error instanceof MemoryChanged ? "interrupted" : "person_guard");
           }
         })();
       } else if (!sendInitial(words)) inputFailed();

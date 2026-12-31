@@ -90,7 +90,8 @@ export function inspectWorkspaceSettings(input: WorkspaceInspectionInput): Inspe
   add("turns", "stallMinutes", general, input.resolved.stallMinutes);
   add("turns", "backgroundWork", general, resolveBackgroundWork(undefined, value("turns", "backgroundWork")));
   add("recall", "beforeTurn", general, value("recall", "beforeTurn") !== false);
-  add("memory", "tidy", general, value("memory", "tidy") !== false);
+  add("memory", "enabled", general, value("memory", "enabled") !== false);
+  add("memory", "tidy", general, value("memory", "enabled") !== false && value("memory", "tidy") !== false);
   add("agents", "turnLimit", general, agentTurnLimit(value("agents", "turnLimit")));
   // none unless the person allowed one (GitHub 326)
   add("agents", "taskBudget", general, agentTaskBudget(value("agents", "taskBudget")));

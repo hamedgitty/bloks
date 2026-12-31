@@ -68,7 +68,12 @@ json=((res:any,status:number,body:any)=>{if((reportFault==='output'&&body?.ok&&b
 process.on('message',(m:any)=>{
  let value:any;
  try{
-  if(m.op==='mint')value=agentTokens.mint(m.bot,m.task,Date.now(),undefined,m.budget);
+  if(m.op==='mint'){
+   // The synthetic sender skips startClaimedTurn. Give it the same
+   // access at turn start so use() can spend changes on memory writes.
+   value=agentTokens.mint(m.bot,m.task,Date.now(),undefined,m.budget);
+   if(memoryEnabled())memoryTurns.add(m.task);
+  }
   if(m.op==='token'){const token=agentTokens.identify(m.token,Date.now());value=token?{spent:token.spent,budget:token.budget,report:token.report}:null}
   if(m.op==='credential'){value=null;for(const held of (agentTokens as any).byToken.values())if(held.taskId===m.task&&!held.reply&&!held.messenger)value={budget:held.budget,spent:held.spent}}
   if(m.op==='holdMint'){mintReached=false;mintWait=new Promise(done=>mintGate=done)}
@@ -76,7 +81,7 @@ process.on('message',(m:any)=>{
   if(m.op==='releaseMint'){mintGate?.();mintWait=undefined}
   if(m.op==='steering')value=steerAttempts.has(m.task);
   if(m.op==='messages')value=store.messagesFor(m.task);
-  if(m.op==='revoke')agentTokens.revokeTask(m.task);
+  if(m.op==='revoke'){agentTokens.revokeTask(m.task);memoryTurns.delete(m.task)}
   if(m.op==='expire'){const held=agentTokens.identify(m.token,Date.now());if(held)held.expiresAt=0}
   if(m.op==='renew'){const held=agentTokens.identify(m.token,Date.now()+7200000,()=>true);value=held?.report}
   if(m.op==='depth')agentChain.set(m.task,m.depth);

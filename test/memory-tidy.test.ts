@@ -28,7 +28,7 @@ import {
   type TidyRun,
 } from "../server/memory-tidy.ts";
 import { startHarness, type Harness } from "./helpers/server.ts";
-import { waitFor } from "./helpers/turns.ts";
+import { agentOn, fakeProvider, waitFor } from "./helpers/turns.ts";
 
 const MEMORY = [
   "# Memory",
@@ -381,6 +381,25 @@ describe("through the server", () => {
     const { run } = await (await h.fetch(`/api/bots/${bot.id}/memory/tidy`, { method: "POST" })).json();
     assert.equal(run.diary, "Removed 'old', past its date.");
     assert.equal(readFileSync(join(h.home, ".bloks", "workspaces", bot.id, "MEMORY.md"), "utf8"), "- a\n- b\n- c\n");
+  });
+
+  test("a tidy in flight cannot write through a pause, even after memory resumes", async (t) => {
+    const provider = await fakeProvider(t);
+    const bot = await agentOn(h, provider.port, "Pip");
+    const path = `/api/bots/${bot.id}/memory`;
+    const set = (enabled: boolean) => h.json("/api/config", { method: "PUT", body: JSON.stringify({ memory: { enabled } }) });
+    await h.json(path, { method: "PUT", body: JSON.stringify({ text: MEMORY }) });
+    const journal = await h.json(`${path}/journal`);
+    const pending = h.json(`${path}/tidy`, { method: "POST" });
+    const finish = await waitFor(() => provider.state.held.shift());
+    assert.ok(finish);
+    await set(false);
+    await set(true);
+    finish();
+    assert.equal((await pending).run.state, "skipped");
+    assert.equal((await h.json(path)).text, MEMORY);
+    assert.deepEqual(await h.json(`${path}/journal`), journal);
+    assert.deepEqual((await h.json(`${path}/tidy`)).runs, []);
   });
 
   test("the setting turns the night off and the client hears it", async () => {

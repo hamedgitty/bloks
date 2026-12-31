@@ -114,6 +114,11 @@ export class MemoryJournal {
     return out;
   }
 
+  /** A turn spanning a pause must not record later edits against an old snapshot. */
+  discardPending() {
+    this.pending.clear();
+  }
+
   /** Before a turn: what memory looked like. */
   begin(threadId: string, botId: string) {
     this.pending.set(threadId, { botId, snapshot: this.snapshot(botId) });

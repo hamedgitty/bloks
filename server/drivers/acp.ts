@@ -40,7 +40,7 @@ import type {
   RuntimeEventListener,
   SendTurnInput,
 } from "../contracts.ts";
-import { newEventId, newId } from "../contracts.ts";
+import { MemoryChanged, newEventId, newId } from "../contracts.ts";
 import { clampEffort, EFFORTS, isEffort, knownEfforts, type Effort } from "../effort.ts";
 import { outReason } from "../failover.ts";
 import { attachRpc, RpcResponseError, type RpcLink } from "../harness/jsonrpc-stdio.ts";
@@ -1646,6 +1646,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
             state.commandsHeard = null;
           }
           if (!state.commands?.has("compact") || state.settled || state.stopping) return false;
+          turn.assertMemoryCurrent?.();
           state.compacting = true;
           let running = true;
           try {
@@ -1957,6 +1958,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
               settle(false, "interrupted");
               return;
             }
+            turn.assertMemoryCurrent?.();
             state.live = true;
             const prepared = turn.preparation?.freeze().commit();
             const words = prepared?.text ? `${baseWords}\n\n${prepared.text}` : baseWords;
@@ -1987,6 +1989,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
               // nor can what it said before them ("Let me check").
               state.tools = 0;
               replyFrom = state.text.length;
+              turn.assertMemoryCurrent?.();
               result = await rpc.request("session/prompt", {
                 sessionId, prompt: [{ type: "text", text: next.text }],
               });
@@ -2061,7 +2064,7 @@ export function acpDriver(spec: AcpSpec): ProviderDriver<AcpConfig> {
               type: "runtime.error",
               message: detail && !message.includes(detail.trim()) ? `${message}: ${providerWords(detail)}` : message,
             });
-            settle(false, "rpc_error");
+            settle(false, e instanceof MemoryChanged ? "interrupted" : "rpc_error");
           }
         })();
 

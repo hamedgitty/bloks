@@ -685,32 +685,45 @@ function RecallBeforeTurn() {
   );
 }
 
-/**
- * Whether each agent's memory is tidied once a night (server/memory-tidy.ts).
- * On, like recall: notes past their date cost nothing to remove, and the
- * rest is one small model call a night for an agent whose memory moved.
- * What it did is in each agent's Memory page, with Undo.
- */
-function MemoryTidy() {
+/** Older servers know only the nightly preference. Never show a switch
+ * they would accept without changing what the agents actually do. */
+function AgentMemory() {
   const { state, dispatch } = useStore();
-  const on = state.config?.memory?.tidy ?? true;
+  const memory = state.config?.memory;
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const label = t("settingsPages.behaviour.row.useAgentMemory");
 
-  const set = (tidy: boolean) => {
+  const set = (patch: { enabled: boolean } | { tidy: boolean }) => {
     setSaving(true);
-    api("/api/config", { method: "PUT", body: JSON.stringify({ memory: { tidy } }) })
+    setError("");
+    api("/api/config", { method: "PUT", body: JSON.stringify({ memory: patch }) })
       .then((status) => dispatch({ type: "configStatus", config: status }))
-      .catch(() => {})
+      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : t("behaviourPage.couldntSaveThat")))
       .finally(() => setSaving(false));
   };
 
   return (
-    <SettingRow
-      label={t("behaviourPage.tidyMemoryEveryNight")}
-      info={t("behaviourPage.between1And5In")}
-      description={t("behaviourPage.keepEachAgentsNotesShort")}
-      control={<Switch aria-label={t("behaviourPage.tidyMemoryEveryNight")} checked={on} disabled={saving} onCheckedChange={set} />}
-    />
+    <>
+      {memory?.enabled !== undefined && (
+        <SettingRow
+          label={label}
+          rowId={rowKey(inEnglish("settingsPages.behaviour.row.useAgentMemory"))}
+          info={t("behaviourPage.agentMemoryInfo")}
+          description={t("behaviourPage.agentMemoryDescription")}
+          error={error}
+          control={<Switch aria-label={label} checked={memory.enabled} disabled={saving} onCheckedChange={(enabled) => set({ enabled })} />}
+        />
+      )}
+      {memory?.enabled !== false && (
+        <SettingRow
+          label={t("behaviourPage.tidyMemoryEveryNight")}
+          info={t("behaviourPage.between1And5In")}
+          description={t("behaviourPage.keepEachAgentsNotesShort")}
+          control={<Switch aria-label={t("behaviourPage.tidyMemoryEveryNight")} checked={memory?.tidy ?? true} disabled={saving} onCheckedChange={(tidy) => set({ tidy })} />}
+        />
+      )}
+    </>
   );
 }
 
@@ -719,7 +732,7 @@ export function BehaviourPage() {
     <>
       <SettingsGroup title={t("behaviourPage.memoryAndLearning")}>
         <RecallBeforeTurn />
-        <MemoryTidy />
+        <AgentMemory />
         <ProposeSkills />
       </SettingsGroup>
       <SettingsGroup title={t("behaviourPage.whileAnAgentWorks")}>

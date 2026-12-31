@@ -41,11 +41,16 @@ export function workspaceDir(botId: string): string {
   return join(WORKSPACES, botId);
 }
 
-export function ensureWorkspace(botId: string): string {
-  return seeded(workspaceDir(botId));
+export function ensureWorkspace(botId: string, memory = true): string {
+  return ensureDesk(workspaceDir(botId), memory);
 }
 
-function seeded(dir: string): string {
+// Even without memory, a turn still needs a working folder.
+function ensureDesk(dir: string, memory: boolean): string {
+  if (!memory) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    return dir;
+  }
   mkdirSync(join(dir, "memory"), { recursive: true, mode: 0o700 });
   const memoryFile = join(dir, "MEMORY.md");
   if (!existsSync(memoryFile)) writeFileSync(memoryFile, SEED, { mode: 0o600 });
@@ -72,11 +77,10 @@ export function personDeskDir(personId: string, botId: string): string {
 }
 
 /** The same, made with its memory seeded, private to this account. */
-export function ensurePersonDesk(personId: string, botId: string): string {
+export function ensurePersonDesk(personId: string, botId: string, memory = true): string {
   const dir = personDeskDir(personId, botId);
   mkdirSync(join(DATA_DIR, "people", personId), { recursive: true, mode: 0o700 });
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return seeded(dir);
+  return ensureDesk(dir, memory);
 }
 
 /** Every agent a member has a memory with, and what it holds, for that
@@ -99,13 +103,13 @@ export function personMemories(personId: string): Array<{ botId: string; files: 
 
 /** Forgets what one agent remembers of one member: the memory files of
  * their desk. Files the agent made there for them are left. */
-export function forgetPersonMemory(personId: string, botId: string): boolean {
+export function forgetPersonMemory(personId: string, botId: string, memory = true): boolean {
   if (!ID.test(personId) || !ID.test(botId)) return false;
   const dir = personDeskDir(personId, botId);
   if (!existsSync(dir)) return false;
   rmSync(join(dir, "memory"), { recursive: true, force: true });
   rmSync(join(dir, "MEMORY.md"), { force: true });
-  seeded(dir);
+  if (memory) ensureDesk(dir, true);
   return true;
 }
 

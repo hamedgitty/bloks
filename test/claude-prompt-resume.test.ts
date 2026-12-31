@@ -3,11 +3,13 @@
 // changing an agent must change its next persona without losing history.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { startHarness } from "./helpers/server.ts";
+import { waitFor } from "./helpers/turns.ts";
 
 interface CliVersion {
   version: string;
@@ -40,6 +42,7 @@ async function setup(t: TestContext, version: CliVersion, env: Record<string, st
   // the next resume fails with these words, once, as an engine having a
   // moment does; after its session started, when `afterInit` says so
   const failFile = join(home, "fail-next-resume.json");
+  const holdFile = join(home, "hold-resume");
   const setVersion = (next: CliVersion) => writeFileSync(versionFile, JSON.stringify(next));
   setVersion(version);
   writeFileSync(cli, `#!${process.execPath}
@@ -55,7 +58,7 @@ const read = (file, otherwise) => existsSync(file) ? JSON.parse(readFileSync(fil
 const value = (flag) => args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
 let input = "";
 process.stdin.on("data", (chunk) => (input += chunk));
-((go) => { let line = ""; const take = (c) => { line += c; while (line.includes(String.fromCharCode(10))) { const at = line.indexOf(String.fromCharCode(10)); const next = line.slice(0, at); line = line.slice(at + 1); if (!next.trim() || JSON.parse(next).type !== "user") continue; if (typeof input !== "undefined") input = next; process.stdin.off("data", take); go(); return; } }; process.stdin.on("data", take); })(() => {
+((go) => { let line = ""; const take = (c) => { line += c; while (line.includes(String.fromCharCode(10))) { const at = line.indexOf(String.fromCharCode(10)); const next = line.slice(0, at); line = line.slice(at + 1); if (!next.trim() || JSON.parse(next).type !== "user") continue; if (typeof input !== "undefined") input = next; process.stdin.off("data", take); go(); return; } }; process.stdin.on("data", take); })(async () => {
   const sessions = read(${JSON.stringify(sessionsFile)}, {});
   const sessionId = value(args.includes("--resume") ? "--resume" : "--session-id");
   const personaFile = value("--append-system-prompt-file");
@@ -81,6 +84,8 @@ process.stdin.on("data", (chunk) => (input += chunk));
     calls.push(call);
     writeFileSync(${JSON.stringify(callsFile)} + ".tmp", JSON.stringify(calls)); renameSync(${JSON.stringify(callsFile)} + ".tmp", ${JSON.stringify(callsFile)});
     if (fail.afterInit) console.log(JSON.stringify({ type: "system", subtype: "init", session_id: sessionId, model: "claude-sonnet-5" }));
+    const until = Date.now() + 15000;
+    while (existsSync(${JSON.stringify(holdFile)}) && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 25));
     console.error(call.error);
     process.exit(1);
   }
@@ -109,7 +114,12 @@ process.stdin.on("data", (chunk) => (input += chunk));
   writeFileSync(join(home, ".bloks", "config.json"), JSON.stringify({
     instances: { claude: { driver: "claudeAgent", config: { cli, permissionMode: "bypassPermissions" } } },
   }));
-  const h = await startHarness({ HOME: home, ...env });
+  let h = await startHarness({ HOME: home, ...env });
+  const restart = async (seed: (dir: string) => void) => {
+    await h.stop();
+    seed(join(home, ".bloks"));
+    h = await startHarness({ HOME: home, ...env });
+  };
   stop = () => h.stop();
   const { bot } = await h.json("/api/bots", {
     method: "POST", body: JSON.stringify({ name: "Prompt reader", description: "OLD_ABOUT", skills: ["OLD_SKILL"] }),
@@ -151,8 +161,49 @@ process.stdin.on("data", (chunk) => (input += chunk));
     }
     assert.fail(`the fake CLI was not run ${n} times: ${h.logs().slice(-800)}`);
   };
-  return { h, bot, patch, turn, calls, setVersion, forgetSessions, failNextResume, settle };
+  return { get h() { return h; }, restart, bot, patch, turn, calls, setVersion, forgetSessions, failNextResume, settle, holdFile };
 }
+
+test("resuming memory during a shared room's plan lookup only affects later turns", async (t) => {
+  let release: (() => void) | undefined;
+  const relay = createServer((req, res) => {
+    if (req.url !== "/space/agent/plan") return res.writeHead(404).end();
+    release = () => res.end(JSON.stringify({ plan: "team" }));
+  });
+  await new Promise<void>((ready) => relay.listen(0, "127.0.0.1", ready));
+  t.after(() => { relay.closeAllConnections(); relay.close(); });
+  const address = relay.address();
+  assert.ok(address && typeof address !== "string");
+  const f = await setup(t, { version: "2.1.300 (Claude Code)", supportsFlag: true }, { BLOKS_LOOPBACK_ONLY: "1" });
+  const { bot: other } = await f.h.json("/api/bots", { method: "POST", body: JSON.stringify({ name: "Scout" }) });
+  const { blok } = await f.h.json("/api/bloks", {
+    method: "POST", body: JSON.stringify({ name: "Garden", memberIds: [f.bot.id, other.id], leadId: f.bot.id }),
+  });
+  await f.h.json(`/api/bots/${f.bot.id}/memory`, { method: "PUT", body: JSON.stringify({ text: "lilacnotebook" }) });
+  // Start with an already shared room, so the turn itself is the first
+  // thing that needs the plan. The owner has allowed notes in this room.
+  await f.restart((dir) => {
+    const config = JSON.parse(readFileSync(join(dir, "config.json"), "utf8"));
+    config.relay = { enabled: true, url: `http://127.0.0.1:${address.port}`, agentToken: "fixture-relay-agent" };
+    config.memory = { enabled: false };
+    writeFileSync(join(dir, "config.json"), JSON.stringify(config));
+    const sharing = { since: 1, history: "all", tools: "conversation", memoryFor: [f.bot.id], ownerTools: { browser: true } };
+    writeFileSync(join(dir, "bloks.json"), JSON.stringify([{ ...blok, leadOnly: true, sharing }]));
+  });
+  const ask = () => f.h.fetch(`/api/bloks/${blok.id}/messages`, { method: "POST", body: JSON.stringify({ text: "Any news?" }) });
+  assert.equal((await f.h.json("/api/config")).memory.enabled, false);
+  const first = ask();
+  const answer = await waitFor(() => release);
+  assert.ok(answer, "the room checked the plan");
+  await f.h.json("/api/config", { method: "PUT", body: JSON.stringify({ memory: { enabled: true } }) });
+  answer();
+  assert.ok((await first).ok);
+  const [before] = await f.settle(1);
+  assert.doesNotMatch(before.persona + before.prompt, /lilacnotebook|You keep persistent memory/);
+  assert.ok((await ask()).ok);
+  const [, after] = await f.settle(2);
+  assert.match(after.persona + after.prompt, /lilacnotebook/);
+});
 
 test("a resumed Claude turn uses current About and skills with the same session and history", async (t) => {
   const h = await setup(t, { version: "2.1.289 (Claude Code)", supportsFlag: true });
@@ -261,6 +312,20 @@ test("a missing resumed Claude session opens a new session with the conversation
   assert.equal(third.argv[third.argv.indexOf("--resume") + 1], seen[2].sessionId);
   assert.deepEqual(third.history, [told]);
   assert.doesNotMatch(third.prompt ?? "", /FIRST_SESSION_FACT/);
+});
+
+test("Claude does not retry a missing session with notes paused during startup", async (t) => {
+  const h = await setup(t, { version: "2.1.300 (Claude Code)", supportsFlag: true });
+  const first = await h.turn("First turn");
+  writeFileSync(h.holdFile, "");
+  h.failNextResume(`No conversation found with session ID: ${first.sessionId}`);
+  await h.h.json(`/api/bots/${h.bot.id}/messages`, { method: "POST", body: JSON.stringify({ text: "Next turn" }) });
+  assert.ok(await waitFor(() => h.calls()[1]?.error));
+  await h.h.json("/api/config", { method: "PUT", body: JSON.stringify({ memory: { enabled: false } }) });
+  rmSync(h.holdFile);
+  await h.settle(2);
+  const { messages } = await h.h.json(`/api/bots/${h.bot.id}/messages`);
+  assert.ok(messages.some((m: any) => m.text?.includes("Agent memory changed")));
 });
 
 test("a resumed turn that fails for another reason keeps its session and opens no other", async (t) => {

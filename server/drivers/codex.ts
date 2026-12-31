@@ -33,7 +33,7 @@ import type {
   RuntimeEventListener,
   SendTurnInput,
 } from "../contracts.ts";
-import { newEventId, newId } from "../contracts.ts";
+import { MemoryChanged, newEventId, newId } from "../contracts.ts";
 import { knownEfforts, type Effort } from "../effort.ts";
 import { codexPlanUsage } from "../plan-usage.ts";
 import { MAIN_ACCOUNT } from "../engine-accounts.ts";
@@ -1835,6 +1835,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           // method, a compaction that fails) gets a new thread instead,
           // told the bounded story, rather than the old one at full size.
           if (codexThread && (turn.compactFirst || turn.compactOnly)) {
+            turn.assertMemoryCurrent?.();
             // what the compaction spends is this turn's, not history
             turnSent = true;
             const before = lastUsed;
@@ -1947,16 +1948,20 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           // Effort is a turn/start input, not thread/start.reasoningEffort
           // (a response field). Stating it every turn covers resumes too.
           if (turn.effort) turnParams.effort = turn.effort;
+          const submit = () => {
+            turn.assertMemoryCurrent?.();
+            return within(rpc.request("turn/start", turnParams), "starting the turn", "Codex");
+          };
           let begun: any;
           try {
             try {
-              begun = await within(rpc.request("turn/start", turnParams), "starting the turn", "Codex");
+              begun = await submit();
             } catch (error) {
               // Only an explicit rejection proves that the first attempt
               // did not take the words before retrying without effort.
               if (!(error instanceof RpcResponseError) || finished || stopping || !turn.effort || !/effort|unknown field/i.test(String((error as Error)?.message ?? ""))) throw error;
               delete turnParams.effort;
-              begun = await within(rpc.request("turn/start", turnParams), "starting the turn", "Codex");
+              begun = await submit();
             }
             const id = begun?.turn?.id;
             if (typeof id === "string" && id && (!codexTurn || codexTurn === id)) {
@@ -1968,7 +1973,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
               turn.preparation?.unavailable();
             }
           } catch (error) {
-            prepared?.settle(error instanceof RpcResponseError && error.code === -32602 ? "refused" : "uncertain");
+            prepared?.settle(error instanceof MemoryChanged || (error instanceof RpcResponseError && error.code === -32602) ? "refused" : "uncertain");
             throw error;
           }
         } catch (error) {
@@ -1982,7 +1987,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             message: hide((error as Error).message),
             ...(refusal ? { preInputRefusal: refusal } : {}),
           });
-          finish(false, "rpc_error", refusal);
+          finish(false, error instanceof MemoryChanged ? "interrupted" : "rpc_error", refusal);
         }
       })();
 

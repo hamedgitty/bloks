@@ -254,6 +254,8 @@ export interface ExportSource {
   privateReadable: boolean;
   /** A member's name, for their conversation's label. */
   personName(personId: string): string | null;
+  /** Recheck after reading transcripts and before publishing the file. */
+  memoryEnabled(): boolean;
   /** An agent's MEMORY.md. */
   memory(botId: string): string | null;
   /** A settled turn's price when its engine put none on it: the harness's
@@ -326,7 +328,8 @@ export function diskSource(dataDir: string, home: string = homedir()): ExportSou
       bot.tasks = [{ id: bot.threadId, title: "General", resumeCursors: {}, createdAt: bot.createdAt }];
     }
   }
-  const cfg = readJson<Record<string, any>>(join(dataDir, "config.json"), {}, isObject);
+  const configFile = join(dataDir, "config.json");
+  const cfg = readJson<Record<string, any>>(configFile, {}, isObject);
   const people = readJson<Record<string, any>>(join(dataDir, "people.json"), {}, isObject);
   const joining = readJson<Record<string, any>>(join(dataDir, "joining.json"), {}, isObject);
   const persons = new Map<string, string>(
@@ -342,6 +345,12 @@ export function diskSource(dataDir: string, home: string = homedir()): ExportSou
     home,
     privateReadable: joining.privateReadable === true,
     personName: (id) => persons.get(id) || null,
+    // The owner can change this while an offline export reads old runs.
+    memoryEnabled: () => {
+      if (!existsSync(configFile)) return true;
+      const current = readJson<Record<string, any> | null>(configFile, null, isObject);
+      return current !== null && current.memory?.enabled !== false;
+    },
     memory: (botId) => {
       if (!ID.test(botId)) return null;
       try {
@@ -1616,6 +1625,10 @@ export interface ExportResult {
   file: string | null;
 }
 
+function checkMemory(source: ExportSource) {
+  if (!source.memoryEnabled()) throw Object.assign(new Error("Agent memory is turned off for this workspace."), { status: 403 });
+}
+
 function systemOf(bot: BotRecord, choice: ExportChoice, source: ExportSource): string | null {
   const parts: string[] = [];
   if (choice.include.systemPrompt) {
@@ -1623,6 +1636,7 @@ function systemOf(bot: BotRecord, choice: ExportChoice, source: ExportSource): s
     parts.push(intro);
   }
   if (choice.include.memory) {
+    checkMemory(source);
     const memory = source.memory(bot.id)?.trim();
     if (memory) parts.push(`Your memory:\n\n${memory}`);
   }
@@ -1782,8 +1796,9 @@ export async function runExport(source: ExportSource, choice: ExportChoice, { ou
       }
       if (choice.unit === "conversation" && kept.length) await emit(joinTurns(kept, leftHere), kept.length);
     }
+    if (sink) await new Promise<void>((resolve, reject) => sink.end((error?: Error | null) => (error ? reject(error) : resolve())));
+    if (choice.include.memory) checkMemory(source);
     if (sink) {
-      await new Promise<void>((resolve, reject) => sink.end((error?: Error | null) => (error ? reject(error) : resolve())));
       if (records) renameSync(partial!, out!);
       else rmSync(partial!, { force: true });
     }

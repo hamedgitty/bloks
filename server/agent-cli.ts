@@ -610,8 +610,8 @@ export function allows(botId: string, method: string, path: string, inRoom: InRo
 
 /** Everything an agent may do, as sentences, for the prompt and for the
  * CLI's own help. */
-export function capabilities(): string[] {
-  return RULES.map((rule) => rule.why);
+export function capabilities(memory = true): string[] {
+  return RULES.filter((rule) => memory || !rule.path.includes("/memory")).map((rule) => rule.why);
 }
 
 /**

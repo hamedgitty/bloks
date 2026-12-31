@@ -187,6 +187,10 @@ export async function exportRunsMain(args: readonly string[], ctx: ExportCliCont
     }
     const choice = readChoice(parsed.body);
     if (typeof choice === "string") throw new Usage(`${choice[0].toUpperCase()}${choice.slice(1)}.`);
+    if (choice.include.memory && !source.memoryEnabled()) {
+      ctx.stderr.write("Agent memory is turned off for this workspace.\n");
+      return EXPORT_EXIT.refused;
+    }
     let out: string | null = null;
     if (!parsed.dryRun) {
       if (parsed.out) {
